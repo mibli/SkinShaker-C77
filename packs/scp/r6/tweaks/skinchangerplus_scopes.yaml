@@ -1,0 +1,1335 @@
+# Skin Shaker shared appearance resources. No legacy bonus recipes or vanilla item overrides.
+Items.SCP_w_att_scope_long_01__default:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ default ]
+  iconPath: grandstand_default
+
+Items.SCP_w_att_scope_long_01__default.scpSkinIconPart: n"1000:long_01_default"
+
+Items.SCP_w_att_scope_long_01__military1:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ military1 ]
+  iconPath: grandstand_military1
+
+Items.SCP_w_att_scope_long_01__military1.scpSkinIconPart: n"1000:long_01_military1"
+
+Items.SCP_w_att_scope_long_01__military2:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ military2 ]
+  iconPath: grandstand_military2
+
+Items.SCP_w_att_scope_long_01__military2.scpSkinIconPart: n"1000:long_01_military2"
+
+Items.SCP_w_att_scope_long_01__neon1:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ neon1 ]
+  iconPath: grandstand_neon1
+
+Items.SCP_w_att_scope_long_01__neon1.scpSkinIconPart: n"1000:long_01_neon1"
+
+Items.SCP_w_att_scope_long_01__neon2:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ neon2 ]
+  iconPath: grandstand_neon2
+
+Items.SCP_w_att_scope_long_01__neon2.scpSkinIconPart: n"1000:long_01_neon2"
+
+Items.SCP_w_att_scope_long_01__pimp1:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ pimp1 ]
+  iconPath: grandstand_pimp1
+
+Items.SCP_w_att_scope_long_01__pimp1.scpSkinIconPart: n"1000:long_01_pimp1"
+
+Items.SCP_w_att_scope_long_01__pimp2:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ pimp2 ]
+  iconPath: grandstand_pimp2
+
+Items.SCP_w_att_scope_long_01__pimp2.scpSkinIconPart: n"1000:long_01_pimp2"
+
+Items.SCP_w_att_scope_long_02__default:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ default ]
+  iconPath: percipient_deafult
+
+Items.SCP_w_att_scope_long_02__default.scpSkinIconPart: n"1000:long_02_default"
+
+Items.SCP_w_att_scope_long_02__pimp1:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ pimp1 ]
+  iconPath: percipient_pimp1
+
+Items.SCP_w_att_scope_long_02__pimp1.scpSkinIconPart: n"1000:long_02_pimp1"
+
+Items.SCP_w_att_scope_long_02__pimp2:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ pimp2 ]
+  iconPath: percipient_pimp2
+
+Items.SCP_w_att_scope_long_02__pimp2.scpSkinIconPart: n"1000:long_02_pimp2"
+
+Items.SCP_w_att_scope_long_02__neon2:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ neon2 ]
+  iconPath: percipient_neon2
+
+Items.SCP_w_att_scope_long_02__neon2.scpSkinIconPart: n"1000:long_02_neon2"
+
+Items.SCP_w_att_scope_long_02__neon1:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ neon1 ]
+  iconPath: percipient_neon1
+
+Items.SCP_w_att_scope_long_02__neon1.scpSkinIconPart: n"1000:long_02_neon1"
+
+Items.SCP_w_att_scope_long_02__military2:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ military2 ]
+  iconPath: percipient_military2
+
+Items.SCP_w_att_scope_long_02__military2.scpSkinIconPart: n"1001:long_02_military2"
+
+Items.SCP_w_att_scope_long_02__military1:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ military1 ]
+  iconPath: percipient_military1
+
+Items.SCP_w_att_scope_long_02__military1.scpSkinIconPart: n"1001:long_02_military1"
+
+Items.SCP_w_att_scope_long_03__default:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ default ]
+  iconPath: clearvue_default
+
+Items.SCP_w_att_scope_long_03__default.scpSkinIconPart: n"1001:long_03_default"
+
+Items.SCP_w_att_scope_long_03__military1:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ military1 ]
+  iconPath: clearvue_military1
+
+Items.SCP_w_att_scope_long_03__military1.scpSkinIconPart: n"1001:long_03_military1"
+
+Items.SCP_w_att_scope_long_03__military2:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ military2 ]
+  iconPath: clearvue_military2
+
+Items.SCP_w_att_scope_long_03__military2.scpSkinIconPart: n"1001:long_03_military2"
+
+Items.SCP_w_att_scope_long_03__neon1:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ neon1 ]
+  iconPath: clearvue_neon1
+
+Items.SCP_w_att_scope_long_03__neon1.scpSkinIconPart: n"1001:long_03_neon1"
+
+Items.SCP_w_att_scope_long_03__neon2:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ neon2 ]
+  iconPath: clearvue_neon2
+
+Items.SCP_w_att_scope_long_03__neon2.scpSkinIconPart: n"1001:long_03_neon2"
+
+Items.SCP_w_att_scope_long_03__pimp1:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ pimp1 ]
+  iconPath: clearvue_pimp1
+
+Items.SCP_w_att_scope_long_03__pimp1.scpSkinIconPart: n"1001:long_03_pimp1"
+
+Items.SCP_w_att_scope_long_03__pimp2:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ pimp2 ]
+  iconPath: clearvue_pimp2
+
+Items.SCP_w_att_scope_long_03__pimp2.scpSkinIconPart: n"1001:long_03_pimp2"
+
+Items.SCP_w_att_scope_long_04__default:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ default ]
+  iconPath: saika_default
+
+Items.SCP_w_att_scope_long_04__default.scpSkinIconPart: n"1001:long_04_default"
+
+Items.SCP_w_att_scope_long_04__neon1:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ neon1 ]
+  iconPath: saika_neon1
+
+Items.SCP_w_att_scope_long_04__neon1.scpSkinIconPart: n"1001:long_04_neon1"
+
+Items.SCP_w_att_scope_long_04__neon2:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ neon2 ]
+  iconPath: saika_neon2
+
+Items.SCP_w_att_scope_long_04__neon2.scpSkinIconPart: n"1001:long_04_neon2"
+
+Items.SCP_w_att_scope_long_04__military1:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ military1 ]
+  iconPath: saika_military1
+
+Items.SCP_w_att_scope_long_04__military1.scpSkinIconPart: n"1002:long_04_military1"
+
+Items.SCP_w_att_scope_long_04__military2:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ military2 ]
+  iconPath: saika_military2
+
+Items.SCP_w_att_scope_long_04__military2.scpSkinIconPart: n"1002:long_04_military2"
+
+Items.SCP_w_att_scope_long_04__pimp1:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ pimp1 ]
+  iconPath: saika_pimp1
+
+Items.SCP_w_att_scope_long_04__pimp1.scpSkinIconPart: n"1002:long_04_pimp1"
+
+Items.SCP_w_att_scope_long_04__pimp2:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ pimp2 ]
+  iconPath: saika_pimp2
+
+Items.SCP_w_att_scope_long_04__pimp2.scpSkinIconPart: n"1002:long_04_pimp2"
+
+Items.SCP_w_att_scope_long_04_legendary__default:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ default ]
+  iconPath: saika_default
+
+Items.SCP_w_att_scope_long_04_legendary__default.scpSkinIconPart: n"1001:long_04_default"
+
+Items.SCP_w_att_scope_long_04_legendary__neon1:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ neon1 ]
+  iconPath: saika_neon1
+
+Items.SCP_w_att_scope_long_04_legendary__neon1.scpSkinIconPart: n"1001:long_04_neon1"
+
+Items.SCP_w_att_scope_long_04_legendary__neon2:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ neon2 ]
+  iconPath: saika_neon2
+
+Items.SCP_w_att_scope_long_04_legendary__neon2.scpSkinIconPart: n"1001:long_04_neon2"
+
+Items.SCP_w_att_scope_long_04_legendary__military1:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ military1 ]
+  iconPath: saika_military1
+
+Items.SCP_w_att_scope_long_04_legendary__military1.scpSkinIconPart: n"1002:long_04_military1"
+
+Items.SCP_w_att_scope_long_04_legendary__military2:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ military2 ]
+  iconPath: saika_military2
+
+Items.SCP_w_att_scope_long_04_legendary__military2.scpSkinIconPart: n"1002:long_04_military2"
+
+Items.SCP_w_att_scope_long_04_legendary__pimp1:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ pimp1 ]
+  iconPath: saika_pimp1
+
+Items.SCP_w_att_scope_long_04_legendary__pimp1.scpSkinIconPart: n"1002:long_04_pimp1"
+
+Items.SCP_w_att_scope_long_04_legendary__pimp2:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ pimp2 ]
+  iconPath: saika_pimp2
+
+Items.SCP_w_att_scope_long_04_legendary__pimp2.scpSkinIconPart: n"1002:long_04_pimp2"
+
+Items.SCP_w_att_scope_long_05__default:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ default ]
+  iconPath: scp_scope_long_05_default
+
+Items.SCP_w_att_scope_long_05__default.scpSkinIconPart: n"1002:long_05_default"
+
+UIIcon.scp_scope_long_05_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__military1:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ military1 ]
+  iconPath: scp_scope_long_05_military1
+
+Items.SCP_w_att_scope_long_05__military1.scpSkinIconPart: n"1002:long_05_military1"
+
+UIIcon.scp_scope_long_05_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__military2:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ military2 ]
+  iconPath: scp_scope_long_05_military2
+
+Items.SCP_w_att_scope_long_05__military2.scpSkinIconPart: n"1002:long_05_military2"
+
+UIIcon.scp_scope_long_05_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__neon1:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_long_05_neon1
+
+Items.SCP_w_att_scope_long_05__neon1.scpSkinIconPart: n"1002:long_05_neon1"
+
+UIIcon.scp_scope_long_05_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__neon2:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_long_05_neon2
+
+Items.SCP_w_att_scope_long_05__neon2.scpSkinIconPart: n"1002:long_05_neon2"
+
+UIIcon.scp_scope_long_05_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__pimp1:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_long_05_pimp1
+
+Items.SCP_w_att_scope_long_05__pimp1.scpSkinIconPart: n"1002:long_05_pimp1"
+
+UIIcon.scp_scope_long_05_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05__pimp2:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_long_05_pimp2
+
+Items.SCP_w_att_scope_long_05__pimp2.scpSkinIconPart: n"1002:long_05_pimp2"
+
+UIIcon.scp_scope_long_05_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_long_05_legendary__default:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ default ]
+  iconPath: scp_scope_long_05_default
+
+Items.SCP_w_att_scope_long_05_legendary__default.scpSkinIconPart: n"1002:long_05_default"
+
+Items.SCP_w_att_scope_long_05_legendary__military1:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ military1 ]
+  iconPath: scp_scope_long_05_military1
+
+Items.SCP_w_att_scope_long_05_legendary__military1.scpSkinIconPart: n"1002:long_05_military1"
+
+Items.SCP_w_att_scope_long_05_legendary__military2:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ military2 ]
+  iconPath: scp_scope_long_05_military2
+
+Items.SCP_w_att_scope_long_05_legendary__military2.scpSkinIconPart: n"1002:long_05_military2"
+
+Items.SCP_w_att_scope_long_05_legendary__neon1:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_long_05_neon1
+
+Items.SCP_w_att_scope_long_05_legendary__neon1.scpSkinIconPart: n"1002:long_05_neon1"
+
+Items.SCP_w_att_scope_long_05_legendary__neon2:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_long_05_neon2
+
+Items.SCP_w_att_scope_long_05_legendary__neon2.scpSkinIconPart: n"1002:long_05_neon2"
+
+Items.SCP_w_att_scope_long_05_legendary__pimp1:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_long_05_pimp1
+
+Items.SCP_w_att_scope_long_05_legendary__pimp1.scpSkinIconPart: n"1002:long_05_pimp1"
+
+Items.SCP_w_att_scope_long_05_legendary__pimp2:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_long_05_pimp2
+
+Items.SCP_w_att_scope_long_05_legendary__pimp2.scpSkinIconPart: n"1002:long_05_pimp2"
+
+UIIcon.scp_scope_long_06_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.scp_scope_long_06_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_06_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_01__default:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ default ]
+  iconPath: gimleteye_default
+
+Items.SCP_w_att_scope_short_01__default.scpSkinIconPart: n"1003:short_01_default"
+
+Items.SCP_w_att_scope_short_01__military1:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ military1 ]
+  iconPath: gimleteye_military1
+
+Items.SCP_w_att_scope_short_01__military1.scpSkinIconPart: n"1003:short_01_military1"
+
+Items.SCP_w_att_scope_short_01__neon1:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ neon1 ]
+  iconPath: gimleteye_neon1
+
+Items.SCP_w_att_scope_short_01__neon1.scpSkinIconPart: n"1003:short_01_neon1"
+
+Items.SCP_w_att_scope_short_01__pimp1:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ pimp1 ]
+  iconPath: gimleteye_pimp1
+
+Items.SCP_w_att_scope_short_01__pimp1.scpSkinIconPart: n"1003:short_01_pimp1"
+
+Items.SCP_w_att_scope_short_01__military2:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ military2 ]
+  iconPath: gimleteye_military2
+
+Items.SCP_w_att_scope_short_01__military2.scpSkinIconPart: n"1003:short_01_military2"
+
+Items.SCP_w_att_scope_short_01__neon2:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ neon2 ]
+  iconPath: gimleteye_neon2
+
+Items.SCP_w_att_scope_short_01__neon2.scpSkinIconPart: n"1003:short_01_neon2"
+
+Items.SCP_w_att_scope_short_01__pimp2:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ pimp2 ]
+  iconPath: gimleteye_pimp2
+
+Items.SCP_w_att_scope_short_01__pimp2.scpSkinIconPart: n"1004:short_01_pimp2"
+
+Items.SCP_w_att_scope_short_02__default:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ default ]
+  iconPath: hyakume_default
+
+Items.SCP_w_att_scope_short_02__default.scpSkinIconPart: n"1004:short_02_default"
+
+Items.SCP_w_att_scope_short_02__neon1:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ neon1 ]
+  iconPath: hyakume_neon1
+
+Items.SCP_w_att_scope_short_02__neon1.scpSkinIconPart: n"1004:short_02_neon1"
+
+Items.SCP_w_att_scope_short_02__military1:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ military1 ]
+  iconPath: hyakume_military1
+
+Items.SCP_w_att_scope_short_02__military1.scpSkinIconPart: n"1004:short_02_military1"
+
+Items.SCP_w_att_scope_short_02__military2:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ military2 ]
+  iconPath: hyakume_military2
+
+Items.SCP_w_att_scope_short_02__military2.scpSkinIconPart: n"1004:short_02_military2"
+
+Items.SCP_w_att_scope_short_02__pimp1:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ pimp1 ]
+  iconPath: hyakume_pimp1
+
+Items.SCP_w_att_scope_short_02__pimp1.scpSkinIconPart: n"1004:short_02_pimp1"
+
+Items.SCP_w_att_scope_short_02__pimp2:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ pimp2 ]
+  iconPath: hyakume_pimp2
+
+Items.SCP_w_att_scope_short_02__pimp2.scpSkinIconPart: n"1004:short_02_pimp2"
+
+Items.SCP_w_att_scope_short_02__neon2:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ neon2 ]
+  iconPath: hyakume_neon2
+
+Items.SCP_w_att_scope_short_02__neon2.scpSkinIconPart: n"1004:short_02_neon2"
+
+Items.SCP_w_att_scope_short_03__default:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ default ]
+  iconPath: add_vantage_default
+
+Items.SCP_w_att_scope_short_03__default.scpSkinIconPart: n"1004:short_03_default"
+
+Items.SCP_w_att_scope_short_03__frank:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ frank ]
+  iconPath: add_vantage_franks
+
+Items.SCP_w_att_scope_short_03__frank.scpSkinIconPart: n"1004:short_03_frank"
+
+Items.SCP_w_att_scope_short_03__pimp1:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ pimp1 ]
+  iconPath: add_vantage_pimp1
+
+Items.SCP_w_att_scope_short_03__pimp1.scpSkinIconPart: n"1004:short_03_pimp1"
+
+Items.SCP_w_att_scope_short_03__pimp2:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ pimp2 ]
+  iconPath: add_vantage_pimp2
+
+Items.SCP_w_att_scope_short_03__pimp2.scpSkinIconPart: n"1004:short_03_pimp2"
+
+Items.SCP_w_att_scope_short_03__neon1:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ neon1 ]
+  iconPath: add_vantage_neon1
+
+Items.SCP_w_att_scope_short_03__neon1.scpSkinIconPart: n"1005:short_03_neon1"
+
+Items.SCP_w_att_scope_short_03__neon2:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ neon2 ]
+  iconPath: add_vantage_neon2
+
+Items.SCP_w_att_scope_short_03__neon2.scpSkinIconPart: n"1005:short_03_neon2"
+
+Items.SCP_w_att_scope_short_03__military1:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ military1 ]
+  iconPath: add_vantage_military1
+
+Items.SCP_w_att_scope_short_03__military1.scpSkinIconPart: n"1005:short_03_military1"
+
+Items.SCP_w_att_scope_short_03__military2:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ military2 ]
+  iconPath: add_vantage_military2
+
+Items.SCP_w_att_scope_short_03__military2.scpSkinIconPart: n"1005:short_03_military2"
+
+Items.SCP_w_att_scope_short_04__default:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ default ]
+  iconPath: scp_scope_short_04_default
+
+Items.SCP_w_att_scope_short_04__default.scpSkinIconPart: n"1005:short_04_default"
+
+UIIcon.scp_scope_short_04_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__military1:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ military1 ]
+  iconPath: scp_scope_short_04_military1
+
+Items.SCP_w_att_scope_short_04__military1.scpSkinIconPart: n"1005:short_04_military1"
+
+UIIcon.scp_scope_short_04_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__military2:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ military2 ]
+  iconPath: scp_scope_short_04_military2
+
+Items.SCP_w_att_scope_short_04__military2.scpSkinIconPart: n"1005:short_04_military2"
+
+UIIcon.scp_scope_short_04_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__neon1:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_04_neon1
+
+Items.SCP_w_att_scope_short_04__neon1.scpSkinIconPart: n"1005:short_04_neon1"
+
+UIIcon.scp_scope_short_04_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__neon2:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_04_neon2
+
+Items.SCP_w_att_scope_short_04__neon2.scpSkinIconPart: n"1005:short_04_neon2"
+
+UIIcon.scp_scope_short_04_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__pimp1:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_short_04_pimp1
+
+Items.SCP_w_att_scope_short_04__pimp1.scpSkinIconPart: n"1005:short_04_pimp1"
+
+UIIcon.scp_scope_short_04_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_04__pimp2:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_short_04_pimp2
+
+Items.SCP_w_att_scope_short_04__pimp2.scpSkinIconPart: n"1005:short_04_pimp2"
+
+UIIcon.scp_scope_short_04_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__default:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ default ]
+  iconPath: scp_scope_short_05_default
+
+Items.SCP_w_att_scope_short_05__default.scpSkinIconPart: n"1005:short_05_default"
+
+UIIcon.scp_scope_short_05_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__military1:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ military1 ]
+  iconPath: scp_scope_short_05_military1
+
+Items.SCP_w_att_scope_short_05__military1.scpSkinIconPart: n"1006:short_05_military1"
+
+UIIcon.scp_scope_short_05_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__military2:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ military2 ]
+  iconPath: scp_scope_short_05_military2
+
+Items.SCP_w_att_scope_short_05__military2.scpSkinIconPart: n"1006:short_05_military2"
+
+UIIcon.scp_scope_short_05_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__neon1:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_05_neon1
+
+Items.SCP_w_att_scope_short_05__neon1.scpSkinIconPart: n"1006:short_05_neon1"
+
+UIIcon.scp_scope_short_05_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__neon2:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_05_neon2
+
+Items.SCP_w_att_scope_short_05__neon2.scpSkinIconPart: n"1006:short_05_neon2"
+
+UIIcon.scp_scope_short_05_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__pimp1:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_short_05_pimp1
+
+Items.SCP_w_att_scope_short_05__pimp1.scpSkinIconPart: n"1006:short_05_pimp1"
+
+UIIcon.scp_scope_short_05_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_05__pimp2:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_short_05_pimp2
+
+Items.SCP_w_att_scope_short_05__pimp2.scpSkinIconPart: n"1006:short_05_pimp2"
+
+UIIcon.scp_scope_short_05_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_06__default:
+  $base: Items.w_att_scope_short_06
+  visualTags: [ default ]
+  iconPath: scp_scope_short_06_default
+
+Items.SCP_w_att_scope_short_06__default.scpSkinIconPart: n"1006:short_06_default"
+
+UIIcon.scp_scope_short_06_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_06__neon1:
+  $base: Items.w_att_scope_short_06
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_06_neon1
+
+Items.SCP_w_att_scope_short_06__neon1.scpSkinIconPart: n"1006:short_06_neon1"
+
+UIIcon.scp_scope_short_06_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_06__neon2:
+  $base: Items.w_att_scope_short_06
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_06_neon2
+
+Items.SCP_w_att_scope_short_06__neon2.scpSkinIconPart: n"1006:short_06_neon2"
+
+UIIcon.scp_scope_short_06_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_06__neon3:
+  $base: Items.w_att_scope_short_06
+  visualTags: [ neon3 ]
+  iconPath: scp_scope_short_06_neon3
+
+Items.SCP_w_att_scope_short_06__neon3.scpSkinIconPart: n"1006:short_06_neon3"
+
+UIIcon.scp_scope_short_06_neon3:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_neon3
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_06_legendary__default:
+  $base: Items.w_att_scope_short_06_legendary
+  visualTags: [ default ]
+  iconPath: scp_scope_short_06_default
+
+Items.SCP_w_att_scope_short_06_legendary__default.scpSkinIconPart: n"1006:short_06_default"
+
+Items.SCP_w_att_scope_short_06_legendary__neon1:
+  $base: Items.w_att_scope_short_06_legendary
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_06_neon1
+
+Items.SCP_w_att_scope_short_06_legendary__neon1.scpSkinIconPart: n"1006:short_06_neon1"
+
+Items.SCP_w_att_scope_short_06_legendary__neon2:
+  $base: Items.w_att_scope_short_06_legendary
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_06_neon2
+
+Items.SCP_w_att_scope_short_06_legendary__neon2.scpSkinIconPart: n"1006:short_06_neon2"
+
+Items.SCP_w_att_scope_short_06_legendary__neon3:
+  $base: Items.w_att_scope_short_06_legendary
+  visualTags: [ neon3 ]
+  iconPath: scp_scope_short_06_neon3
+
+Items.SCP_w_att_scope_short_06_legendary__neon3.scpSkinIconPart: n"1006:short_06_neon3"
+
+Items.SCP_w_att_scope_short_07__default:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ default ]
+  iconPath: scp_scope_short_07_default
+
+Items.SCP_w_att_scope_short_07__default.scpSkinIconPart: n"1006:short_07_default"
+
+UIIcon.scp_scope_short_07_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__military1:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ military1 ]
+  iconPath: scp_scope_short_07_military1
+
+Items.SCP_w_att_scope_short_07__military1.scpSkinIconPart: n"1006:short_07_military1"
+
+UIIcon.scp_scope_short_07_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__military2:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ military2 ]
+  iconPath: scp_scope_short_07_military2
+
+Items.SCP_w_att_scope_short_07__military2.scpSkinIconPart: n"1007:short_07_military2"
+
+UIIcon.scp_scope_short_07_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__neon1:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_07_neon1
+
+Items.SCP_w_att_scope_short_07__neon1.scpSkinIconPart: n"1007:short_07_neon1"
+
+UIIcon.scp_scope_short_07_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__neon2:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_07_neon2
+
+Items.SCP_w_att_scope_short_07__neon2.scpSkinIconPart: n"1007:short_07_neon2"
+
+UIIcon.scp_scope_short_07_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__pimp1:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_short_07_pimp1
+
+Items.SCP_w_att_scope_short_07__pimp1.scpSkinIconPart: n"1007:short_07_pimp1"
+
+UIIcon.scp_scope_short_07_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07__pimp2:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_short_07_pimp2
+
+Items.SCP_w_att_scope_short_07__pimp2.scpSkinIconPart: n"1007:short_07_pimp2"
+
+UIIcon.scp_scope_short_07_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_short_07_legendary__default:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ default ]
+  iconPath: scp_scope_short_07_default
+
+Items.SCP_w_att_scope_short_07_legendary__default.scpSkinIconPart: n"1006:short_07_default"
+
+Items.SCP_w_att_scope_short_07_legendary__military1:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ military1 ]
+  iconPath: scp_scope_short_07_military1
+
+Items.SCP_w_att_scope_short_07_legendary__military1.scpSkinIconPart: n"1006:short_07_military1"
+
+Items.SCP_w_att_scope_short_07_legendary__military2:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ military2 ]
+  iconPath: scp_scope_short_07_military2
+
+Items.SCP_w_att_scope_short_07_legendary__military2.scpSkinIconPart: n"1007:short_07_military2"
+
+Items.SCP_w_att_scope_short_07_legendary__neon1:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_short_07_neon1
+
+Items.SCP_w_att_scope_short_07_legendary__neon1.scpSkinIconPart: n"1007:short_07_neon1"
+
+Items.SCP_w_att_scope_short_07_legendary__neon2:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_short_07_neon2
+
+Items.SCP_w_att_scope_short_07_legendary__neon2.scpSkinIconPart: n"1007:short_07_neon2"
+
+Items.SCP_w_att_scope_short_07_legendary__pimp1:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_short_07_pimp1
+
+Items.SCP_w_att_scope_short_07_legendary__pimp1.scpSkinIconPart: n"1007:short_07_pimp1"
+
+Items.SCP_w_att_scope_short_07_legendary__pimp2:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_short_07_pimp2
+
+Items.SCP_w_att_scope_short_07_legendary__pimp2.scpSkinIconPart: n"1007:short_07_pimp2"
+
+Items.SCP_w_att_scope_sniper_01__default:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ default ]
+  iconPath: scp_scope_sniper_01_default
+
+Items.SCP_w_att_scope_sniper_01__default.scpSkinIconPart: n"1007:sniper_01_default"
+
+UIIcon.scp_scope_sniper_01_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__panam:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ panam ]
+  iconPath: scp_scope_sniper_01_panam
+
+Items.SCP_w_att_scope_sniper_01__panam.scpSkinIconPart: n"1007:sniper_01_panam"
+
+UIIcon.scp_scope_sniper_01_panam:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_panam
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__buck:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ buck ]
+  iconPath: scp_scope_sniper_01_buck
+
+Items.SCP_w_att_scope_sniper_01__buck.scpSkinIconPart: n"1007:sniper_01_buck"
+
+UIIcon.scp_scope_sniper_01_buck:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_buck
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__breakthrough:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ breakthrough ]
+  iconPath: scp_scope_sniper_01_breakthrough
+
+Items.SCP_w_att_scope_sniper_01__breakthrough.scpSkinIconPart: n"1007:sniper_01_breakthrough"
+
+UIIcon.scp_scope_sniper_01_breakthrough:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_breakthrough
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__military1:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ military1 ]
+  iconPath: scp_scope_sniper_01_military1
+
+Items.SCP_w_att_scope_sniper_01__military1.scpSkinIconPart: n"1007:sniper_01_military1"
+
+UIIcon.scp_scope_sniper_01_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__military2:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ military2 ]
+  iconPath: scp_scope_sniper_01_military2
+
+Items.SCP_w_att_scope_sniper_01__military2.scpSkinIconPart: n"1007:sniper_01_military2"
+
+UIIcon.scp_scope_sniper_01_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__neon1:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_sniper_01_neon1
+
+Items.SCP_w_att_scope_sniper_01__neon1.scpSkinIconPart: n"1007:sniper_01_neon1"
+
+UIIcon.scp_scope_sniper_01_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__neon2:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_sniper_01_neon2
+
+Items.SCP_w_att_scope_sniper_01__neon2.scpSkinIconPart: n"1008:sniper_01_neon2"
+
+UIIcon.scp_scope_sniper_01_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__pimp1:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_sniper_01_pimp1
+
+Items.SCP_w_att_scope_sniper_01__pimp1.scpSkinIconPart: n"1008:sniper_01_pimp1"
+
+UIIcon.scp_scope_sniper_01_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__pimp2:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_sniper_01_pimp2
+
+Items.SCP_w_att_scope_sniper_01__pimp2.scpSkinIconPart: n"1008:sniper_01_pimp2"
+
+UIIcon.scp_scope_sniper_01_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01__reed:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ reed ]
+  iconPath: scp_scope_sniper_01_reed
+
+Items.SCP_w_att_scope_sniper_01__reed.scpSkinIconPart: n"1008:sniper_01_reed"
+
+UIIcon.scp_scope_sniper_01_reed:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_reed
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_01_legendary__default:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ default ]
+  iconPath: scp_scope_sniper_01_default
+
+Items.SCP_w_att_scope_sniper_01_legendary__default.scpSkinIconPart: n"1007:sniper_01_default"
+
+Items.SCP_w_att_scope_sniper_01_legendary__panam:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ panam ]
+  iconPath: scp_scope_sniper_01_panam
+
+Items.SCP_w_att_scope_sniper_01_legendary__panam.scpSkinIconPart: n"1007:sniper_01_panam"
+
+Items.SCP_w_att_scope_sniper_01_legendary__buck:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ buck ]
+  iconPath: scp_scope_sniper_01_buck
+
+Items.SCP_w_att_scope_sniper_01_legendary__buck.scpSkinIconPart: n"1007:sniper_01_buck"
+
+Items.SCP_w_att_scope_sniper_01_legendary__breakthrough:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ breakthrough ]
+  iconPath: scp_scope_sniper_01_breakthrough
+
+Items.SCP_w_att_scope_sniper_01_legendary__breakthrough.scpSkinIconPart: n"1007:sniper_01_breakthrough"
+
+Items.SCP_w_att_scope_sniper_01_legendary__military1:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ military1 ]
+  iconPath: scp_scope_sniper_01_military1
+
+Items.SCP_w_att_scope_sniper_01_legendary__military1.scpSkinIconPart: n"1007:sniper_01_military1"
+
+Items.SCP_w_att_scope_sniper_01_legendary__military2:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ military2 ]
+  iconPath: scp_scope_sniper_01_military2
+
+Items.SCP_w_att_scope_sniper_01_legendary__military2.scpSkinIconPart: n"1007:sniper_01_military2"
+
+Items.SCP_w_att_scope_sniper_01_legendary__neon1:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_sniper_01_neon1
+
+Items.SCP_w_att_scope_sniper_01_legendary__neon1.scpSkinIconPart: n"1007:sniper_01_neon1"
+
+Items.SCP_w_att_scope_sniper_01_legendary__neon2:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_sniper_01_neon2
+
+Items.SCP_w_att_scope_sniper_01_legendary__neon2.scpSkinIconPart: n"1008:sniper_01_neon2"
+
+Items.SCP_w_att_scope_sniper_01_legendary__pimp1:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_sniper_01_pimp1
+
+Items.SCP_w_att_scope_sniper_01_legendary__pimp1.scpSkinIconPart: n"1008:sniper_01_pimp1"
+
+Items.SCP_w_att_scope_sniper_01_legendary__pimp2:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_sniper_01_pimp2
+
+Items.SCP_w_att_scope_sniper_01_legendary__pimp2.scpSkinIconPart: n"1008:sniper_01_pimp2"
+
+Items.SCP_w_att_scope_sniper_01_legendary__reed:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ reed ]
+  iconPath: scp_scope_sniper_01_reed
+
+Items.SCP_w_att_scope_sniper_01_legendary__reed.scpSkinIconPart: n"1008:sniper_01_reed"
+
+Items.SCP_w_att_scope_sniper_02__default:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ default ]
+  iconPath: prospecta_default
+
+Items.SCP_w_att_scope_sniper_02__default.scpSkinIconPart: n"1008:sniper_02_default"
+
+Items.SCP_w_att_scope_sniper_02__military1:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ military1 ]
+  iconPath: prospecta_military1
+
+Items.SCP_w_att_scope_sniper_02__military1.scpSkinIconPart: n"1008:sniper_02_military1"
+
+Items.SCP_w_att_scope_sniper_02__military2:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ military2 ]
+  iconPath: prospecta_military2
+
+Items.SCP_w_att_scope_sniper_02__military2.scpSkinIconPart: n"1008:sniper_02_military2"
+
+Items.SCP_w_att_scope_sniper_02__neon1:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ neon1 ]
+  iconPath: prospecta_neon1
+
+Items.SCP_w_att_scope_sniper_02__neon1.scpSkinIconPart: n"1008:sniper_02_neon1"
+
+Items.SCP_w_att_scope_sniper_02__neon2:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ neon2 ]
+  iconPath: prospecta_neon2
+
+Items.SCP_w_att_scope_sniper_02__neon2.scpSkinIconPart: n"1008:sniper_02_neon2"
+
+Items.SCP_w_att_scope_sniper_02__pimp1:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ pimp1 ]
+  iconPath: prospecta_pimp1
+
+Items.SCP_w_att_scope_sniper_02__pimp1.scpSkinIconPart: n"1008:sniper_02_pimp1"
+
+Items.SCP_w_att_scope_sniper_02__pimp2:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ pimp2 ]
+  iconPath: prospecta_pimp2
+
+Items.SCP_w_att_scope_sniper_02__pimp2.scpSkinIconPart: n"1008:sniper_02_pimp2"
+
+Items.SCP_w_att_scope_sniper_03__default:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ default ]
+  iconPath: scp_scope_sniper_03_default
+
+Items.SCP_w_att_scope_sniper_03__default.scpSkinIconPart: n"1008:sniper_03_default"
+
+UIIcon.scp_scope_sniper_03_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__military1:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ military1 ]
+  iconPath: scp_scope_sniper_03_military1
+
+Items.SCP_w_att_scope_sniper_03__military1.scpSkinIconPart: n"1009:sniper_03_military1"
+
+UIIcon.scp_scope_sniper_03_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__military2:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ military2 ]
+  iconPath: scp_scope_sniper_03_military2
+
+Items.SCP_w_att_scope_sniper_03__military2.scpSkinIconPart: n"1009:sniper_03_military2"
+
+UIIcon.scp_scope_sniper_03_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__pimp1:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_sniper_03_pimp1
+
+Items.SCP_w_att_scope_sniper_03__pimp1.scpSkinIconPart: n"1009:sniper_03_pimp1"
+
+UIIcon.scp_scope_sniper_03_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__pimp2:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_sniper_03_pimp2
+
+Items.SCP_w_att_scope_sniper_03__pimp2.scpSkinIconPart: n"1009:sniper_03_pimp2"
+
+UIIcon.scp_scope_sniper_03_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__neon1:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_sniper_03_neon1
+
+Items.SCP_w_att_scope_sniper_03__neon1.scpSkinIconPart: n"1009:sniper_03_neon1"
+
+UIIcon.scp_scope_sniper_03_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03__neon2:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_sniper_03_neon2
+
+Items.SCP_w_att_scope_sniper_03__neon2.scpSkinIconPart: n"1009:sniper_03_neon2"
+
+UIIcon.scp_scope_sniper_03_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+Items.SCP_w_att_scope_sniper_03_legendary__default:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ default ]
+  iconPath: scp_scope_sniper_03_default
+
+Items.SCP_w_att_scope_sniper_03_legendary__default.scpSkinIconPart: n"1008:sniper_03_default"
+
+Items.SCP_w_att_scope_sniper_03_legendary__military1:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ military1 ]
+  iconPath: scp_scope_sniper_03_military1
+
+Items.SCP_w_att_scope_sniper_03_legendary__military1.scpSkinIconPart: n"1009:sniper_03_military1"
+
+Items.SCP_w_att_scope_sniper_03_legendary__military2:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ military2 ]
+  iconPath: scp_scope_sniper_03_military2
+
+Items.SCP_w_att_scope_sniper_03_legendary__military2.scpSkinIconPart: n"1009:sniper_03_military2"
+
+Items.SCP_w_att_scope_sniper_03_legendary__pimp1:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ pimp1 ]
+  iconPath: scp_scope_sniper_03_pimp1
+
+Items.SCP_w_att_scope_sniper_03_legendary__pimp1.scpSkinIconPart: n"1009:sniper_03_pimp1"
+
+Items.SCP_w_att_scope_sniper_03_legendary__pimp2:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ pimp2 ]
+  iconPath: scp_scope_sniper_03_pimp2
+
+Items.SCP_w_att_scope_sniper_03_legendary__pimp2.scpSkinIconPart: n"1009:sniper_03_pimp2"
+
+Items.SCP_w_att_scope_sniper_03_legendary__neon1:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ neon1 ]
+  iconPath: scp_scope_sniper_03_neon1
+
+Items.SCP_w_att_scope_sniper_03_legendary__neon1.scpSkinIconPart: n"1009:sniper_03_neon1"
+
+Items.SCP_w_att_scope_sniper_03_legendary__neon2:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ neon2 ]
+  iconPath: scp_scope_sniper_03_neon2
+
+Items.SCP_w_att_scope_sniper_03_legendary__neon2.scpSkinIconPart: n"1009:sniper_03_neon2"

@@ -1,0 +1,3 @@
+# Seed the additive catalogue for all attachment providers.
+SkinShaker.attachmentLookNames:
+  - n"None"

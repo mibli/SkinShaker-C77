@@ -1,0 +1,11 @@
+/tags*
+/dist/
+/packs/*/build/
+/packs/sss/build-recipes.yaml
+/packs/sss/.scope-cache/
+__pycache__/
+
+/build/
+.tools/
+
+.env.mk

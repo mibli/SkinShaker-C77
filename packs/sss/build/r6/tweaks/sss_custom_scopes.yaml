@@ -1,0 +1,245 @@
+Items.SSS_w_att_scope_long_01__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_01
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_01__sss_custom_matte_black
+  iconPath: grandstand_default
+Items.SSS_w_att_scope_long_01__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_01"
+Items.SSS_w_att_scope_long_01__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_01__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_02__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_02
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_02__sss_custom_matte_black
+  iconPath: percipient_deafult
+Items.SSS_w_att_scope_long_02__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_02"
+Items.SSS_w_att_scope_long_02__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_02__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_03__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_03
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_03__sss_custom_matte_black
+  iconPath: clearvue_default
+Items.SSS_w_att_scope_long_03__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_03"
+Items.SSS_w_att_scope_long_03__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_03__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_04__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_04
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_04__sss_custom_matte_black
+  iconPath: saika_default
+Items.SSS_w_att_scope_long_04__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_04"
+Items.SSS_w_att_scope_long_04__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_04__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_04_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_04_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_04__sss_custom_matte_black
+  iconPath: saika_default
+Items.SSS_w_att_scope_long_04_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_04_legendary"
+Items.SSS_w_att_scope_long_04_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_04_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_05__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_05
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_05__sss_custom_matte_black
+  iconPath: w_att__scope_long_05
+Items.SSS_w_att_scope_long_05__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_05"
+Items.SSS_w_att_scope_long_05__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_05__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_05_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_05_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_05__sss_custom_matte_black
+  iconPath: w_att__scope_long_05
+Items.SSS_w_att_scope_long_05_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_05_legendary"
+Items.SSS_w_att_scope_long_05_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_05_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_long_06__sss_custom_matte_black:
+  $base: Items.w_att_scope_long_06
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_long_06__sss_custom_matte_black
+  iconPath: kairo
+Items.SSS_w_att_scope_long_06__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_long_06"
+Items.SSS_w_att_scope_long_06__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_long_06__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_01__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_01
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_01__sss_custom_matte_black
+  iconPath: gimleteye_default
+Items.SSS_w_att_scope_short_01__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_01"
+Items.SSS_w_att_scope_short_01__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_01__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_02__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_02
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_02__sss_custom_matte_black
+  iconPath: hyakume_default
+Items.SSS_w_att_scope_short_02__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_02"
+Items.SSS_w_att_scope_short_02__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_02__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_03__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_03
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_03__sss_custom_matte_black
+  iconPath: add_vantage_default
+Items.SSS_w_att_scope_short_03__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_03"
+Items.SSS_w_att_scope_short_03__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_03__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_04__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_04
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_04__sss_custom_matte_black
+  iconPath: kanone_mini_default
+Items.SSS_w_att_scope_short_04__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_04"
+Items.SSS_w_att_scope_short_04__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_04__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_05__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_05
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_05__sss_custom_matte_black
+  iconPath: type_2067_default
+Items.SSS_w_att_scope_short_05__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_05"
+Items.SSS_w_att_scope_short_05__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_05__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_06__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_06
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_06__sss_custom_matte_black
+  iconPath: w_att_scope_short_06
+Items.SSS_w_att_scope_short_06__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_06"
+Items.SSS_w_att_scope_short_06__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_06__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_06_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_06_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_06__sss_custom_matte_black
+  iconPath: w_att_scope_short_06
+Items.SSS_w_att_scope_short_06_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_06_legendary"
+Items.SSS_w_att_scope_short_06_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_06_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_07__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_07
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_07__sss_custom_matte_black
+  iconPath: w_att_scope_short_07
+Items.SSS_w_att_scope_short_07__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_07"
+Items.SSS_w_att_scope_short_07__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_07__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_short_07_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_short_07_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_short_07__sss_custom_matte_black
+  iconPath: w_att_scope_short_07
+Items.SSS_w_att_scope_short_07_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_short_07_legendary"
+Items.SSS_w_att_scope_short_07_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_short_07_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_sniper_01__sss_custom_matte_black:
+  $base: Items.w_att_scope_sniper_01
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_sniper_01__sss_custom_matte_black
+  iconPath: kanone_max_default
+Items.SSS_w_att_scope_sniper_01__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_sniper_01"
+Items.SSS_w_att_scope_sniper_01__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_sniper_01__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_sniper_01_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_sniper_01_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_sniper_01__sss_custom_matte_black
+  iconPath: kanone_max_default
+Items.SSS_w_att_scope_sniper_01_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_sniper_01_legendary"
+Items.SSS_w_att_scope_sniper_01_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_sniper_01_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_sniper_02__sss_custom_matte_black:
+  $base: Items.w_att_scope_sniper_02
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_sniper_02__sss_custom_matte_black
+  iconPath: prospecta_default
+Items.SSS_w_att_scope_sniper_02__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_sniper_02"
+Items.SSS_w_att_scope_sniper_02__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_sniper_02__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_sniper_03__sss_custom_matte_black:
+  $base: Items.w_att_scope_sniper_03
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_sniper_03__sss_custom_matte_black
+  iconPath: w_att__scope_sniper_03
+Items.SSS_w_att_scope_sniper_03__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_sniper_03"
+Items.SSS_w_att_scope_sniper_03__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_sniper_03__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+Items.SSS_w_att_scope_sniper_03_legendary__sss_custom_matte_black:
+  $base: Items.w_att_scope_sniper_03_legendary
+  visualTags: [ sss_custom_matte_black ]
+  appearanceResourceName: sss_private_sniper_03__sss_custom_matte_black
+  iconPath: w_att__scope_sniper_03
+Items.SSS_w_att_scope_sniper_03_legendary__sss_custom_matte_black.skinShakerSource: "Items.w_att_scope_sniper_03_legendary"
+Items.SSS_w_att_scope_sniper_03_legendary__sss_custom_matte_black.skinShakerLabel: "Matte Black"
+Items.SSS_w_att_scope_sniper_03_legendary__sss_custom_matte_black.skinShakerProvenance: "SSS"
+
+UIIcon.undefined_sss_private_long_01__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.grandstand_default
+
+UIIcon.undefined_sss_private_long_02__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.percipient_deafult
+
+UIIcon.undefined_sss_private_long_03__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.clearvue_default
+
+UIIcon.undefined_sss_private_long_04__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.saika_default
+
+UIIcon.undefined_sss_private_long_05__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.w_att__scope_long_05
+
+UIIcon.undefined_sss_private_long_06__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.kairo
+
+UIIcon.undefined_sss_private_short_01__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.gimleteye_default
+
+UIIcon.undefined_sss_private_short_02__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.hyakume_default
+
+UIIcon.undefined_sss_private_short_03__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.add_vantage_default
+
+UIIcon.undefined_sss_private_short_04__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.kanone_mini_default
+
+UIIcon.undefined_sss_private_short_05__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.type_2067_default
+
+UIIcon.undefined_sss_private_short_06__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.w_att_scope_short_06
+
+UIIcon.undefined_sss_private_short_07__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.w_att_scope_short_07
+
+UIIcon.undefined_sss_private_sniper_01__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.kanone_max_default
+
+UIIcon.undefined_sss_private_sniper_02__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.prospecta_default
+
+UIIcon.undefined_sss_private_sniper_03__sss_custom_matte_black_None__sss_custom_matte_black:
+  $base: UIIcon.w_att__scope_sniper_03

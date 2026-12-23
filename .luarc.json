@@ -1,0 +1,4 @@
+{
+  "runtime.version": "LuaJIT",
+  "diagnostics.globals": ["Game", "Observe", "Override", "registerForEvent"]
+}

@@ -1,0 +1,6 @@
+source_roots = ["runtime/r6/scripts/IronFixer"]
+
+[format]
+indent = 4
+max_width = 100
+

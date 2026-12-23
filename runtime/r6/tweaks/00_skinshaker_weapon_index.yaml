@@ -1,0 +1,6 @@
+# Pack authors append family declaration names here (array:String).
+SkinShaker.weaponFamilies:
+  - ""
+# Internal startup output. Pack authors never populate this flat.
+SkinShaker.weaponLookNames:
+  - ""

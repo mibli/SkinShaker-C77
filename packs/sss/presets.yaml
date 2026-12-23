@@ -1,0 +1,45 @@
+# The 16 models were discovered in the game 2.51 inspection.
+# Representative in-game checks: short_01, short_02, long_05, short_06, sniper_03.
+# Remaining layer selections are based on the offline audit.
+models: all
+
+# Reusable material finishes, independent of the picker label or model.
+materials:
+  matte_black:
+    color: "#000000"
+    roughness: 0.85
+    metalness: 0.15
+
+# Stable picker IDs; changing a material does not rename a record.
+presets:
+  matte_black:
+    label: Matte Black
+    material: matte_black
+
+# Shared housing selection; glass, grime, inactive layers omitted.
+# Include opaque housing and likely housing overlays from the inspection.
+scope_layers:
+  long_01: [0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 15, 16, 17, 18]
+  long_02: [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18]
+  long_03: [0, 1, 2, 3, 4, 10, 11, 15, 18]
+  long_04: [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 16, 17, 18, 19]
+  long_05: [0, 1, 2, 3, 5, 6, 7, 8, 9, 13, 16, 18, 19]
+  long_06: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 17, 19]
+  short_01: [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 17, 18]
+  short_02: [0, 1, 2, 3, 4, 6, 8, 9, 10, 12, 13, 14, 15, 16]
+  short_03: [0, 1, 3, 4, 5, 6, 7, 12, 18]
+  short_04: [0, 2, 3, 4, 5, 7, 8, 12, 13, 14, 16, 18]
+  short_05: [0, 1, 2, 3, 4, 7, 10, 18]
+  short_06: [0, 1, 2, 3, 4, 8, 9, 10, 12, 13, 14, 15]
+  short_07: [0, 1, 2, 3, 4, 11, 12, 13, 19]
+  sniper_01: [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 16]
+  sniper_02: [0, 1, 2, 3, 4, 10, 16, 18, 19]
+  sniper_03: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18]
+
+# Optional per-model/preset overrides, e.g.
+# overrides:
+#   short_01:
+#     matte_black:
+#       roughness: 0.9
+#       layer_materials:
+#         10: matte_black

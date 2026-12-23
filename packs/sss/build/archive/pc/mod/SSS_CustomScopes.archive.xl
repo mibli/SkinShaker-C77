@@ -1,0 +1,54 @@
+factories:
+- sss_custom_scopes\private_scope_parts.csv
+resource:
+  patch:
+    sss_custom_scopes\long_01\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_01\entities\meshes\w_att__scope_long_01_01.mesh
+    sss_custom_scopes\long_01\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_01\entities\meshes\w_att__scope_long_01_01_cap.mesh
+    sss_custom_scopes\long_02\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_02\entities\meshes\w_att__scope_long_02_01.mesh
+    sss_custom_scopes\long_02\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_02\entities\meshes\w_att__scope_long_02_01_cap.mesh
+    sss_custom_scopes\long_03\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_03\entities\meshes\w_att__scope_long_03_01.mesh
+    sss_custom_scopes\long_03\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_03\entities\meshes\w_att__scope_long_03_01_cap.mesh
+    sss_custom_scopes\long_04\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_04\entities\meshes\w_att__scope_long_04_01.mesh
+    sss_custom_scopes\long_05\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_05\entities\meshes\w_att__scope_long_05_01.mesh
+    sss_custom_scopes\long_05\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_long_05\entities\meshes\w_att__scope_long_05_01_cap.mesh
+    sss_custom_scopes\long_06\sss_custom_matte_black\scope.mesh:
+    - ep1\weapons\firearms\attachments\scope\w_att__scope_long_06\entities\meshes\w_att__scope_long_06_01.mesh
+    sss_custom_scopes\short_01\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_01\entities\meshes\w_att__scope_short_01_01.mesh
+    sss_custom_scopes\short_02\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_02\entities\meshes\w_att__scope_short_02_01.mesh
+    sss_custom_scopes\short_02\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_02\entities\meshes\w_att__scope_short_02_01_cap.mesh
+    sss_custom_scopes\short_03\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_03\entities\meshes\w_att__scope_short_03_01.mesh
+    sss_custom_scopes\short_04\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_04\entities\meshes\w_att__scope_short_04_01.mesh
+    sss_custom_scopes\short_05\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_05\entities\meshes\w_att__scope_short_05_01.mesh
+    sss_custom_scopes\short_06\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_06\entities\meshes\w_att__scope_short_06_01.mesh
+    sss_custom_scopes\short_06\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_06\entities\meshes\w_att__scope_short_06_01_cap.mesh
+    sss_custom_scopes\short_07\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_short_07\entities\meshes\w_att__scope_short_07_01.mesh
+    sss_custom_scopes\sniper_01\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_01\entities\meshes\w_att__scope_sniper_01_01.mesh
+    sss_custom_scopes\sniper_01\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_01\entities\meshes\w_att__scope_sniper_01_01_cap.mesh
+    sss_custom_scopes\sniper_02\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_02\entities\meshes\w_att__scope_sniper_02_01.mesh
+    sss_custom_scopes\sniper_02\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_02\entities\meshes\w_att__scope_sniper_02_01_cap.mesh
+    sss_custom_scopes\sniper_03\sss_custom_matte_black\scope.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_03\entities\meshes\w_att__scope_sniper_03_01.mesh
+    sss_custom_scopes\sniper_03\sss_custom_matte_black\secondary\cap.mesh:
+    - base\weapons\firearms\attachments\scope\w_att__scope_sniper_03\entities\meshes\w_att__scope_sniper_03_01_cap.mesh

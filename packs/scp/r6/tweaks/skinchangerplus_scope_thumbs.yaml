@@ -1,0 +1,419 @@
+# Original scope inventory artwork: gramersssss, Weapon and Scope Skin Changer Plus
+# https://www.nexusmods.com/cyberpunk2077/mods/34227
+# Native aliases and original inventory atlas associations, not SCP picker renders.
+
+UIIcon.SkinShaker_scope_long_01_default:
+  $base: UIIcon.grandstand_default
+
+UIIcon.SkinShaker_scope_long_01_military1:
+  $base: UIIcon.grandstand_military1
+
+UIIcon.SkinShaker_scope_long_01_military2:
+  $base: UIIcon.grandstand_military2
+
+UIIcon.SkinShaker_scope_long_01_neon1:
+  $base: UIIcon.grandstand_neon1
+
+UIIcon.SkinShaker_scope_long_01_neon2:
+  $base: UIIcon.grandstand_neon2
+
+UIIcon.SkinShaker_scope_long_01_pimp1:
+  $base: UIIcon.grandstand_pimp1
+
+UIIcon.SkinShaker_scope_long_01_pimp2:
+  $base: UIIcon.grandstand_pimp2
+
+UIIcon.SkinShaker_scope_long_02_default:
+  $base: UIIcon.percipient_deafult
+
+UIIcon.SkinShaker_scope_long_02_military1:
+  $base: UIIcon.percipient_military1
+
+UIIcon.SkinShaker_scope_long_02_military2:
+  $base: UIIcon.percipient_military2
+
+UIIcon.SkinShaker_scope_long_02_neon1:
+  $base: UIIcon.percipient_neon1
+
+UIIcon.SkinShaker_scope_long_02_neon2:
+  $base: UIIcon.percipient_neon2
+
+UIIcon.SkinShaker_scope_long_02_pimp1:
+  $base: UIIcon.percipient_pimp1
+
+UIIcon.SkinShaker_scope_long_02_pimp2:
+  $base: UIIcon.percipient_pimp2
+
+UIIcon.SkinShaker_scope_long_03_default:
+  $base: UIIcon.clearvue_default
+
+UIIcon.SkinShaker_scope_long_03_military1:
+  $base: UIIcon.clearvue_military1
+
+UIIcon.SkinShaker_scope_long_03_military2:
+  $base: UIIcon.clearvue_military2
+
+UIIcon.SkinShaker_scope_long_03_neon1:
+  $base: UIIcon.clearvue_neon1
+
+UIIcon.SkinShaker_scope_long_03_neon2:
+  $base: UIIcon.clearvue_neon2
+
+UIIcon.SkinShaker_scope_long_03_pimp1:
+  $base: UIIcon.clearvue_pimp1
+
+UIIcon.SkinShaker_scope_long_03_pimp2:
+  $base: UIIcon.clearvue_pimp2
+
+UIIcon.SkinShaker_scope_long_04_default:
+  $base: UIIcon.saika_default
+
+UIIcon.SkinShaker_scope_long_04_military1:
+  $base: UIIcon.saika_military1
+
+UIIcon.SkinShaker_scope_long_04_military2:
+  $base: UIIcon.saika_military2
+
+UIIcon.SkinShaker_scope_long_04_neon1:
+  $base: UIIcon.saika_neon1
+
+UIIcon.SkinShaker_scope_long_04_neon2:
+  $base: UIIcon.saika_neon2
+
+UIIcon.SkinShaker_scope_long_04_pimp1:
+  $base: UIIcon.saika_pimp1
+
+UIIcon.SkinShaker_scope_long_04_pimp2:
+  $base: UIIcon.saika_pimp2
+
+UIIcon.SkinShaker_scope_long_05_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_long_05_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: long_05_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_01_default:
+  $base: UIIcon.gimleteye_default
+
+UIIcon.SkinShaker_scope_short_01_military1:
+  $base: UIIcon.gimleteye_military1
+
+UIIcon.SkinShaker_scope_short_01_military2:
+  $base: UIIcon.gimleteye_military2
+
+UIIcon.SkinShaker_scope_short_01_neon1:
+  $base: UIIcon.gimleteye_neon1
+
+UIIcon.SkinShaker_scope_short_01_neon2:
+  $base: UIIcon.gimleteye_neon2
+
+UIIcon.SkinShaker_scope_short_01_pimp1:
+  $base: UIIcon.gimleteye_pimp1
+
+UIIcon.SkinShaker_scope_short_01_pimp2:
+  $base: UIIcon.gimleteye_pimp2
+
+UIIcon.SkinShaker_scope_short_02_default:
+  $base: UIIcon.hyakume_default
+
+UIIcon.SkinShaker_scope_short_02_military1:
+  $base: UIIcon.hyakume_military1
+
+UIIcon.SkinShaker_scope_short_02_military2:
+  $base: UIIcon.hyakume_military2
+
+UIIcon.SkinShaker_scope_short_02_neon1:
+  $base: UIIcon.hyakume_neon1
+
+UIIcon.SkinShaker_scope_short_02_neon2:
+  $base: UIIcon.hyakume_neon2
+
+UIIcon.SkinShaker_scope_short_02_pimp1:
+  $base: UIIcon.hyakume_pimp1
+
+UIIcon.SkinShaker_scope_short_02_pimp2:
+  $base: UIIcon.hyakume_pimp2
+
+UIIcon.SkinShaker_scope_short_03_default:
+  $base: UIIcon.add_vantage_default
+
+UIIcon.SkinShaker_scope_short_03_frank:
+  $base: UIIcon.add_vantage_franks
+
+UIIcon.SkinShaker_scope_short_03_military1:
+  $base: UIIcon.add_vantage_military1
+
+UIIcon.SkinShaker_scope_short_03_military2:
+  $base: UIIcon.add_vantage_military2
+
+UIIcon.SkinShaker_scope_short_03_neon1:
+  $base: UIIcon.add_vantage_neon1
+
+UIIcon.SkinShaker_scope_short_03_neon2:
+  $base: UIIcon.add_vantage_neon2
+
+UIIcon.SkinShaker_scope_short_03_pimp1:
+  $base: UIIcon.add_vantage_pimp1
+
+UIIcon.SkinShaker_scope_short_03_pimp2:
+  $base: UIIcon.add_vantage_pimp2
+
+UIIcon.SkinShaker_scope_short_04_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_04_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_04_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_05_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_05_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_06_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_06_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_06_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_06_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_short_07_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: short_07_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_breakthrough:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_breakthrough
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_buck:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_buck
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_panam:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_panam
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_01_reed:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_01_reed
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_02_default:
+  $base: UIIcon.prospecta_default
+
+UIIcon.SkinShaker_scope_sniper_02_military1:
+  $base: UIIcon.prospecta_military1
+
+UIIcon.SkinShaker_scope_sniper_02_military2:
+  $base: UIIcon.prospecta_military2
+
+UIIcon.SkinShaker_scope_sniper_02_neon1:
+  $base: UIIcon.prospecta_neon1
+
+UIIcon.SkinShaker_scope_sniper_02_neon2:
+  $base: UIIcon.prospecta_neon2
+
+UIIcon.SkinShaker_scope_sniper_02_pimp1:
+  $base: UIIcon.prospecta_pimp1
+
+UIIcon.SkinShaker_scope_sniper_02_pimp2:
+  $base: UIIcon.prospecta_pimp2
+
+UIIcon.SkinShaker_scope_sniper_03_default:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_default
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_military1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_military1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_military2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_military2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_neon1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_neon1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_neon2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_neon2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_pimp1:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_pimp1
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
+
+UIIcon.SkinShaker_scope_sniper_03_pimp2:
+  $type: gamedataUIIcon_Record
+  atlasPartName: sniper_03_pimp2
+  atlasResourcePath: skinchangerplus\scopethumbs\scope_icons.inkatlas
