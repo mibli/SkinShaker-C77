@@ -1,4 +1,5 @@
 #include "Diagnostics.hpp"
+#include "RecordProbe.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -18,18 +19,22 @@
 #include <RED4ext/Api/v1/Runtime.hpp>
 #include <RED4ext/Api/v1/Sdk.hpp>
 #include <RED4ext/Api/v1/Version.hpp>
+#include <RED4ext/GameStates.hpp>
 
 namespace {
 
 struct PluginState {
     explicit PluginState(const std::filesystem::path& logPath)
         : diagnostics(logPath),
-          lifecycleLogger(diagnostics.CreateLogger("lifecycle", spdlog::level::info))
+          lifecycleLogger(diagnostics.CreateLogger("lifecycle", spdlog::level::info)),
+          probeLogger(diagnostics.CreateLogger("ironfixer", spdlog::level::info))
     {
     }
 
     SkinShaker::Diagnostics diagnostics;
     std::shared_ptr<spdlog::logger> lifecycleLogger;
+    std::shared_ptr<spdlog::logger> probeLogger;
+    bool probeCompleted = false;
 };
 
 // RED4ext owns the load/unload boundary. Do not join the logging worker from
@@ -51,6 +56,26 @@ std::filesystem::path GetLogPath(RED4ext::v1::PluginHandle pluginHandle)
     return std::filesystem::path(modulePath).parent_path() / L"SkinShaker.log";
 }
 
+// [Temporary] Running is the SDK's post-initialization game-state callback.
+// Keep the probe synchronous with the game callback; only the logger's sink is async.
+bool OnRunning(RED4ext::CGameApplication*)
+{
+    if (!pluginState || pluginState->probeCompleted) {
+        return true;
+    }
+
+    pluginState->probeCompleted = true;
+
+    try {
+        SkinShaker::RunRecordViewProbe(*pluginState->probeLogger);
+    } catch (const std::exception& error) {
+        pluginState->probeLogger->error("Record view probe failed: {}", error.what());
+        pluginState->probeLogger->flush();
+    }
+
+    return true;
+}
+
 } // namespace
 
 /** [RED4ext lifecycle] Returns the supported RED4ext plugin API version. */
@@ -61,21 +86,22 @@ RED4EXT_C_EXPORT uint32_t RED4EXT_CALL Supports()
 
 /**
  * [RED4ext lifecycle] Populates pluginInfo with metadata required by the loader.
- * Runtime independence is valid here because we only use RED4ext as a loader.
+ * The native record views uses version-specific SDK engine interfaces.
  */
 RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 {
     pluginInfo->name = L"SkinShaker";
     pluginInfo->author = L"mibli";
     pluginInfo->version = RED4EXT_V1_SEMVER(0, 0, 0);
-    pluginInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
+    pluginInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_2_51;
     pluginInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
 
 /**
  * [RED4ext lifecycle] Initializes diagnostics and reports the native scaffold's
- * status. On unload, releases the module loggers and drains the logging worker
- * before the DLL can be unloaded. Returns false on initialization failure.
+ * status and registers the one-shot record view probe. On unload, releases the module loggers and
+ * drains the logging worker before the DLL can be unloaded. Returns false on initialization
+ * failure.
  */
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                                         RED4ext::v1::EMainReason reason,
@@ -98,9 +124,17 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info(
-            "SkinShaker native initialized; IronFixer linked (scaffold only).");
+        state->lifecycleLogger->info("SkinShaker native initialized; record view probe enabled.");
         state->lifecycleLogger->flush();
+
+        RED4ext::v1::GameState runningState{
+            .OnEnter = OnRunning, .OnUpdate = nullptr, .OnExit = nullptr};
+
+        if (!sdk->gameStates->Add(pluginHandle, RED4ext::EGameStateType::Running, &runningState)) {
+            throw std::runtime_error(
+                "Could not register the record view probe's Running callback.");
+        }
+
         pluginState = state.release();
 
         return true;

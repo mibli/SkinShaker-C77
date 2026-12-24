@@ -121,13 +121,14 @@ record-name prefix. Update the optional SCP pack together with the runtime.
   clean, environment-independent builds for releases without redundant CI runs on every development
   push.
 
-## Native C++ rewrite — initialization checkpoint
+## Native C++ rewrite — record views
 
 The C++ scaffold is separate from the existing Lua and REDscript runtime.
 `IronFixer` is a static library with its public interface in
 `native/ironfixer/include/ironfixer/`; `SkinShaker` is the RED4ext DLL and links
-against it. This checkpoint does not register game callbacks, modify weapons,
-initialize appearance discovery, or replace any legacy runtime features.
+against it. The temporary, read-only record view probe runs once at RED4ext's
+Running game-state entry. It does not modify weapons, TweakDB, or legacy
+runtime features.
 
 ### Build on Linux
 
@@ -144,9 +145,9 @@ make lint-cpp
 make native-package
 ```
 
-The native build uses the Microsoft x64 C++ ABI, not MinGW. RED4ext.SDK 1.1.0
-and spdlog 1.17.0 are pinned by commit in CMake. The first configuration fetches
-their sources;
+The native build uses the Microsoft x64 C++ ABI, not MinGW. The upstream
+RED4ext.SDK revision with Cyberpunk 2.51 support (after 1.1.0) and spdlog 1.17.0
+are pinned by commit in CMake. The first configuration fetches their sources;
 an existing checkout can be supplied via
 `CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_RED4EXT_SDK=/absolute/path/to/RED4ext.SDK"`.
 Set `XWIN_ROOT` to an absolute path if using a shared SDK (e.g. in `.env.mk`).
@@ -165,7 +166,7 @@ cmake --build build/host --target IronFixer
 
 Extract `dist/SkinShaker.zip` (or `dist/SkinShaker-native.zip` from
 `make native-package`) into the game directory with a compatible RED4ext
-installation. Launch the game and check:
+installation for Cyberpunk 2.51. Launch the game to the main menu and check:
 
 ```text
 red4ext/plugins/SkinShaker/SkinShaker.log
@@ -174,7 +175,7 @@ red4ext/plugins/SkinShaker/SkinShaker.log
 The expected first line (with a session-specific timestamp) is:
 
 ```text
-[17:42:01.023] [lifecycle] [info] SkinShaker native initialized; IronFixer linked (scaffold only).
+[17:42:01.023] [lifecycle] [info] SkinShaker native initialized; record view probe enabled.
 ```
 
 We use a private, statically linked spdlog instance with one worker, a bounded
@@ -184,6 +185,23 @@ levels, and warn/error messages remain visible when debug is disabled.
 RED4ext's own logger is used only if native initialization or teardown fails.
 
 The sink opens during plugin load; regular logging and flushes are asynchronous.
-On explicit RED4ext unload, the worker drains the queue and joins. No game
-callbacks or runtime traces are registered yet. Remove the DLL to undo the smoke
-check.
+On explicit RED4ext unload, the worker drains the queue and joins.
+
+The `[ironfixer]` log entries report typed results for three reference Grad
+records from E01 in `docs/ai/weapon-appearance-evidence.md`. The smoke check
+uses `WeaponRecordView`, `SlotRecordView` and `PartCandidateView`, not a separate
+diagnostic data model. These main-thread views retain a strong SDK handle only
+for the selected record, and their read methods invoke the confirmed runtime
+2.51 getters on demand. The SDK's native arrays own the returned weak handles
+and are traversed directly without constructing a second array of views.
+SDK handles, arrays and strings (including their destruction) remain on the
+verified engine thread. Missing getters, failed calls and expired weak handles
+are reported separately from successful null item handles or empty arrays.
+
+The smoke check deliberately reads every previously confirmed field, including
+the attachment slot's technical `EntitySlotName()`, candidate `ItemHandle()`
+and raw `Weight()` (no stat modifiers). Each candidate has one log line.
+Expect slot counts 5/0, 5/7, 5/6 (base/preset) and 560 candidate entries for
+the previously tested installation. A completed marker indicates traversal
+ran to completion, not that every read succeeded. No save or equipped weapon
+is required. Restore the previous DLL to undo the smoke check.

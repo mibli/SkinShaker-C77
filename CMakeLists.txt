@@ -16,8 +16,6 @@ function(skinshaker_enable_warnings target)
     endif()
 endfunction()
 
-add_subdirectory(native/ironfixer)
-
 if(SKIN_SHAKER_BUILD_PLUGIN)
     if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR
@@ -26,16 +24,27 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
     endif()
 
     include(FetchContent)
-    # Pin RED4ext.SDK 1.1.0; only its public loader API is used in this checkpoint.
+    # Pin upstream RED4ext.SDK with game 2.51 support (after 1.1.0).
     set(RED4EXT_HEADER_ONLY ON CACHE BOOL "Use RED4ext.SDK headers")
     set(RED4EXT_INSTALL OFF CACHE BOOL "Do not install RED4ext.SDK")
     FetchContent_Declare(
         red4ext_sdk
         GIT_REPOSITORY https://github.com/WopsS/RED4ext.SDK.git
-        GIT_TAG 73092eaace95f65a5859eaadef1da5bc4682f23e
+        GIT_TAG f9b8e142ef2c151025190fa0ab8210f3d94429bc
         SYSTEM
     )
     FetchContent_MakeAvailable(red4ext_sdk)
+
+    # The upstream headers use lowercase rtti includes for the uppercase RTTI
+    # directory. Supply the spelling on case-sensitive cross-build hosts only.
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
+       AND NOT EXISTS "${red4ext_sdk_SOURCE_DIR}/include/RED4ext/rtti")
+        set(_sdk_case_include "${CMAKE_CURRENT_BINARY_DIR}/sdk-case-include")
+        file(MAKE_DIRECTORY "${_sdk_case_include}/RED4ext")
+        file(CREATE_LINK "${red4ext_sdk_SOURCE_DIR}/include/RED4ext/RTTI"
+            "${_sdk_case_include}/RED4ext/rtti" SYMBOLIC)
+        target_include_directories(RED4ext.SDK SYSTEM INTERFACE "${_sdk_case_include}")
+    endif()
 
     # Private static spdlog 1.17.0, including its bundled fmt.
     set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "Build spdlog statically")
@@ -50,6 +59,10 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         SYSTEM
     )
     FetchContent_MakeAvailable(spdlog)
+endif()
 
+add_subdirectory(native/ironfixer)
+
+if(SKIN_SHAKER_BUILD_PLUGIN)
     add_subdirectory(native/skinshaker)
 endif()
