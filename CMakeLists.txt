@@ -37,5 +37,19 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
     )
     FetchContent_MakeAvailable(red4ext_sdk)
 
+    # Private static spdlog 1.17.0, including its bundled fmt.
+    set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "Build spdlog statically")
+    set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "Do not build spdlog examples")
+    set(SPDLOG_INSTALL OFF CACHE BOOL "Do not install spdlog targets")
+    set(SPDLOG_WCHAR_FILENAMES ON CACHE BOOL "Support native Windows log paths")
+    set(SPDLOG_DISABLE_DEFAULT_LOGGER ON CACHE BOOL "Use explicit named loggers")
+    FetchContent_Declare(
+        spdlog
+        GIT_REPOSITORY https://github.com/gabime/spdlog.git
+        GIT_TAG 79524ddd08a4ec981b7fea76afd08ee05f83755d
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(spdlog)
+
     add_subdirectory(native/skinshaker)
 endif()

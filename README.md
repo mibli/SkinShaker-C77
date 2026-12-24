@@ -145,7 +145,8 @@ make native-package
 ```
 
 The native build uses the Microsoft x64 C++ ABI, not MinGW. RED4ext.SDK 1.1.0
-is pinned by commit in CMake. The first configuration fetches its sources;
+and spdlog 1.17.0 are pinned by commit in CMake. The first configuration fetches
+their sources;
 an existing checkout can be supplied via
 `CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_RED4EXT_SDK=/absolute/path/to/RED4ext.SDK"`.
 Set `XWIN_ROOT` to an absolute path if using a shared SDK (e.g. in `.env.mk`).
@@ -162,16 +163,27 @@ cmake --build build/host --target IronFixer
 
 ### In-game smoke check
 
-Extract `dist/SkinShaker-native.zip` into the game directory with a compatible
-RED4ext installation. The only installed file is
-`red4ext/plugins/SkinShaker/SkinShaker.dll`. Launch the game and check the new
-`red4ext/logs/skinshaker-*.log` for:
+Extract `dist/SkinShaker.zip` (or `dist/SkinShaker-native.zip` from
+`make native-package`) into the game directory with a compatible RED4ext
+installation. Launch the game and check:
 
 ```text
-[lifecycle] SkinShaker native initialized; IronFixer linked (scaffold only).
+red4ext/plugins/SkinShaker/SkinShaker.log
 ```
 
-The native log comes from RED4ext's own per-plugin logger, not CET's log.
-This single load-time message uses the built-in synchronous logger deliberately;
-future runtime diagnostics must use a non-blocking sink. No game code or worker
-is registered; remove the DLL to undo the smoke check.
+The expected first line (with a session-specific timestamp) is:
+
+```text
+[17:42:01.023] [lifecycle] [info] SkinShaker native initialized; IronFixer linked (scaffold only).
+```
+
+We use a private, statically linked spdlog instance with one worker, a bounded
+8192-entry queue (overwrite oldest when full), and a rotating file sink (5 MiB,
+three backups; rotate on open). Named module loggers support independent severity
+levels, and warn/error messages remain visible when debug is disabled.
+RED4ext's own logger is used only if native initialization or teardown fails.
+
+The sink opens during plugin load; regular logging and flushes are asynchronous.
+On explicit RED4ext unload, the worker drains the queue and joins. No game
+callbacks or runtime traces are registered yet. Remove the DLL to undo the smoke
+check.
