@@ -19,11 +19,16 @@ scp: dist/SkinShaker-SCP.zip
 runtime: dist/SkinShaker.zip
 
 # Packaging
-dist/SkinShaker.zip: $(iron_srcs) $(shaker_srcs)
+dist/SkinShaker-legacy.zip: $(iron_srcs) $(shaker_srcs)
+	$(warning "Target depracated. Removal deferred until native reimplementation.")
 	mkdir -p dist
 	rm "$@"
 	(cd iron && zip -r "../$@" .)
 	(cd shaker && zip -r "../$@" .)
+
+dist/SkinShaker.zip: NATIVE_ZIP := $(abspath dist/SkinShaker.zip)
+dist/SkinShaker.zip: native-package
+	# Reuse native-package instructions
 dist/SkinShaker-SCP.zip:
 	mkdir -p dist
 	(cd packs/scp/ && zip -r "../../$@" .)
@@ -31,6 +36,7 @@ dist/SkinShaker-SSS.zip: packs/sss/build.stamp
 	mkdir -p dist
 	(cd packs/sss/build/ && zip -r "../../$@" .)
 dist/SkinShaker-SSM.zip: packs/ssm/build.stamp
+	$(warning "Target is currently broken. Fix deferred until native reimplementation.")
 	mkdir -p dist
 	(cd packs/ssm/build/ && zip -r "../../$@" .)
 
