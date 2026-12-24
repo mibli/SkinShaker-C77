@@ -1,0 +1,13 @@
+Checks: >
+    -*,
+    clang-analyzer-*,
+    bugprone-*,
+    performance-*,
+    portability-*,
+    modernize-use-nullptr,
+    modernize-use-override,
+    modernize-use-using
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|/)native/(ironfixer|skinshaker)/'
+SystemHeaders: false
+FormatStyle: file

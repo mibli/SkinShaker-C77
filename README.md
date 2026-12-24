@@ -120,3 +120,58 @@ record-name prefix. Update the optional SCP pack together with the runtime.
 - **Pull-Request Release Gate:** CI builds are intentionally restricted to pull requests to ensure
   clean, environment-independent builds for releases without redundant CI runs on every development
   push.
+
+## Native C++ rewrite — initialization checkpoint
+
+The C++ scaffold is separate from the existing Lua and REDscript runtime.
+`IronFixer` is a static library with its public interface in
+`native/ironfixer/include/ironfixer/`; `SkinShaker` is the RED4ext DLL and links
+against it. This checkpoint does not register game callbacks, modify weapons,
+initialize appearance discovery, or replace any legacy runtime features.
+
+### Build on Linux
+
+Install CMake (3.25+), Ninja, LLVM (clang-cl, lld-link, llvm-lib, llvm-rc,
+llvm-mt, clang-format and clang-tidy), Git, zip and xwin. Use matching LLVM
+tool versions where possible. After reviewing Microsoft's license terms,
+prepare the Windows SDK and Microsoft C++ runtime with xwin's default layout:
+
+```sh
+xwin --cache-dir .tools/xwin-cache --arch x86_64 splat --output .tools/xwin
+make native
+make check-cpp
+make lint-cpp
+make native-package
+```
+
+The native build uses the Microsoft x64 C++ ABI, not MinGW. RED4ext.SDK 1.1.0
+is pinned by commit in CMake. The first configuration fetches its sources;
+an existing checkout can be supplied via
+`CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_RED4EXT_SDK=/absolute/path/to/RED4ext.SDK"`.
+Set `XWIN_ROOT` to an absolute path if using a shared SDK (e.g. in `.env.mk`).
+The default build type is Release; use a separate `NATIVE_BUILD_DIR` when
+changing toolchains. For a Debug build, include the debug CRT when running
+xwin (`--include-debug-runtime`). `make format-cpp` formats native sources in-place.
+Existing `make check`, `make lint` and `make format` include C++.
+For host-only compilation of the engine-independent library:
+
+```sh
+cmake -S . -B build/host -G Ninja -DSKIN_SHAKER_BUILD_PLUGIN=OFF
+cmake --build build/host --target IronFixer
+```
+
+### In-game smoke check
+
+Extract `dist/SkinShaker-native.zip` into the game directory with a compatible
+RED4ext installation. The only installed file is
+`red4ext/plugins/SkinShaker/SkinShaker.dll`. Launch the game and check the new
+`red4ext/logs/skinshaker-*.log` for:
+
+```text
+[lifecycle] SkinShaker native initialized; IronFixer linked (scaffold only).
+```
+
+The native log comes from RED4ext's own per-plugin logger, not CET's log.
+This single load-time message uses the built-in synchronous logger deliberately;
+future runtime diagnostics must use a non-blocking sink. No game code or worker
+is registered; remove the DLL to undo the smoke check.

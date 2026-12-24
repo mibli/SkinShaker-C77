@@ -5,11 +5,12 @@ ifneq (,$(wildcard .env.mk))
 endif
 
 include tools/static.mk
+include tools/native.mk
 
 PYTHON ?= python3
 WOLVENKIT ?= wolvenkit-cli
 GAME_DIR ?=
-REDSCRIPT_BASELINE ?= "$(GAME_DIR)/r6/cache/final.redscripts"
+REDSCRIPT_BASELINE ?= $(GAME_DIR)/r6/cache/final.redscripts
 
 .PHONY: sss scp runtime all
 all: sss scp runtime
