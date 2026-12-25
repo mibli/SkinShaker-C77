@@ -14,7 +14,7 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] Donor-first guarded material application and timed restoration.
+/** [Temporary] Donor-first guarded material application, lifecycle observation and restoration.
  * Worker resolves and compares owned snapshots. The verified Running update owns all
  * native writes and the value-only restoration baseline, independently of worker delivery.
  */
@@ -33,10 +33,11 @@ class MaterialApplicationProbe {
 
   private:
     struct State;
-    enum class WritePhase : std::uint8_t { CheckApplied, Restore, CheckRestored };
+    enum class WritePhase : std::uint8_t { CheckApplied, Monitor, Restore, CheckRestored };
 
     void BeginBatch();
     void AdvanceBatch();
+    void AdvanceMonitor();
     void Finish(bool timedOut);
 
     std::shared_ptr<State> state;
@@ -47,7 +48,6 @@ class MaterialApplicationProbe {
     std::chrono::steady_clock::time_point deadline{};
     std::chrono::steady_clock::time_point nextPoll{};
     std::chrono::steady_clock::time_point nextAction{};
-    std::chrono::steady_clock::time_point restoreAt{};
 };
 
 } // namespace SkinShaker

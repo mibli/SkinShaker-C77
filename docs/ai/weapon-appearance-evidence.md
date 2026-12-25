@@ -423,6 +423,23 @@ Run 1 completion 22:46:59.373, run 2 23:01:29.586: worldRestored/previewRestored
 
 Same unchanged MA native adapter, thread 316 / worker 388. Cancellation and stale identity controls in both contexts plus incomplete preview peer control rejected with zero attempts/refreshes. All 12 apply and 12 restore refreshes verified, ~750ms delayed checks, ~15s hold. Completion 23:14:35.776: worldRestored/previewRestored/controlsMatch true, deadlineReached/failed/restorationUnverified false. Exit drained=true 23:14:51.043, native shutdown 23:14:53.333. User reports no observed flickering. Confirms larger explicitly selected material-only batch under stable attachment and same guarded restoration. No proof of lifecycle persistence, reload behavior, atomic render refresh, or safety across replacement. Durations exclude resolution and renderer time.
 
+<a id="native-mc"></a>
+
+**MC world material lifecycle, 2026-12-25 (user-provided fresh launch and visual confirmation).** Same Neon/Military specimens and MB-selected groups; captured independent authored preview (57 components, eight planned changes) and world (39 components, four changes) baselines. Only the world target was mutated, entity 10116639; apply 23:30:03.902, four refreshes verified, 754 µs, delayed verify 23:30:04.668. Cancellation and stale identity controls rejected with zero attempts. Preview remained read-only; no reapplication.
+
+| Observation | World | Preview |
+| --- | --- | --- |
+| Initial hold | Military 10116639: 4 desired, 39 components | Military 10116745: 8 original, 57 components |
+| Temporary slot absence 23:30:44 | code 8 (SlotEmpty), then original identity/4 desired returns | code 8, then Military 10116771: 8 original |
+| Neon selected 23:31:15 | Neon 10116641 | Neon 10116777 |
+| Military returns 23:31:24 | Military 10116639: 4 desired | Military 10116780: 8 original |
+| Neon selected 23:31:44–45 | Neon 10116641, 40 components | Neon 10116784: 11 then 58 components within 400ms |
+| Military returns 23:31:50 | Military 10116639: 4 desired | Military 10116789: 8 original |
+
+In all matching Military observations the selected descriptors (except selected material values) and full ordered layout matched baseline; no missing, ambiguous or other selected values. Same observed entity identity does not prove component object continuity. Preview owner stayed 10116486, but its mounted weapon identity changed repeatedly; retained slot evidence is not visibility. Partial preview (11 to 58 components) establishes that a slot/entity is not readiness. Eight timed windows, 578 observations, zero suppressed transitions; actual action timings drifted (e.g. observed switch during inventory-open window), so holster/reload/inventory causality is not isolated. User confirmed visually Neon world Military on return until automatic restoration; no reload-specific monitoring justified by current evidence.
+
+Restoration 23:32:04.752 verified four refreshes on original attached world observation, delayed verification 23:32:05.508. Completion 23:32:05.524 appliedVerified=true, stagesCompleted=8/8, worldRestored=true, previewWrites=0, deadlineReached/failed/restorationUnverified=false. Drained exit 23:32:18.511; native shutdown 23:32:20.878. Evidence supports checking current observations before reapplication, separate preview reconciliation and deferral for incomplete assemblies. Callback-based invalidation/scheduling remains a proposed consumer policy, not a demonstrated notification or readiness contract.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

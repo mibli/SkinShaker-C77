@@ -106,7 +106,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         if (result.status == IronFixer::NativePumpStatus::Active) {
             const auto progress = state.flights->Poll(1);
             if (progress.retired) {
-                state.probeLogger->debug("[Temporary] [MB] retired={}; pending={}",
+                state.probeLogger->debug("[Temporary] [MC] retired={}; pending={}",
                                          progress.retired, progress.pending);
             }
 
@@ -193,7 +193,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
                     // diagnostic chain until process exit, never block or destroy in-flight
-                    // backing on an unverified thread. MB has no dependent jobs or callbacks.
+                    // backing on an unverified thread. MC has no dependent jobs or callbacks.
                     state->lifecycleLogger->warn(
                         "Material application probe exited early; retaining "
                         "undrained backing until process exit.");
@@ -212,7 +212,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "material batch probe enabled.");
+                                     "material lifecycle probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{
