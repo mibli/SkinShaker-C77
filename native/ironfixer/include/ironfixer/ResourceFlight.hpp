@@ -4,7 +4,6 @@
 #include <RED4ext/ResourceLoader.hpp>
 
 #include <cstdint>
-#include <string>
 #include <variant>
 
 namespace IronFixer {
@@ -39,7 +38,7 @@ class ResourceFlight {
     ResourceFlight& operator=(const ResourceFlight&) = delete;
 
     /** Submit once using a path supplied by the caller, with default SDK request flags. */
-    void Submit(const std::string& path) noexcept;
+    void Submit(RED4ext::ResourcePath path) noexcept;
 
     /** Inspect SDK token state without fetching, waiting or registering callbacks. */
     [[nodiscard]] ResourceFlightStatus GetStatus() const noexcept;

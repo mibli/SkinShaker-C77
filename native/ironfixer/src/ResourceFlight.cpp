@@ -6,13 +6,13 @@
 
 namespace IronFixer {
 
-void ResourceFlight::Submit(const std::string& path) noexcept
+void ResourceFlight::Submit(RED4ext::ResourcePath path) noexcept
 {
     if (submission != ResourceFlightStatus::NotSubmitted) {
         return;
     }
 
-    requestedPath = RED4ext::ResourcePath(path.c_str());
+    requestedPath = path;
     RED4ext::ResourceLoader* loader = nullptr;
 
     try {
@@ -87,7 +87,7 @@ ResourceFlight::Read(const char* expectedClass) const
     const auto* expected = rtti ? rtti->GetClass(expectedClass) : nullptr;
     const auto* actual = resource->GetType();
 
-    if (!expected || !actual || !actual->IsA(expected)) {
+    if (!expected || !actual || !actual->IsA(expected) || actual->GetSize() < expected->GetSize()) {
         return ResourceReadError::WrongType;
     }
 

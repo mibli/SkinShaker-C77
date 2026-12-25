@@ -260,6 +260,17 @@ RF4/RF5 layout: 10,275 raw bytes, 10,079 package bytes, v4/rootIndex=-1, 20 root
 
 **Implication:** retain the entire chain until the dependent fence and sole ownership; cancel logical interest immediately and suppress later submissions/capture. This supports a reusable passive extraction adapter for exact provider/definition requests. It does not establish production shutdown during an outstanding flight, concurrent extractions, arbitrary definition/layout support, import eviction or universal nonblocking submission (Qb remains relevant). Diagnostic DLL pinned before any callbacks; ambiguous submissions retained rather than falsely retired. No early-quit or hot-unload control. Timeout is not a completion fence.
 
+<a id="native-ap"></a>
+
+**AP reusable adapter runtime, 2026-12-25 (user-provided log, fresh main menu), all three controls passed.** Running activated 19:04:32.978, native thread 320; worker 388. Alias `Preset_Grad_Default` resolved to the same Grad provider (18409553461461911675, dynamically discovered). Requests through `MakeAppearancePackageRequest` used the exact typed provider/definition key. Default request .088, delivered .171 (83 ms); panam request .171, delivered .238 (67 ms); deliberately nonexistent definition request .238, typed `DefinitionMissing` control confirmed .295 (57 ms). Both earlier packages remained available as worker-owned values at final reporting.
+
+| Definition | Components | Meshes | Placements | Parent bindings | Skin bindings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| default | 20 | 10 | 18 | 17 | 6 |
+| panam | 30 | 17 | 28 | 27 | 13 |
+
+Component/mesh counts match H/I. Both first-mesh samples: component name 13998160386639305177, type 10929030985614839238, path 8246980792415099692, meshAppearance 16982411286042166782, full chunk mask, enabled=true. Same first occurrence does not imply identical whole appearances. All controls true at 19:04:33.295, 317 ms from activation (observational end-to-end timing, not isolated native execution). Running exit 19:04:59.371 drained=true, normal shutdown 19:05:01.617. Confirms the reusable passive extraction/value delivery path and typed missing-definition outcome on these specimens. Does not verify every binding field against live assemblies, inherited layouts, concurrent requests, arbitrary contexts or shutdown during pending jobs. Diagnostic DLL pinned before dispatch; no production hot-unload claim. No new caching or variant selection mechanism.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

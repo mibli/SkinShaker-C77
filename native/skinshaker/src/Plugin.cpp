@@ -1,6 +1,6 @@
+#include "AppearancePackageProbe.hpp"
 #include "Diagnostics.hpp"
 #include "ExecutionHost.hpp"
-#include "ResourceFlightProbe.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -42,7 +42,7 @@ struct PluginState {
     // dependent jobs.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
-    SkinShaker::ResourceFlightProbe resourceProbe;
+    SkinShaker::AppearancePackageProbe appearanceProbe;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -80,11 +80,11 @@ bool OnRunning(RED4ext::CGameApplication*)
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
         if (state.flights->Activate()) {
-            state.resourceProbe.Start(state.execution, state.native.GetPoster(),
-                                      state.flights->GetRequestFactory(), state.probeLogger);
+            state.appearanceProbe.Start(state.execution, state.native.GetPoster(),
+                                        state.flights->GetRequestFactory(), state.probeLogger);
         }
     } catch (const std::exception& error) {
-        state.probeLogger->error("Resource flight probe start failed: {}", error.what());
+        state.probeLogger->error("Appearance package probe start failed: {}", error.what());
     }
 
     return true;
@@ -103,7 +103,11 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         const auto result = state.native.Pump(1);
 
         if (result.status == IronFixer::NativePumpStatus::Active) {
-            state.resourceProbe.Update(*state.flights);
+            const auto progress = state.flights->Poll(1);
+            if (progress.retired) {
+                state.probeLogger->debug("[Temporary] [AP] retired={}; pending={}",
+                                         progress.retired, progress.pending);
+            }
         }
 
         if (!state.updateObserved) {
@@ -128,7 +132,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
-        pluginState->resourceProbe.Close();
+        pluginState->appearanceProbe.Close();
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -178,7 +182,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->execution.RequestShutdown();
-                state->resourceProbe.Close();
+                state->appearanceProbe.Close();
                 state->flights->CloseAdmission();
                 state->native.Close();
                 state->execution.Join();
@@ -188,7 +192,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                     // diagnostic chain until process exit, never block or destroy in-flight
                     // backing on an unverified thread. Dependent job closures hold only atomic
                     // signals; their DLL code was pinned before dispatch.
-                    state->lifecycleLogger->warn("Resource flight probe exited early; retaining "
+                    state->lifecycleLogger->warn("Appearance package probe exited early; retaining "
                                                  "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
                 }
@@ -205,7 +209,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "resource/dependent flight probe enabled.");
+                                     "appearance package adapter probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

@@ -27,6 +27,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/RecordViews.cpp
         include/ironfixer/ResourceFlight.hpp
         src/ResourceFlight.cpp
+        include/ironfixer/AppearancePackage.hpp
+        src/AppearancePackage.cpp
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

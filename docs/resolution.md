@@ -14,7 +14,7 @@ Resolve only what an operation lacks. Reuse valid knowledge and the engine's nat
 | Exact authored descriptors | Known `AppearanceDefinitionKey` → cached value data or passive extraction of the requested definition. |
 | Reconciliation | Current assembly snapshot + desired descriptors; revalidate before applying compatible differences. |
 
-Use the most direct available entry point; these are not mandatory sequential stages. A live stamp may bypass an unresolved alias (P1). Explicit definition selection does not require resolving a native random selector or spawning a donor. Do not force extraction of unstamped logical parts solely to account for visual composition (Qc).
+Use the most direct available entry point; these are not mandatory sequential stages. A live stamp may bypass an unresolved alias (P1). Explicit definition selection does not require resolving a native random selector or spawning a donor. The initial `MakeAppearancePackageRequest` adapter takes the exact key and returns owned component occurrences; it conservatively rejects inherited or unsupported layouts instead of guessing. Do not force extraction of unstamped logical parts solely to account for visual composition (Qc).
 
 Distinguish exact resolved definitions, candidate sets and unresolved results. Missing/ambiguous aliases, unavailable resources and transient failures are not proof that an appearance does not exist. Last-observed selections are observations, not cold selection rules. Preserve installed-part identity, provider provenance and component occurrence multiplicity.
 
