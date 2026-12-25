@@ -158,9 +158,11 @@ template <class Recipe, class Payload, class Result, class Failure> class Pipeli
      * The host must keep the worker accepting work until all accepted operations are terminal.
      * The recipe, payload and returned values must be safe to move/destroy outside engine affinity.
      * Completion must not throw and must manage its own consumer lifetime.
+     * An optional scope token cancels this invocation without transferring handle ownership.
      */
     [[nodiscard]] std::optional<OperationHandle> Start(Recipe recipe, Payload payload,
-                                                       PostTask worker, Completion completion) const
+                                                       PostTask worker, Completion completion,
+                                                       LifecycleToken scope = {}) const
     {
         if (!worker || !completion || !finalize) {
             return std::nullopt;
@@ -173,7 +175,8 @@ template <class Recipe, class Payload, class Result, class Failure> class Pipeli
             (void)operation->worker([operation] { operation->CancelIfRequested(); });
         });
 
-        if (!operation->worker([operation] { operation->Run(); })) {
+        if (!operation->worker(
+                [operation, scope = std::move(scope)] { operation->BindScope(scope); })) {
             operation->control->finished.store(true);
             return std::nullopt;
         }
@@ -202,6 +205,27 @@ template <class Recipe, class Payload, class Result, class Failure> class Pipeli
         std::size_t stageIndex = 0;
         std::size_t nextTicket = 0;
         std::optional<std::size_t> waiting;
+        std::optional<std::stop_callback<std::function<void()>>> scopeCallback;
+
+        void BindScope(const LifecycleToken& scope)
+        {
+            try {
+                if (scope.stop_possible()) {
+                    scopeCallback.emplace(scope, [weak = this->weak_from_this()] {
+                        if (auto active = weak.lock()) {
+                            active->control->RequestStop([&active] {
+                                (void)active->worker([active] { active->CancelIfRequested(); });
+                            });
+                        }
+                    });
+                }
+            } catch (...) {
+                Fail(PipelineError::UnexpectedException);
+                return;
+            }
+
+            Run();
+        }
 
         typename Context::ResumePoster RegisterAwait()
         {
@@ -230,6 +254,7 @@ template <class Recipe, class Payload, class Result, class Failure> class Pipeli
 
             // The token grants permission to advance, not a native job cancellation fence.
             (void)control->stop.request_stop();
+            scopeCallback.reset();
             waiting.reset();
             recipe.reset();
             payload.reset();

@@ -45,7 +45,8 @@ public:
 
     Pipeline(std::vector<StageType> stages, Finalize finalize);
     std::optional<OperationHandle> Start(Recipe recipe, Payload payload,
-                                         PostTask worker, Completion completion) const;
+                                         PostTask worker, Completion completion,
+                                         LifecycleToken scope = {}) const;
 };
 
 // Move-only; move assignment cancels a displaced operation.
@@ -89,9 +90,10 @@ flowchart TD
 ```
 
 - SkinShaker owns consumer generations; IronFixer owns operation validity. A superseded operation handle requests cooperative cancellation using a read-only lifecycle token backed by `std::stop_token`. Terminal outcomes also invalidate the token: it represents permission to advance, not the reason for completion or a native job cancellation fence.
+- An optional parent scope token lets a host cancel all of its operations while each consumer retains its own move-only handle. A scope already stopped at first execution prevents the first stage from running. Operation cancellation and terminal completion do not propagate back to the parent scope.
 - Move transfers cancellation ownership; move assignment cancels the displaced operation, and a moved-from handle is inert. `IsActive()` describes operation progression, not native job retirement. Cancellation is idempotent and non-blocking; stop callbacks only signal/wake, never perform native work.
 - Validate token and current continuation before progression and native side effects; duplicate/late completions cannot advance the pipeline. Cancellation cannot undo an already-started native mutation; report actual outcome and reconcile if needed.
 - Native in-flight ownership is separate from payload/operation relevance. Retain source resources, copies, loaders and dependencies until verified completion; retire in the correct order and execution context even if the operation is cancelled. Worker idle time may coordinate retirement.
 - Hosts must keep worker queues accepting work until accepted operations become terminal; closing a queue rejects new posts and is not a native completion fence. Shutdown must drain native work and prevent late callbacks before unloading. Exact engine-affinity and shutdown protocol remain open; see [threads](threads.md) and [lifecycle evidence](refs/entity-assembly-lifecycle.md).
 
-Test confirmed stage progression, suspension/resumption, failures, cancellation, duplicate completion and retirement coordination through a mockable execution boundary, without mocking engine internals. Run the SDK-free GoogleTest suite with `make native-test` (optional, pinned dependency). Cache policies and actual resolution routes remain deferred.
+Test confirmed stage progression, suspension/resumption, failures, cancellation, duplicate completion and retirement coordination through a mockable execution boundary, without mocking engine internals. Run the SDK-free IronFixer and SkinShaker GoogleTest suites with `make native-test` (optional, pinned dependency). Cache policies and actual resolution routes remain deferred.

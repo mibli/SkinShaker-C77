@@ -47,12 +47,14 @@ lint-reds: $(REDSCRIPT_CLI) $(REDS_SRCS)
 	}
 	(cd $(MOD_DIR) && $(REDSCRIPT_CLI) lint --src $(REDS_PATH) -b "$(REDSCRIPT_BASELINE)")
 
+CPP_TEST_SRCS := $(filter native/ironfixer/tests/% native/skinshaker/tests/%,$(CPP_SRCS))
+
 lint-cpp: native-configure
-	$(CLANG_TIDY) -p "$(NATIVE_BUILD_DIR)" $(filter-out native/ironfixer/tests/%,$(CPP_SRCS))
+	$(CLANG_TIDY) -p "$(NATIVE_BUILD_DIR)" $(filter-out $(CPP_TEST_SRCS),$(CPP_SRCS))
 
 .PHONY: lint-cpp-tests
 lint-cpp-tests: native-test-configure
-	$(CLANG_TIDY) -p "$(HOST_TEST_BUILD_DIR)" $(filter native/ironfixer/tests/%,$(CPP_SRCS))
+	$(CLANG_TIDY) -p "$(HOST_TEST_BUILD_DIR)" $(CPP_TEST_SRCS)
 
 # ==============================================================================
 # Language-Specific Format Check Targets

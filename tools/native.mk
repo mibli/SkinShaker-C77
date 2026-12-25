@@ -34,5 +34,5 @@ native-test-configure:
 		-DSKIN_SHAKER_BUILD_PLUGIN=OFF -DSKIN_SHAKER_BUILD_TESTS=ON
 
 native-test: native-test-configure
-	$(CMAKE) --build "$(HOST_TEST_BUILD_DIR)" --target IronFixerTests
+	$(CMAKE) --build "$(HOST_TEST_BUILD_DIR)" --target IronFixerTests SkinShakerTests
 	$(CTEST) --test-dir "$(HOST_TEST_BUILD_DIR)" --output-on-failure

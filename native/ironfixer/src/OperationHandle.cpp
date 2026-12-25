@@ -30,17 +30,8 @@ OperationHandle::~OperationHandle()
 
 void OperationHandle::Cancel() noexcept
 {
-    if (!control || control->finished.load() || !control->stop.request_stop()) {
-        return;
-    }
-
-    // The stop flag remains valid even if the host has closed its queue or cannot allocate.
-    // Normal shutdown must keep the queue alive to deliver cancellation outcomes.
-    try {
-        wake();
-    } catch (...) {
-        // Cancellation was requested; the destructor cannot throw if wake submission fails.
-        return;
+    if (control) {
+        control->RequestStop(wake);
     }
 }
 

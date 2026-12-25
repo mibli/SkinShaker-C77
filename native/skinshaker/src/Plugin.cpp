@@ -1,4 +1,5 @@
 #include "Diagnostics.hpp"
+#include "ExecutionHost.hpp"
 #include "RecordProbe.hpp"
 
 #include <exception>
@@ -34,6 +35,7 @@ struct PluginState {
     SkinShaker::Diagnostics diagnostics;
     std::shared_ptr<spdlog::logger> lifecycleLogger;
     std::shared_ptr<spdlog::logger> probeLogger;
+    SkinShaker::ExecutionHost execution;
     bool probeCompleted = false;
 };
 
@@ -98,10 +100,9 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 }
 
 /**
- * [RED4ext lifecycle] Initializes diagnostics and reports the native scaffold's
- * status and registers the one-shot record view probe. On unload, releases the module loggers and
- * drains the logging worker before the DLL can be unloaded. Returns false on initialization
- * failure.
+ * [RED4ext lifecycle] Initializes diagnostics and the domain worker, and registers the one-shot
+ * record view probe. On unload, stops the value-operation host before draining diagnostics.
+ * Returns false on initialization failure.
  */
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                                         RED4ext::v1::EMainReason reason,
@@ -112,6 +113,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
             std::unique_ptr<PluginState> state(std::exchange(pluginState, nullptr));
 
             if (state) {
+                state->execution.Join();
                 state->lifecycleLogger->info("SkinShaker native shutting down.");
                 state->lifecycleLogger->flush();
             }
@@ -124,7 +126,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info("SkinShaker native initialized; record view probe enabled.");
+        state->lifecycleLogger->info(
+            "SkinShaker native initialized; execution host running; record view probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

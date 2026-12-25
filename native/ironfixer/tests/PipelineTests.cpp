@@ -106,6 +106,30 @@ TEST_F(PipelineTest, TerminalOutcomeInvalidatesRetainedLifecycleToken)
     EXPECT_FALSE(Checked(handle).IsActive());
 }
 
+TEST_F(PipelineTest, AlreadyStoppedScopeCancelsBeforeFirstStage)
+{
+    TestPipeline pipeline({[](Context&) -> Step {
+                              ADD_FAILURE() << "Stage advanced in a stopped scope";
+                              return Advance{};
+                          }},
+                          Finalize);
+    std::stop_source scope;
+    (void)scope.request_stop();
+    auto handle = pipeline.Start(
+        {1}, {}, worker.GetPoster(),
+        [this](auto result) {
+            ++completions;
+            outcome.emplace(std::move(result));
+        },
+        scope.get_token());
+    ASSERT_TRUE(handle);
+    EXPECT_FALSE(outcome);
+    DrainWorker();
+    EXPECT_TRUE(std::holds_alternative<Cancelled<Payload>>(Checked(outcome)));
+    EXPECT_EQ(completions, 1);
+    EXPECT_FALSE(Checked(handle).IsActive());
+}
+
 TEST_F(PipelineTest, FailurePreservesPartialPayloadAndStopsLaterStages)
 {
     TestPipeline pipeline({[](Context& context) -> Step {

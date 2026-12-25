@@ -13,6 +13,21 @@ namespace Detail {
 struct OperationControl {
     std::stop_source stop;
     std::atomic_bool finished{false};
+
+    template <class Wake> void RequestStop(Wake&& wake) noexcept
+    {
+        if (finished.load() || !stop.request_stop()) {
+            return;
+        }
+
+        // The stop flag remains valid if wake submission fails. Normal shutdown
+        // must keep the queue accepting work until terminal outcomes arrive.
+        try {
+            wake();
+        } catch (...) {
+            return;
+        }
+    }
 };
 } // namespace Detail
 

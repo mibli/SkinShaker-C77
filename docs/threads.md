@@ -24,6 +24,12 @@ SkinShaker decides what appearance is desired; IronFixer determines how to achie
 
 Start with one domain worker hosted by the SkinShaker plugin; IronFixer owns its operation logic and lifecycle state. Cross-context messages carry value data, requests or completion signals, not borrowed engine objects.
 
+## Execution host
+
+`SkinShaker::ExecutionHost` owns the dedicated `std::jthread`, worker execution queue, and plugin-wide stop source. The plugin starts it on load and joins it before destroying diagnostics. The serialized lifecycle owner submits typed operations through `Submit(pipeline, recipe, payload, completion)`; individual consumers retain their own operation handles and receive typed outcomes on the worker. Consumer relevance and delivery to other contexts remain consumer policy.
+
+`RequestShutdown()` rejects new recipes and invalidates the parent scope without joining. Accepted value operations continue to deliver terminal outcomes; an admission hold and one count per accepted operation keep the queue open until both admission and all operations are retired. `Join()` drains the worker without requesting premature thread stop. This is safe only while stages and completion callbacks can finish without engine progress; it is not a native-job or DLL-unload fence.
+
 ## Proposed operation flow
 
 ```mermaid

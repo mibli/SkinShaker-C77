@@ -6,7 +6,8 @@ Checks: >
     portability-*,
     modernize-use-nullptr,
     modernize-use-override,
-    modernize-use-using
+    modernize-use-using,
+    -performance-noexcept-move-constructor
 WarningsAsErrors: '*'
 HeaderFilterRegex: '(^|/)native/(ironfixer|skinshaker)/'
 SystemHeaders: false

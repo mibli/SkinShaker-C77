@@ -1,3 +1,16 @@
+add_library(SkinShakerExecution STATIC src/ExecutionHost.hpp src/ExecutionHost.cpp)
+target_include_directories(SkinShakerExecution PUBLIC src)
+target_link_libraries(SkinShakerExecution PUBLIC IronFixer)
+skinshaker_enable_warnings(SkinShakerExecution)
+
+if(SKIN_SHAKER_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()
+
+if(NOT SKIN_SHAKER_BUILD_PLUGIN)
+    return()
+endif()
+
 add_library(SkinShaker SHARED
     src/Diagnostics.hpp
     src/Diagnostics.cpp
@@ -5,7 +18,7 @@ add_library(SkinShaker SHARED
     src/RecordProbe.hpp
     src/RecordProbe.cpp
 )
-target_link_libraries(SkinShaker PRIVATE IronFixer RED4ext::SDK spdlog::spdlog)
+target_link_libraries(SkinShaker PRIVATE SkinShakerExecution IronFixer RED4ext::SDK spdlog::spdlog)
 target_compile_definitions(SkinShaker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 skinshaker_enable_warnings(SkinShaker)
 
