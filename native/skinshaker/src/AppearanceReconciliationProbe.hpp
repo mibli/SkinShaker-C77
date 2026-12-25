@@ -12,10 +12,10 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] [VerifiedEngineContext] Read-only live resolution controls.
- * Submit one pipeline at a time; inspect owned observations and associations on the worker.
+/** [Temporary] [VerifiedEngineContext] Read-only reconciliation controls.
+ * Submit one pipeline at a time; compare owned observations on the worker.
  */
-class LiveAppearanceResolutionProbe {
+class AppearanceReconciliationProbe {
   public:
     /** Start the bounded observation window. */
     void Start(const IronFixer::NativeFlightRegistry::RequestFactory& factory,

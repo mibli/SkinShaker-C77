@@ -64,6 +64,14 @@ The result retains LA/IC values, root/installed occurrence indices, record read/
 
 [LR](ai/weapon-appearance-evidence.md#native-lr) confirmed both paths in two world/preview pairs: preview root and synthetic Receiver share a group, and Liberty ELO retains its exact observed key and occurrences despite a scoped factory miss. Both runs completed with ordinary drained exit.
 
+### Read-only reconciliation (RC)
+
+`ReconcileAppearance(current, targets)` compares owned LR values on the worker. Each explicit target specifies a complete current provider/definition key, a desired key and optional desired descriptor values (authored or observed; caller chooses provenance). Unrequested/blocked groups and incomplete stamps are preserved. Missing descriptor values return exact needed keys without submitting requests; a supplied empty list is distinct. An observed provider does not require a logical alias match.
+
+Initial comparisons are same-provider only. Candidate matching uses type, non-None component name and mesh presence/path within the selected group; pair only when unique on both sides, never by ordinal or CRUID. The result partitions both lists into equal captured values, meshAppearance-only differences (all other captured fields equal, excluding source stamps), other differences, unmatched and ambiguous occurrences. Multiple logical candidates remain LR evidence, not ownership. Missing source, invalid/incomplete keys or observation, conflicting requests, different provider and non-owner-matched groups are blocked, not applied. Result indices address the immutable input snapshots and target lists, not native objects or a later assembly.
+
+No removal/injection, geometry substitution, material operation, readiness check, additional resource request or automatic overlapping-provider coordination is inferred. A material-only difference is comparison evidence, not validated compatibility. Later application must establish compatibility and coordinate affected overlapping occurrences (E35–E36), revalidate the exact assembly and desired operation, and verify postconditions. [RC](ai/weapon-appearance-evidence.md#native-rc) confirmed self-comparison, common world/preview groups, scoped missing descriptors, multiplicity, and copied-value differences on Liberty/ELO, with zero additional native posts. Host tests use the shared SDK-independent comparison implementation and descriptor layout; the SDK-facing wrapper retains the exact assembly identity.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

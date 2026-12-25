@@ -67,6 +67,8 @@ IC uses the ordinary native value boundary and shares LA's checked owner lookup.
 
 LR composes LA and IC value requests and optionally sequential record/table requests on the existing worker. Each record read resumes the same stage and yields before the next native dispatch. Workers group and join only copied values; the only resource flights are the two scoped appearance CSVs when needed (no package jobs). Rechecking exact IC membership and LA identity bounds stale observations without asserting atomicity/readiness. [LR](ai/weapon-appearance-evidence.md#native-lr) confirmed both detail levels, early invalid/stale recipe rejection, distinct record reads, scoped miss and shared-provider cases on two world/preview pairs; both ordinary exits drained.
 
+RC adds a synchronous pure-value worker comparison over LR observations and explicitly supplied target descriptor sets. No engine poster, resource registry, lifecycle predicate or side effect belongs to that function. Missing descriptor keys can become separate resolution requests in a later stage; result indices refer only to its immutable inputs, and a subsequent native application must revalidate rather than trusting old indices. [RC](ai/weapon-appearance-evidence.md#native-rc) confirmed zero reconciliation posts on both contexts and normal drained exit. The pure comparison rules are shared with host unit tests; the SDK-facing wrapper retains contextual identity.
+
 ## Proposed operation flow
 
 ```mermaid

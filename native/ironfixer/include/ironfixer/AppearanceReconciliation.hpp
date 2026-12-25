@@ -1,0 +1,46 @@
+#pragma once
+
+#include <ironfixer/AppearanceComparison.hpp>
+#include <ironfixer/LiveAppearanceResolution.hpp>
+
+#include <span>
+
+namespace IronFixer {
+
+/** Explicit visual scope, not a logical part selector. The caller chooses both exact keys
+ * and supplies the desired ordered values from an authored package or an observed donor.
+ * Missing values request discovery; a supplied empty list is a real comparison input.
+ * The caller is responsible for the provenance of the supplied desired values.
+ */
+struct AppearanceGroupTarget {
+    AppearanceDefinitionKey current;
+    AppearanceDefinitionKey desired;
+    std::optional<std::vector<ComponentDescriptor>> components;
+};
+
+/** Read-only reconciliation result tied to the exact input observation and target list.
+ * Indices address the original immutable inputs, not a later live entity. Uncompared
+ * occurrences (including blocked requests and incomplete stamps) are preserved.
+ * No removal, injection, resource swap, or material write is authorized by this result.
+ */
+struct AppearanceReconciliation {
+    LiveAssemblyIdentity identity;
+    std::vector<std::size_t> preservedCurrent;
+    std::vector<AppearanceGroupComparison> comparisons;
+    std::vector<AppearanceDefinitionKey> neededDefinitions;
+};
+
+/** [WorkerThread] Compare owned live and requested descriptor values, without engine access.
+ * Only unique type/name/mesh-path candidates in an explicitly selected same-provider group
+ * are paired. Repeated candidates are never assigned by order, CRUID or first match.
+ * Placement, bindings, enabled state and chunk mask must agree to classify a difference
+ * as meshAppearance-only. Other differences and unmatched/ambiguous occurrences are evidence,
+ * not executable operations. Missing desired descriptors yield deduplicated exact keys for
+ * an optional later resolution step; this function never requests native resources.
+ * Keep the input model and targets unchanged while using the result's indices.
+ */
+[[nodiscard]] AppearanceReconciliation
+ReconcileAppearance(const ResolvedLiveAppearance& current,
+                    std::span<const AppearanceGroupTarget> targets);
+
+} // namespace IronFixer

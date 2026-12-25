@@ -22,8 +22,6 @@ struct LiveAssemblyIdentity {
     }
 };
 
-enum class ComponentOwnership : std::uint8_t { Assembly, None, Other };
-
 /** One component occurrence. CRUID and ordinal are observations, not stable standalone keys.
  * Ownership is compared while the assembly is retained; no pointer escapes.
  */

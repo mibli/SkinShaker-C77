@@ -5,6 +5,9 @@ add_library(IronFixer STATIC
     include/ironfixer/NativeExecutionBoundary.hpp
     include/ironfixer/NativeFlightRegistry.hpp
     include/ironfixer/OperationHandle.hpp
+    include/ironfixer/ComponentDescriptorValues.hpp
+    include/ironfixer/AppearanceComparison.hpp
+    src/AppearanceReconciliationModel.hpp
     include/ironfixer/Pipeline.hpp
     src/ExecutionQueue.cpp
     src/NativeExecutionBoundary.cpp
@@ -49,6 +52,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/LiveAssemblyDiscovery.cpp
         include/ironfixer/LiveAppearanceResolution.hpp
         src/LiveAppearanceResolution.cpp
+        include/ironfixer/AppearanceReconciliation.hpp
+        src/AppearanceReconciliation.cpp
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

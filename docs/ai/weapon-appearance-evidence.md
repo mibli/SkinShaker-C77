@@ -364,6 +364,22 @@ Liberty scope record 108572516434, seed 1600007919, alias 12914215295777259374 (
 
 Completion 21:45:39.582 and 21:47:20.120, all six true, controlsMatch=true, deadlineReached=false, failed=false. Running exit drained=true at 21:45:51.765 and 21:47:31.302; normal native shutdown at 21:45:53.726 and 21:47:33.381. Confirms one-post observation and optional associations, one-to-many provenance, and nonfatal scoped misses in these specimens. Does not establish component ownership, variant selection, atomicity, rendered readiness, or safety of passive package submission in gameplay. No package extraction, mutation or persistent cache; no pending-flight shutdown test.
 
+<a id="native-rc"></a>
+
+**RC read-only appearance reconciliation, 2026-12-25 (user-provided fresh-launch log, Liberty with ELO), all 16 logged controls passed.** Running native thread 316; worker 388. World at 22:05:43.530, owner 1 / weapon 10116151; preview at 22:05:49.644, owner 10116000 / weapon 10116152. Root record 109910532230, seed 3665062134, flags 0/1; both six logical occurrences. Associated LR cost 12/11 native posts; reconciliation itself zero additional posts in either context.
+
+| Comparison | Current occurrences | Compared groups | Equal pairs | Preserved outside comparison |
+| --- | ---: | ---: | ---: | ---: |
+| World self | 44 | 5 | 33 | 11 |
+| Preview self | 64 | 5 | 53 | 11 |
+| World from preview (common exact keys only) | 44 | 4 | 28 | 16 |
+
+All unique pairs equal on captured fields; zero material/other/unmatched/ambiguous occurrences in these comparisons. Preview's overall group (25 occurrences) retains two logical candidates. Cross-context comparison leaves the 5 world Receiver and 11 zero-stamped occurrences outside scope, not deletion requests. ELO 1436390006782607492/default has 10 equal pairs in all three comparisons despite zero logical candidates.
+
+Copied-value controls select the same ELO group without factory association. No-targets preserve all. Missing descriptors: status NeedsDescriptors (7), one exact requested key, all 44 preserved. Explicit empty: 10 unmatched current, 34 outside scope, no new definition needed. Material-only versus chunk-mask-only: nine equal and one respective difference; duplicate desired: nine equal, 1 current/2 desired ambiguous; renamed desired: nine equal, one unmatched each side. Different-provider, duplicate-current, conflicting-targets, ownership mismatch and absent-source controls all passed. Synthetic diagnostic names/values never sent to any native API.
+
+Complete 22:05:49.660 all true, no deadline or failure; Running exit drained=true 22:06:09.206 and native shutdown 22:06:11.621. Establishes the read-only comparison contracts for this specimen and controlled copied-value differences, not real unequal donor variants, actual compatibility, overlapping-group coordination, mutation or reconstruction safety. No package extraction, automatic quit, or persistent cache. The verified rules are covered by host GoogleTest cases using the same pure comparison implementation and descriptor layout, with opaque integer identifiers instead of engine mocks.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:
