@@ -24,3 +24,15 @@ native-package: native
 	mkdir -p dist
 	rm -f "$(NATIVE_ZIP)"
 	(cd "$(NATIVE_STAGE_DIR)" && zip -r "$(NATIVE_ZIP)" red4ext)
+
+HOST_TEST_BUILD_DIR ?= build/host-tests
+CTEST ?= ctest
+
+.PHONY: native-test-configure native-test
+native-test-configure:
+	$(CMAKE) -S . -B "$(HOST_TEST_BUILD_DIR)" -G Ninja \
+		-DSKIN_SHAKER_BUILD_PLUGIN=OFF -DSKIN_SHAKER_BUILD_TESTS=ON
+
+native-test: native-test-configure
+	$(CMAKE) --build "$(HOST_TEST_BUILD_DIR)" --target IronFixerTests
+	$(CTEST) --test-dir "$(HOST_TEST_BUILD_DIR)" --output-on-failure

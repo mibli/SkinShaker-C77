@@ -1,10 +1,17 @@
 add_library(IronFixer STATIC
     include/ironfixer/BuildStage.hpp
     src/BuildStage.cpp
+    include/ironfixer/ExecutionQueue.hpp
+    include/ironfixer/OperationHandle.hpp
+    include/ironfixer/Pipeline.hpp
+    src/ExecutionQueue.cpp
+    src/OperationHandle.cpp
 )
 
 target_include_directories(IronFixer PUBLIC include)
 target_compile_features(IronFixer PUBLIC cxx_std_20)
+find_package(Threads REQUIRED)
+target_link_libraries(IronFixer PUBLIC Threads::Threads)
 skinshaker_enable_warnings(IronFixer)
 
 if(SKIN_SHAKER_BUILD_PLUGIN)
@@ -17,4 +24,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+
+if(SKIN_SHAKER_BUILD_TESTS)
+    add_subdirectory(tests)
 endif()

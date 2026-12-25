@@ -7,6 +7,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SKIN_SHAKER_BUILD_PLUGIN "Build the Windows RED4ext plugin" ON)
+option(SKIN_SHAKER_BUILD_TESTS "Build SDK-independent IronFixer unit tests" OFF)
+
+if(SKIN_SHAKER_BUILD_TESTS)
+    if(CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "Run IronFixer tests in a host build, not a cross-compiled plugin build.")
+    endif()
+    enable_testing()
+endif()
 
 function(skinshaker_enable_warnings target)
     if(MSVC)
