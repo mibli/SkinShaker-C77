@@ -36,9 +36,26 @@ The host owns an `IronFixer::NativeExecutionBoundary`; IronFixer receives its th
 
 `MakeNativeRequest(poster, work)` adapts a copyable, value-only callable `work(token)` to `StageContext::Await<NativeResult<Value>>`. Validate the operation token immediately before execution; context rejection and C++ exceptions are typed outcomes. Native reads, copies to owned values and SDK object destruction occur within the authorized callback. Completion queues a worker continuation, not a blocking wait.
 
-Running exit closes admission and rejects queued requests without native access. Unload requests host cancellation, closes the native boundary, then joins the value worker. Activation, pumping and closing require serialized context-owner callbacks; the boundary cannot interrupt an executing native call or prove safety of simultaneous callbacks/hot-unload. Native jobs, resource ownership and retirement remain separate, unimplemented boundaries.
+Running exit closes admission and rejects queued requests without native access. Unload requests host cancellation, closes the native boundary, then joins the value worker. Activation, pumping and closing require serialized context-owner callbacks; the boundary cannot interrupt an executing native call or prove safety of simultaneous callbacks/hot-unload. Native jobs use the separate flight ownership boundary below.
 
 Runtime smoke (2026-12-25, fresh main menu): Running entry and update on thread 316; the read returned `Preset_Grad_Default` on thread 316 and completed on worker 388, 61 ms after activation (not a native-call duration). Running exit and normal shutdown logged. This verifies the single read-only value round trip and idle shutdown, not native flights or re-entry. No extraction or streaming was requested.
+
+## Native flight ownership and retirement
+
+`NativeFlightRegistry` is a context-owned, type-erased collection of non-movable backing. Its weak `RequestFactory` can be copied into worker stages without retaining any SDK object. `MakeFlightRequest<Backing>(poster, submit, poll, capture)` uses the ordinary `Await<NativeResult<Value>>` contract.
+
+| Phase | Contract |
+| --- | --- |
+| Admission | Construct and register backing on the verified context **before** calling the nonthrowing submit function. Submission records what actually began; construction must not dispatch jobs. |
+| Pending | Poll with a round-robin count budget on the bound context, even for cancelled operations. Permit no new dependent submission when admission closes or the token is invalid; revalidate before a native call. |
+| Completion | The concrete poll function reports readiness only after verified completion of **every** outstanding dependency. A failed or ambiguous submission is not proof that no job was started; no timeout or token release is a completion fence. |
+| Retirement | Capture owned values only if still relevant, then destroy backing on the verified context in dependency-safe order. Remove the flight before publishing the value or failure to the worker. |
+
+`CloseAdmission()` stops new flights and dependent submissions but leaves existing backing alive. `IsDrained()` describes backing ownership only; the engine's completion callbacks need their own unload fence. The generic registry requires explicit drainage before destruction (violating that invariant fails fast rather than silently destroying live backing). It is not a DLL-unload or process-exit strategy.
+
+The concrete provider backing must retain .app token/handle, private copy/layout and package loader/results in the H/I/Qc release order: package/results → copy/layout → provider. Multiple dependent native operations may be managed by one backing object; the worker never owns that object. The SDK-specific `ResourceFlight` adapter now owns one `ResourceToken<>`, submits with default SDK flags, polls `IsFinished()`/loaded/failed, and validates path/class before a borrowed resource is read. It does not use SDK completion callbacks or submit dependent jobs. The [Temporary] RF probe admits one flight at a time on Running: discover Grad alias and catalogue path, cancel the first app request after a token is returned but before polling, independently load and read the app, then request one depot-confirmed absent control. A hot token may be terminal at submission; cancellation is not a test of interruption of engine I/O. Unit tests use controlled value leases and fences. [RF0–3](ai/weapon-appearance-evidence.md#native-rf) confirmed the SDK adapter on Running: worker cancellation at submission, token still pending at the next update, terminal retirement on a later update, independent successful request, typed missing-resource failure, and drained ordinary exit.
+
+Running exit cancels the probe and closes admission. Until a real exit-drain protocol is established, an unexpected early unload with pending probe backing intentionally retains that one registry until process exit (no SDK callbacks registered); never block or destroy it on an unverified thread. This is diagnostic containment, not production shutdown or hot-unload support. Deferred copy/package flights remain disabled.
 
 ## Proposed operation flow
 

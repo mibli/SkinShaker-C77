@@ -146,6 +146,7 @@ flowchart TD
 ([F](#f), [G](#g), [H](#h), [I](#i), [J](#j), [Qc](#qc))
 
 - `JobQueue::Wait(job)` / `JobHandle::Join` establish dependencies; dependent Dispatch is the completion boundary. ResourceToken destructor requests cancellation, not a completion fence. No engine-thread blocking or early backing release.
+- RF1 confirms operation cancellation while a resource token remains pending: worker returns cancelled; native backing remains until terminal, then retires on Running. This is not SDK I/O cancellation. ([RF](#rf))
 - Normal retirement order established; exact internal destruction order within a copy flight, worker affinity, concurrent submission safety and shutdown/hot-unload with pending work remain unresolved. ([G](#g), [H](#h), [I](#i), [Qb](#qb), [Qc](#qc))
 
 ## Qc diagnostic extraction protocol
@@ -313,3 +314,7 @@ Native IsInMenu blackboard read distinguishes retained preview; closed-menu Shig
 #### Qc
 
 All 128 comparison mesh occurrences match authored values across 11 providers/12 definitions; unstamped logical Receiver omitted and all flights retired. ([source](../ai/weapon-appearance-evidence.md#native-qc))
+
+#### RF
+
+RF0–3 all passed on fresh main-menu Running: dynamic resource path, cancelled pending token retained until terminal, independent successful app read, missing-resource failure, drained exit. ([source](../ai/weapon-appearance-evidence.md#native-rf))

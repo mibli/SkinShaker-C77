@@ -3,10 +3,12 @@ add_library(IronFixer STATIC
     src/BuildStage.cpp
     include/ironfixer/ExecutionQueue.hpp
     include/ironfixer/NativeExecutionBoundary.hpp
+    include/ironfixer/NativeFlightRegistry.hpp
     include/ironfixer/OperationHandle.hpp
     include/ironfixer/Pipeline.hpp
     src/ExecutionQueue.cpp
     src/NativeExecutionBoundary.cpp
+    src/NativeFlightRegistry.cpp
     src/OperationHandle.cpp
 )
 
@@ -23,6 +25,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         include/ironfixer/SlotRecordView.hpp
         include/ironfixer/PartCandidateView.hpp
         src/RecordViews.cpp
+        include/ironfixer/ResourceFlight.hpp
+        src/ResourceFlight.cpp
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

@@ -1,6 +1,7 @@
 #include "ExecutionHost.hpp"
 
 #include <ironfixer/NativeExecutionBoundary.hpp>
+#include <ironfixer/NativeFlightRegistry.hpp>
 
 #include <gtest/gtest.h>
 
@@ -270,6 +271,100 @@ TEST(ExecutionHostTest, ShutdownWithQueuedNativeRequestNeedsNoEnginePump)
     ASSERT_EQ(outcome.wait_for(timeout), std::future_status::ready);
     EXPECT_EQ(std::get<Cancelled>(outcome.get()).partial.value, 42);
     host.Join();
+}
+
+struct FlightEvidence {
+    bool fenceComplete = false;
+    bool retired = false;
+    bool maySubmit = true;
+};
+
+struct TestFlightBacking {
+    std::shared_ptr<FlightEvidence> evidence;
+
+    ~TestFlightBacking()
+    {
+        if (evidence) {
+            EXPECT_TRUE(evidence->fenceComplete);
+            evidence->retired = true;
+        }
+    }
+};
+
+TEST(ExecutionHostTest, WorkerCancellationAndJoinDoNotRetireOutstandingNativeBacking)
+{
+    std::promise<void> dispatched;
+    auto ready = dispatched.get_future();
+    std::promise<Pipeline::Outcome> completed;
+    auto outcome = completed.get_future();
+    const auto evidence = std::make_shared<FlightEvidence>();
+    IronFixer::NativeExecutionBoundary boundary;
+    IronFixer::NativeFlightRegistry registry;
+    ASSERT_TRUE(boundary.Activate());
+    ASSERT_TRUE(registry.Activate());
+    ExecutionHost host;
+    const auto factory = registry.GetRequestFactory();
+    const auto post = boundary.GetPoster();
+    IronFixer::PostNativeTask observedPost = [post, &dispatched](IronFixer::NativeTask task) {
+        const auto accepted = post(std::move(task));
+        dispatched.set_value();
+        return accepted;
+    };
+
+    Pipeline pipeline({[factory, observedPost, evidence](Context& context) -> Step {
+                          context.GetPayload().value = context.GetRecipe().value;
+                          return context.Await<IronFixer::NativeResult<int>>(
+                              factory.MakeFlightRequest<TestFlightBacking>(
+                                  observedPost,
+                                  [evidence](TestFlightBacking& backing,
+                                             const IronFixer::LifecycleToken&) noexcept {
+                                      backing.evidence = evidence;
+                                  },
+                                  [](TestFlightBacking& backing, const IronFixer::LifecycleToken&,
+                                     bool maySubmit) noexcept {
+                                      backing.evidence->maySubmit = maySubmit;
+                                      return backing.evidence->fenceComplete;
+                                  },
+                                  [](TestFlightBacking&) {
+                                      ADD_FAILURE() << "Cancelled flight collected a result";
+                                      return 0;
+                                  }),
+                              [](Context&, IronFixer::NativeResult<int>) -> Step {
+                                  ADD_FAILURE() << "Cancelled flight resumed the operation";
+                                  return IronFixer::Advance{};
+                              });
+                      }},
+                      Finalize);
+
+    auto operation = host.Submit(pipeline, Recipe{42}, {},
+                                 [&](auto result) { completed.set_value(std::move(result)); });
+    ASSERT_TRUE(operation);
+    ASSERT_EQ(ready.wait_for(timeout), std::future_status::ready);
+    EXPECT_EQ(boundary.Pump(1).processed, 1U);
+    EXPECT_FALSE(registry.IsDrained());
+    EXPECT_EQ(registry.Poll(1).pending, 1U);
+
+    host.RequestShutdown();
+    registry.CloseAdmission();
+    boundary.Close();
+    const auto status = outcome.wait_for(timeout);
+    EXPECT_EQ(status, std::future_status::ready);
+
+    if (status == std::future_status::ready) {
+        EXPECT_EQ(std::get<Cancelled>(outcome.get()).partial.value, 42);
+    }
+
+    host.Join();
+    EXPECT_EQ(registry.Poll(1).pending, 1U);
+    EXPECT_FALSE(evidence->maySubmit);
+    EXPECT_FALSE(evidence->retired);
+
+    // The verified context is still being manually pumped even after the value worker joined.
+    // The real game shutdown/hot-unload fence is not established by this test.
+    evidence->fenceComplete = true;
+    EXPECT_EQ(registry.Poll(1).retired, 1U);
+    EXPECT_TRUE(evidence->retired);
+    EXPECT_TRUE(registry.IsDrained());
 }
 
 } // namespace

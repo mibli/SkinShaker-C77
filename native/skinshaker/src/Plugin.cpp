@@ -1,6 +1,6 @@
 #include "Diagnostics.hpp"
 #include "ExecutionHost.hpp"
-#include "RecordProbe.hpp"
+#include "ResourceFlightProbe.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -38,7 +38,10 @@ struct PluginState {
     std::shared_ptr<spdlog::logger> probeLogger;
     IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
-    std::optional<IronFixer::OperationHandle> probeOperation;
+    // [Temporary] Only self-contained SDK resource tokens, no plugin callbacks/jobs.
+    std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
+        std::make_unique<IronFixer::NativeFlightRegistry>();
+    SkinShaker::ResourceFlightProbe resourceProbe;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -75,14 +78,12 @@ bool OnRunning(RED4ext::CGameApplication*)
     try {
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
-        state.probeOperation = SkinShaker::StartNativeBoundaryProbe(
-            state.execution, state.native.GetPoster(), state.probeLogger);
-
-        if (!state.probeOperation) {
-            state.probeLogger->warn("[Temporary] Native boundary probe submission rejected.");
+        if (state.flights->Activate()) {
+            state.resourceProbe.Start(state.execution, state.native.GetPoster(),
+                                      state.flights->GetRequestFactory(), state.probeLogger);
         }
     } catch (const std::exception& error) {
-        state.probeLogger->error("Native boundary probe start failed: {}", error.what());
+        state.probeLogger->error("Resource flight probe start failed: {}", error.what());
     }
 
     return true;
@@ -99,6 +100,10 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
     try {
         // A count budget limits work per callback, not the latency of a native call itself.
         const auto result = state.native.Pump(1);
+
+        if (result.status == IronFixer::NativePumpStatus::Active) {
+            state.resourceProbe.Update(*state.flights);
+        }
 
         if (!state.updateObserved) {
             state.updateObserved = true;
@@ -122,8 +127,13 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
+        pluginState->resourceProbe.Close();
+        pluginState->flights->CloseAdmission();
         pluginState->native.Close();
-        pluginState->lifecycleLogger->info("Native execution context closed.");
+        pluginState->lifecycleLogger->info(
+            "Native execution context closed; resource flights drained={}.",
+            pluginState->flights->IsDrained());
+        pluginState->lifecycleLogger->flush();
     }
 
     return true;
@@ -153,7 +163,8 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 /**
  * [RED4ext lifecycle] Initializes diagnostics and the domain worker, and registers the one-shot
  * native execution context. On unload, cancels the value-operation host, closes native admission
- * and joins the worker before draining diagnostics. Native flights are not supported yet.
+ * and joins the worker before draining diagnostics. Pending probe tokens have a temporary
+ * process-exit fallback; this is not a general native-job shutdown protocol.
  * Returns false on initialization failure.
  */
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
@@ -166,8 +177,19 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->execution.RequestShutdown();
+                state->resourceProbe.Close();
+                state->flights->CloseAdmission();
                 state->native.Close();
                 state->execution.Join();
+
+                if (!state->flights->IsDrained()) {
+                    // [Temporary] No proven Running-exit drain yet. Preserve at most one
+                    // self-contained resource flight until process exit, never block or destroy
+                    // in-flight backing on an unverified thread. No SDK callbacks were registered.
+                    state->lifecycleLogger->warn("Resource flight probe exited early; retaining "
+                                                 "undrained backing until process exit.");
+                    [[maybe_unused]] auto* retained = state->flights.release();
+                }
                 state->lifecycleLogger->info("SkinShaker native shutting down.");
                 state->lifecycleLogger->flush();
             }
@@ -180,8 +202,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info(
-            "SkinShaker native initialized; execution host running; native boundary enabled.");
+        state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
+                                     "resource flight probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

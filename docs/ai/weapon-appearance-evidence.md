@@ -234,6 +234,19 @@ Report logical relationships during capture and at final summary, and exact grou
 
 **Logical vs visual and whole-component counts:** Nue world root stamp absent; independent Receiver has 5 non-mesh components, zero checked meshes. Shigure world root and independent Receiver both unstamped. Both preview Receiver records reference root provider and share its stamps with root record (two logical path claims, one physical provider group, not two copies). Each live snapshot includes 11 non-mesh origin-zero components. Authored component counts of all successfully extracted mesh-bearing groups agree individually with live stamped group counts. Nue world 44 in extracted groups + 5 non-mesh receiver + 11 origin-zero = 60; Nue preview 44 shared + 29 root + 11 origin-zero = 84. Shigure world 41 extracted groups + 11 origin-zero = 52; Shigure preview 41 shared + 21 root + 11 origin-zero = 73. These are count equalities, not full non-mesh descriptor or runtime assembly parity. Not evidence of empty serialized receiver layouts or guaranteed safety of all native submissions; Qb's suspected submission hang not retried. Scope/part family ownership is path correspondence, not derivation of selection. Qc demonstrates that observed visual provider/definition keys suffice to account for every checked mesh descriptor in these four contexts; no need to force resolution of unmatched logical parts for this question. Does not establish cold item-ID-only definition selection, arbitrary new appearance reconstruction, runtime component mutation, non-mesh bindings or cross-context transplant safety. Recommend end of broad diagnostic sequence and review recipe/payload/stage pipeline, consumer generation, supported execution contexts, operation retirement and bounded provider/definition descriptor cache before committing production design. No source changes/no commits in result review.
 
+<a id="native-rf"></a>
+
+**RF0–3 runtime, 2026-12-25 (user-provided SkinShaker.log, fresh main menu), all controls passed.** Running activated at 18:29:26.330 and first update at .385 on thread 344; results/cancellation delivered on worker 388. One flight at a time, no SDK callbacks, no dependent jobs. TweakDB alias `Preset_Grad_Default` uniquely resolved via `weapons_appearances.csv` to `base\weapons\firearms\rifle_sniper\techtronika_grad\w_rifle_sniper__techtronika_grad.app` (18409553461461911675, dynamically derived).
+
+| Case | Native submission | Terminal observation and retirement |
+| --- | --- | --- |
+| RF0 catalogue | .402, pending, 49 µs | .419 loaded, 17 ms; alias/path delivered |
+| RF1 cancel app | .452, pending, 69 µs | cancelled outcome on worker at .452; .469 still pending with cancelled=true; .485 loaded and retired, 33 ms; no obsolete result |
+| RF2 independent app | .502, pending, 23 µs | .519 loaded and retired, 17 ms; checked path/class and 11 definitions delivered |
+| RF3 absent path | .552, failed, 35 µs | .552 terminal failed, retired; typed `LoadFailed` |
+
+Every retirement left pending=0 on thread 344. All controls matched/registry drained at 18:29:26.569; Running exit 18:29:38.948 drained=true; normal shutdown 18:29:41.339. Cancellation stopped progression while SDK I/O was demonstrably pending, did not imply SDK cancellation, and independently retained backing until terminal. The submission-to-retirement intervals are update-observation timings, not exact I/O durations. This establishes normal resource-flight ownership/retirement and idle shutdown in this context, not physical resource eviction, resource job interruption, arbitrary thread affinity, copy/package ownership through the registry, concurrent requests, or shutdown/hot-unload with pending work.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:
