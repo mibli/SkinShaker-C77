@@ -50,6 +50,12 @@ Record None aliases fail immediately with the observed record, missing/ambiguous
 
 No logical installed-part traversal, provider discovery, package extraction or mutation needed for this read. The passive and live readers share the value descriptor and checked field capture; passive extraction still requires ownerless components. [LA](ai/weapon-appearance-evidence.md#native-la) confirmed both explicit context paths, typed unavailable outcomes, owner-matched occurrences and context-dependent multiplicity. Neither matched record/seed nor repeated mesh/CRUID keys establish cross-context assembly identity or readiness.
 
+### Installed item composition
+
+`MakeInstalledCompositionRequest(poster, OwnedItemIdentity)` accepts explicit owner context, expected owner entity ID and exact ItemID (all fields). Uses the same checked owner lookup as LA, then owner-scoped transaction `GetItemData`, verifies the returned item-data identity and copies the established RTTI-owned `GetItemParts(out)` array using checked InnerItemData getters. Retains ordered occupied slot/child ItemID occurrences, including nonvisual and synthetic preview parts; empty is successful, invalid/oversized lists fail instead of truncating (64 occurrence bound). Rechecks retained owner and item-data identity before delivery, not an atomic membership fence.
+
+No mounted weapon lookup, inventory catalogue scan, configured slot traversal, resource request, selection, cache or mutation. IC describes logical composition, not visual presence or provider ownership. The temporary probe uses LA only to discover exact test identities; re-reads the first world item's composition after a different item is observed in the world slot. Preview pairing is diagnostic only (record, seed, counter, structure), never normalization of contextual ItemID flags. [IC](ai/weapon-appearance-evidence.md#native-ic) confirmed both contexts, exact previous-item composition after replacement, the synthetic Receiver substitution, and invalid-item/wrong-owner rejection.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

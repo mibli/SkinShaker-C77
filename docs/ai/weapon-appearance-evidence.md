@@ -332,6 +332,21 @@ All four: counter/structure 0, flags world 0 and preview 1, template 13036079894
 
 Completion 20:21:43.331, world=2, preview=2, all controls true, no deadline or failure. Running exit 20:21:58.032 drained=true; normal shutdown 20:22:00.197. Confirms bounded value snapshots and shared component reader on live components, typed unavailable observations and manual ordinary shutdown. Does not prove atomic sampling, rendering readiness, installed slot ownership, full descriptor parity across contexts or passive package regression after reader refactoring. No resource jobs, mutation, cache or automated shutdown.
 
+<a id="native-ic"></a>
+
+**IC installed composition adapter runtime, 2026-12-25 (user-provided log, fresh launch), all six controls passed.** Running activated 21:25:43.638 on native thread 316; worker 388. The shared LA owner lookup delivered unavailable owner/slot observations until suitable world and preview assemblies appeared; IC used transaction item-data lookup, with no mounted weapon read in the adapter itself.
+
+| Time | Case | Owner | Root record / seed | Flags | Installed occurrences |
+| --- | --- | --- | --- | --- | --- |
+| 21:26:16.568 | World | 1 | 103941575327 / 2608668328 | 0 | 6 |
+| 21:26:41.375 | Preview | 10115446 | same record/seed | 1 | 6 |
+| 21:26:48.941 | Previous world after replacement observed | 1 | 103941575327 / 2608668328 | 0 | 6 |
+| 21:26:49.458 | Replacement world | 1 | 128295149941 / 1462330301 | 0 | 5 |
+
+All roots counter/structure 0. First specimen matches LA record/seed. All five non-Receiver occurrences identical across the first world and preview snapshots, including full child ItemIDs and ordering. Receiver slot 105238933355: world child record 148727636493, seed 803610437, counter 19443, structure/flags 0; preview child uses root record/seed, counter 21942, structure 0, flags 1. Thus the cross-context exact multiset is intentionally unequal, consistent with M/N and LA context-specific provider differences (not a new component ownership join). Replacement weapon entity 10115669 observed at 21:26:48.441. Re-read of the previous exact player-owned item matched all six original slot/ItemID occurrences in both multiset and order, despite a different mounted weapon. This verifies independence from current mounted slot, not proof old entity is destroyed or that an arbitrary unobserved item has never been instantiated.
+
+Invalid-item control code 9 (InvalidItemIdentity) and wrong-owner code 8 (OwnerMismatch) matched before transaction data lookup. Complete 21:26:50.491: world/preview/previous/replacement/invalidItem/wrongOwner all true, no deadline or failure. Running exit 21:27:01.942 drained=true; normal shutdown 21:27:04.217. Confirms bounded ordered value capture with exact contextual identities and shared owner lookup. Empty composition and other typed SDK failures remain untested; no guarantee of atomic membership or rendered provider ownership. No explicit resources, mutation or automatic shutdown.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

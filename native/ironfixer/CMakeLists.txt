@@ -40,6 +40,11 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/AppearanceResolution.cpp
         include/ironfixer/ComponentDescriptor.hpp
         src/ComponentDescriptorReader.hpp
+        include/ironfixer/ItemIdentity.hpp
+        src/NativeItemAccess.hpp
+        src/NativeItemAccess.cpp
+        include/ironfixer/InstalledCompositionDiscovery.hpp
+        src/InstalledCompositionDiscovery.cpp
         include/ironfixer/LiveAssemblyDiscovery.hpp
         src/LiveAssemblyDiscovery.cpp
     )

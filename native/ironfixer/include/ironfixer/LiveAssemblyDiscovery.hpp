@@ -1,21 +1,16 @@
 #pragma once
 
 #include <ironfixer/ComponentDescriptor.hpp>
+#include <ironfixer/ItemIdentity.hpp>
 #include <ironfixer/NativeExecutionBoundary.hpp>
 
-#include <RED4ext/RED4ext.hpp>
-#include <RED4ext/Scripting/Natives/Generated/ent/EntityID.hpp>
-
 namespace IronFixer {
-
-/** Explicit owner/slot source. A retained preview puppet is not proof of an open inventory. */
-enum class LiveAssemblyContext : std::uint8_t { World, InventoryPreview };
 
 /** Observed identity, scoped to this running session. Neither ItemID nor entity ID alone
  * identifies the assembly across owners, replacements or later sessions.
  */
 struct LiveAssemblyIdentity {
-    LiveAssemblyContext context;
+    ItemOwnerContext context;
     RED4ext::ent::EntityID owner;
     RED4ext::ent::EntityID weapon;
     RED4ext::ItemID item;
@@ -23,9 +18,7 @@ struct LiveAssemblyIdentity {
     [[nodiscard]] bool operator==(const LiveAssemblyIdentity& other) const noexcept
     {
         return context == other.context && owner == other.owner && weapon == other.weapon &&
-               item.tdbid == other.item.tdbid && item.rngSeed == other.item.rngSeed &&
-               item.uniqueCounter == other.item.uniqueCounter &&
-               item.structure == other.item.structure && item.flags == other.item.flags;
+               ExactItemIDEqual(item, other.item);
     }
 };
 
@@ -88,6 +81,6 @@ using LiveAssemblyRequest =
  * preview is not necessarily visible. The snapshot is not an atomic engine transaction.
  */
 [[nodiscard]] LiveAssemblyRequest MakeLiveAssemblyRequest(PostNativeTask native,
-                                                          LiveAssemblyContext context);
+                                                          ItemOwnerContext context);
 
 } // namespace IronFixer

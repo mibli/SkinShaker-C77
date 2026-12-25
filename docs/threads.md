@@ -63,6 +63,8 @@ The temporary AR smoke test submits sequential invocations on the lifecycle owne
 
 LA uses ordinary `MakeNativeRequest`: obtain and release system/owner/weapon handles inside one checked Running callback, copy bounded ordered component values and revalidate the owner-scoped slot. The worker observes values only. The temporary probe alternates explicit owners with throttled native reads, compares two successive sampled signatures and bounds logging; it has no SDK jobs or automated quit. [LA](ai/weapon-appearance-evidence.md#native-la) confirmed both context paths and ordinary drained exit with all four snapshots copied to the worker; pending-flight shutdown remains open.
 
+IC uses the ordinary native value boundary and shares LA's checked owner lookup. Transaction item-data handles and RTTI-owned opaque part arrays are created/read/released in one bounded callback, with cancellation checked between entries. Workers receive only exact owner/item/slot values or a typed failure; the GetItemParts call itself is not interruptible. The temporary IC probe uses LA to select specimens then reads IC independently, including an item no longer observed in the right slot. [IC](ai/weapon-appearance-evidence.md#native-ic) confirmed world/preview/previous/replacement reads and typed negative controls, with normal drained exit.
+
 ## Proposed operation flow
 
 ```mermaid

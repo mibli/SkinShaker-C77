@@ -12,10 +12,10 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] [VerifiedEngineContext] Bounded read-only world/preview slot sampling.
- * Submit one short native value read at a time; compare summaries on the worker.
+/** [Temporary] [VerifiedEngineContext] Owner-scoped composition controls.
+ * Submit one native read at a time; compare installed-item values on the worker.
  */
-class LiveAssemblyProbe {
+class InstalledCompositionProbe {
   public:
     /** Start the observation window without requesting any resources. */
     void Start(const IronFixer::PostNativeTask& native,
@@ -33,7 +33,6 @@ class LiveAssemblyProbe {
     std::optional<IronFixer::OperationHandle> operation;
     std::chrono::steady_clock::time_point deadline{};
     std::chrono::steady_clock::time_point nextPoll{};
-    std::size_t nextContext = 0;
 };
 
 } // namespace SkinShaker

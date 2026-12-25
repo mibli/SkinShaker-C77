@@ -1,17 +1,20 @@
 #include <ironfixer/LiveAssemblyDiscovery.hpp>
 
 #include "ComponentDescriptorReader.hpp"
+#include "NativeItemAccess.hpp"
 
-#include <RED4ext/GameEngine.hpp>
 #include <RED4ext/Scripting/Natives/Generated/ent/Entity.hpp>
-#include <RED4ext/Scripting/Natives/Generated/game/Object.hpp>
 #include <RED4ext/Scripting/Natives/Generated/game/weapon/Object.hpp>
 
 namespace IronFixer {
 namespace {
 
-using ScriptHandle = RED4ext::Handle<RED4ext::IScriptable>;
-using ScriptWeakHandle = RED4ext::WeakHandle<RED4ext::IScriptable>;
+using Detail::CheckedEntity;
+using Detail::CheckedHandleGetter;
+using Detail::HandleInnerClass;
+using Detail::InvokeHandle;
+using Detail::ScriptHandle;
+using Detail::ScriptWeakHandle;
 using HandleRead = std::variant<ScriptHandle, LiveAssemblyFailure>;
 using ItemRead = std::variant<RED4ext::ItemID, LiveAssemblyFailure>;
 using RED4ext::rtti::ERTTIType;
@@ -21,109 +24,6 @@ LiveAssemblyFailure Fail(LiveAssemblyError error, RED4ext::CName method = {},
                          std::optional<std::uint32_t> occurrence = {})
 {
     return {error, method, occurrence};
-}
-
-const RED4ext::CClass* HandleInnerClass(const RED4ext::rtti::IType* type)
-{
-    if (!type || type->GetSize() != sizeof(ScriptHandle)) {
-        return nullptr;
-    }
-
-    const RED4ext::rtti::IType* inner = nullptr;
-    if (type->GetType() == ERTTIType::Handle) {
-        inner = static_cast<const RED4ext::CRTTIHandleType*>(type)->GetInnerType();
-    } else if (type->GetType() == ERTTIType::WeakHandle &&
-               type->GetSize() == sizeof(ScriptWeakHandle)) {
-        inner = static_cast<const RED4ext::CRTTIWeakHandleType*>(type)->GetInnerType();
-    }
-
-    return inner && inner->GetType() == ERTTIType::Class
-               ? static_cast<const RED4ext::CClass*>(inner)
-               : nullptr;
-}
-
-RED4ext::CBaseFunction* CheckedHandleGetter(RED4ext::IScriptable& object, RED4ext::CName name,
-                                            const RED4ext::CClass& returnBase, std::uint32_t arity)
-{
-    auto* actual = object.GetType();
-    auto* function = actual ? actual->GetFunction(name) : nullptr;
-
-    if (!function || function->flags.isStatic || function->params.Size() != arity ||
-        !function->returnType) {
-        return nullptr;
-    }
-
-    const auto* inner = HandleInnerClass(function->returnType->type);
-    return inner && inner->IsA(&returnBase) ? function : nullptr;
-}
-
-// An engaged empty handle is a successful null result, not a failed invocation.
-std::optional<ScriptHandle> InvokeHandle(RED4ext::IScriptable& object,
-                                         RED4ext::CBaseFunction& function,
-                                         RED4ext::StackArgs_t& args)
-{
-    if (function.returnType->type->GetType() == ERTTIType::WeakHandle) {
-        ScriptWeakHandle weak;
-        if (!RED4ext::ExecuteFunction(&object, &function, &weak, args)) {
-            return std::nullopt;
-        }
-
-        return weak.Lock();
-    }
-
-    ScriptHandle value;
-    if (!RED4ext::ExecuteFunction(&object, &function, &value, args)) {
-        return std::nullopt;
-    }
-
-    return value;
-}
-
-ScriptHandle RegisteredSystem(RED4ext::CRTTISystem& rtti, const char* name)
-{
-    auto* engine = RED4ext::CGameEngine::Get();
-    auto* instance = engine && engine->framework ? engine->framework->gameInstance : nullptr;
-    auto* type = rtti.GetClass(name);
-
-    if (!instance || !type) {
-        return {};
-    }
-
-    const auto* mapped = instance->systemImplementations.Get(type);
-    auto* implementation = mapped ? *mapped : type;
-    if (!implementation || implementation->GetType() != ERTTIType::Class) {
-        return {};
-    }
-    const auto* handle = instance->systemMap.Get(implementation);
-    const auto* actual = handle && *handle ? (*handle)->GetType() : nullptr;
-    return actual && actual->IsA(static_cast<const RED4ext::CClass*>(implementation))
-               ? *handle
-               : ScriptHandle{};
-}
-
-HandleRead ReadOwner(RED4ext::IScriptable& players, const RED4ext::CClass& objectType,
-                     std::initializer_list<const char*> names)
-{
-    for (const auto* name : names) {
-        auto* function = CheckedHandleGetter(players, name, objectType, 0);
-        if (!function) {
-            continue;
-        }
-
-        RED4ext::StackArgs_t args;
-        auto owner = InvokeHandle(players, *function, args);
-        if (!owner) {
-            return Fail(LiveAssemblyError::InvocationFailed, name);
-        }
-
-        if (!*owner) {
-            return Fail(LiveAssemblyError::OwnerUnavailable, name);
-        }
-
-        return std::move(*owner);
-    }
-
-    return Fail(LiveAssemblyError::SignatureMismatch, *names.begin());
 }
 
 HandleRead ReadSlot(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& transactions,
@@ -197,17 +97,8 @@ ItemRead ReadItemID(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& item)
     return result;
 }
 
-RED4ext::ent::Entity* CheckedEntity(const ScriptHandle& handle, const RED4ext::CClass* expected)
-{
-    const auto* actual = handle ? handle->GetType() : nullptr;
-    return expected && actual && actual->IsA(expected) &&
-                   actual->GetSize() >= sizeof(RED4ext::ent::Entity)
-               ? static_cast<RED4ext::ent::Entity*>(handle.GetPtr())
-               : nullptr;
-}
-
 LiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& transactions,
-                                 ScriptHandle& owner, LiveAssemblyContext context,
+                                 ScriptHandle& owner, ItemOwnerContext context,
                                  const LifecycleToken& token)
 {
     const auto* entityType = Detail::CheckedClass<RED4ext::ent::Entity>(rtti);
@@ -313,9 +204,36 @@ LiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti, RED4ext::IScriptabl
     return result;
 }
 
-LiveAssemblyRead ReadAssembly(LiveAssemblyContext context, const LifecycleToken& token)
+LiveAssemblyFailure OwnerFailure(const Detail::OwnerAccessFailure& failure)
 {
-    if (context != LiveAssemblyContext::World && context != LiveAssemblyContext::InventoryPreview) {
+    using Detail::OwnerAccessError;
+    switch (failure.error) {
+    case OwnerAccessError::InvalidContext:
+        return Fail(LiveAssemblyError::InvalidContext, failure.method);
+    case OwnerAccessError::EngineUnavailable:
+        return Fail(LiveAssemblyError::EngineUnavailable, failure.method);
+    case OwnerAccessError::SystemUnavailable:
+        return Fail(LiveAssemblyError::SystemUnavailable, failure.method);
+    case OwnerAccessError::SignatureMismatch:
+        return Fail(LiveAssemblyError::SignatureMismatch, failure.method);
+    case OwnerAccessError::InvocationFailed:
+        return Fail(LiveAssemblyError::InvocationFailed, failure.method);
+    case OwnerAccessError::OwnerUnavailable:
+        return Fail(LiveAssemblyError::OwnerUnavailable, failure.method);
+    case OwnerAccessError::OwnerNotAttached:
+        return Fail(LiveAssemblyError::OwnerNotAttached, failure.method);
+    case OwnerAccessError::InvalidOwner:
+        return Fail(LiveAssemblyError::InvalidOwner, failure.method);
+    case OwnerAccessError::Cancelled:
+        return Fail(LiveAssemblyError::Cancelled, failure.method);
+    }
+
+    return Fail(LiveAssemblyError::InvalidOwner);
+}
+
+LiveAssemblyRead ReadAssembly(ItemOwnerContext context, const LifecycleToken& token)
+{
+    if (context != ItemOwnerContext::World && context != ItemOwnerContext::InventoryPreview) {
         return Fail(LiveAssemblyError::InvalidContext);
     }
 
@@ -324,65 +242,18 @@ LiveAssemblyRead ReadAssembly(LiveAssemblyContext context, const LifecycleToken&
         return Fail(LiveAssemblyError::EngineUnavailable);
     }
 
-    auto players = RegisteredSystem(*rtti, "gameIPlayerSystem");
-    auto transactions = RegisteredSystem(*rtti, "gameITransactionSystem");
-
-    if (!players) {
-        players = RegisteredSystem(*rtti, "gamePlayerSystem");
+    auto owner = Detail::ReadAttachedOwner(*rtti, context, token);
+    if (const auto* failure = std::get_if<Detail::OwnerAccessFailure>(&owner)) {
+        return OwnerFailure(*failure);
     }
 
-    if (!transactions) {
-        transactions = RegisteredSystem(*rtti, "gameTransactionSystem");
-    }
-
-    const auto* objectType = rtti->GetClass(RED4ext::game::Object::NAME);
-    if (!players || !transactions || !objectType) {
-        return Fail(LiveAssemblyError::SystemUnavailable);
-    }
-
-    auto local = ReadOwner(*players, *objectType,
-                           {"GetLocalPlayerMainGameObject", "GetLocalPlayerControlledGameObject",
-                            "GetPlayerControlledObject"});
-    if (const auto* error = std::get_if<LiveAssemblyFailure>(&local)) {
-        return *error;
-    }
-
-    auto& player = std::get<ScriptHandle>(local);
-    const auto* playerEntity =
-        CheckedEntity(player, Detail::CheckedClass<RED4ext::ent::Entity>(*rtti));
-
-    if (!playerEntity || !playerEntity->entityID) {
-        return Fail(LiveAssemblyError::InvalidOwner);
-    }
-
-    if (playerEntity->status != RED4ext::EntityStatus::Attached) {
-        return Fail(LiveAssemblyError::OwnerNotAttached);
-    }
-
-    if (context == LiveAssemblyContext::World) {
-        return CaptureAssembly(*rtti, *transactions, player, context, token);
-    }
-
-    if (token.stop_requested()) {
-        return Fail(LiveAssemblyError::Cancelled);
-    }
-
-    auto preview = ReadOwner(*players, *objectType, {"GetInventoryPuppet"});
-    if (const auto* error = std::get_if<LiveAssemblyFailure>(&preview)) {
-        return *error;
-    }
-
-    auto& puppet = std::get<ScriptHandle>(preview);
-    if (puppet.GetPtr() == player.GetPtr()) {
-        return Fail(LiveAssemblyError::InvalidOwner);
-    }
-
-    return CaptureAssembly(*rtti, *transactions, puppet, context, token);
+    auto& access = std::get<Detail::NativeOwnerAccess>(owner);
+    return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token);
 }
 
 } // namespace
 
-LiveAssemblyRequest MakeLiveAssemblyRequest(PostNativeTask native, LiveAssemblyContext context)
+LiveAssemblyRequest MakeLiveAssemblyRequest(PostNativeTask native, ItemOwnerContext context)
 {
     return MakeNativeRequest(std::move(native), [context](const LifecycleToken& token) {
         return ReadAssembly(context, token);
