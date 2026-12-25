@@ -30,6 +30,16 @@ Start with one domain worker hosted by the SkinShaker plugin; IronFixer owns its
 
 `RequestShutdown()` rejects new recipes and invalidates the parent scope without joining. Accepted value operations continue to deliver terminal outcomes; an admission hold and one count per accepted operation keep the queue open until both admission and all operations are retired. `Join()` drains the worker without requesting premature thread stop. This is safe only while stages and completion callbacks can finish without engine progress; it is not a native-job or DLL-unload fence.
 
+## Native value execution boundary
+
+The host owns an `IronFixer::NativeExecutionBoundary`; IronFixer receives its thread-safe poster, not game-state callbacks. SkinShaker activates it from RED4ext Running entry and pumps at most one queued request per Running update on the matching entry thread (E01/A2/Qc evidence). A different thread cannot execute native work. This count budget is not a native-call time limit. There is no menu/player predicate in the gate; each operation checks its own prerequisites.
+
+`MakeNativeRequest(poster, work)` adapts a copyable, value-only callable `work(token)` to `StageContext::Await<NativeResult<Value>>`. Validate the operation token immediately before execution; context rejection and C++ exceptions are typed outcomes. Native reads, copies to owned values and SDK object destruction occur within the authorized callback. Completion queues a worker continuation, not a blocking wait.
+
+Running exit closes admission and rejects queued requests without native access. Unload requests host cancellation, closes the native boundary, then joins the value worker. Activation, pumping and closing require serialized context-owner callbacks; the boundary cannot interrupt an executing native call or prove safety of simultaneous callbacks/hot-unload. Native jobs, resource ownership and retirement remain separate, unimplemented boundaries.
+
+Runtime smoke (2026-12-25, fresh main menu): Running entry and update on thread 316; the read returned `Preset_Grad_Default` on thread 316 and completed on worker 388, 61 ms after activation (not a native-call duration). Running exit and normal shutdown logged. This verifies the single read-only value round trip and idle shutdown, not native flights or re-entry. No extraction or streaming was requested.
+
 ## Proposed operation flow
 
 ```mermaid

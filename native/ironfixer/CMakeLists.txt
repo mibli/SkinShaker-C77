@@ -2,9 +2,11 @@ add_library(IronFixer STATIC
     include/ironfixer/BuildStage.hpp
     src/BuildStage.cpp
     include/ironfixer/ExecutionQueue.hpp
+    include/ironfixer/NativeExecutionBoundary.hpp
     include/ironfixer/OperationHandle.hpp
     include/ironfixer/Pipeline.hpp
     src/ExecutionQueue.cpp
+    src/NativeExecutionBoundary.cpp
     src/OperationHandle.cpp
 )
 

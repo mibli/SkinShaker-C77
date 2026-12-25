@@ -1,5 +1,7 @@
 #include "ExecutionHost.hpp"
 
+#include <ironfixer/NativeExecutionBoundary.hpp>
+
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -173,6 +175,100 @@ TEST(ExecutionHostTest, RejectedSubmissionDoesNotPreventIdleShutdown)
     const Pipeline incomplete({}, {});
     EXPECT_FALSE(host.Submit(incomplete, Recipe{0}, {}, [](auto) { ADD_FAILURE(); }));
     host.RequestShutdown();
+    host.Join();
+}
+
+TEST(ExecutionHostTest, TypedNativeRequestCrossesVerifiedContextAndResumesWorker)
+{
+    std::promise<void> dispatched;
+    auto ready = dispatched.get_future();
+    std::promise<Pipeline::Outcome> completed;
+    auto outcome = completed.get_future();
+    std::thread::id workerThread;
+    IronFixer::NativeExecutionBoundary boundary;
+    ASSERT_TRUE(boundary.Activate());
+    ExecutionHost host;
+    const auto engineThread = std::this_thread::get_id();
+    const auto post = boundary.GetPoster();
+
+    // Signal only after a real boundary request has been accepted.
+    IronFixer::PostNativeTask observedPost = [post, &dispatched](IronFixer::NativeTask task) {
+        const auto accepted = post(std::move(task));
+        dispatched.set_value();
+        return accepted;
+    };
+    Pipeline pipeline(
+        {[&workerThread, engineThread, observedPost](Context& context) -> Step {
+            workerThread = std::this_thread::get_id();
+            EXPECT_NE(workerThread, engineThread);
+            return context.Await<IronFixer::NativeResult<int>>(
+                IronFixer::MakeNativeRequest(
+                    observedPost,
+                    [recipe = context.GetRecipe(), engineThread](const IronFixer::LifecycleToken&) {
+                        EXPECT_EQ(std::this_thread::get_id(), engineThread);
+                        return recipe.value + 1;
+                    }),
+                [&workerThread](Context& resumed, IronFixer::NativeResult<int> result) -> Step {
+                    EXPECT_EQ(std::this_thread::get_id(), workerThread);
+                    resumed.GetPayload().value = std::get<int>(result);
+                    return IronFixer::Advance{};
+                });
+        }},
+        Finalize);
+    auto operation = host.Submit(pipeline, Recipe{41}, {}, [&](auto result) {
+        EXPECT_EQ(std::this_thread::get_id(), workerThread);
+        completed.set_value(std::move(result));
+    });
+    ASSERT_TRUE(operation);
+    ASSERT_EQ(ready.wait_for(timeout), std::future_status::ready);
+    EXPECT_EQ(outcome.wait_for(std::chrono::seconds(0)), std::future_status::timeout);
+    ASSERT_EQ(boundary.Pump(1).processed, 1U);
+    ASSERT_EQ(outcome.wait_for(timeout), std::future_status::ready);
+    EXPECT_EQ(std::get<int>(outcome.get()), 42);
+    host.RequestShutdown();
+    boundary.Close();
+    host.Join();
+}
+
+TEST(ExecutionHostTest, ShutdownWithQueuedNativeRequestNeedsNoEnginePump)
+{
+    std::promise<void> dispatched;
+    auto ready = dispatched.get_future();
+    std::promise<Pipeline::Outcome> completed;
+    auto outcome = completed.get_future();
+    IronFixer::NativeExecutionBoundary boundary;
+    ASSERT_TRUE(boundary.Activate());
+    ExecutionHost host;
+    const auto post = boundary.GetPoster();
+    IronFixer::PostNativeTask observedPost = [post, &dispatched](IronFixer::NativeTask task) {
+        const auto accepted = post(std::move(task));
+        dispatched.set_value();
+        return accepted;
+    };
+
+    Pipeline pipeline({[observedPost](Context& context) -> Step {
+                          context.GetPayload().value = context.GetRecipe().value;
+                          return context.Await<IronFixer::NativeResult<int>>(
+                              IronFixer::MakeNativeRequest(
+                                  observedPost,
+                                  [](const IronFixer::LifecycleToken&) {
+                                      ADD_FAILURE() << "Queued native work ran during shutdown";
+                                      return 0;
+                                  }),
+                              [](Context&, IronFixer::NativeResult<int>) -> Step {
+                                  ADD_FAILURE() << "Cancelled operation resumed";
+                                  return IronFixer::Advance{};
+                              });
+                      }},
+                      Finalize);
+    auto operation = host.Submit(pipeline, Recipe{42}, {},
+                                 [&](auto result) { completed.set_value(std::move(result)); });
+    ASSERT_TRUE(operation);
+    ASSERT_EQ(ready.wait_for(timeout), std::future_status::ready);
+    host.RequestShutdown();
+    boundary.Close();
+    ASSERT_EQ(outcome.wait_for(timeout), std::future_status::ready);
+    EXPECT_EQ(std::get<Cancelled>(outcome.get()).partial.value, 42);
     host.Join();
 }
 

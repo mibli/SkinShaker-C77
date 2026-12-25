@@ -64,6 +64,8 @@ public:
 
 `Await<Value>` registers a one-shot continuation before dispatching its typed request callable `(LifecycleToken, completion(Value)) -> bool`. A rejected dispatch becomes a typed pipeline error. Completion queues a worker resumption with fresh stage context and owned value data; it does not mutate the payload in an engine callback. The continuation may advance, fail or await again. Stage/continuation callables must not retain references to an expired context. `ExecutionQueue` supplies a thread-safe, non-inline `PostTask`; its single consumer is either host-driven `RunOne()` or interruptible `Run(stop_token)`. Use standard C++20 facilities (`std::function`, `std::variant`, `std::stop_source`/`std::stop_token`) initially; avoid custom ownership abstractions without a demonstrated need.
 
+For short native value operations, `MakeNativeRequest` adapts an authorized context poster and callable to the same Await contract. It returns `NativeResult<Value>` (owned value or `NativeRequestError`) so missing context is distinguishable from a domain read failure. A stopped operation skips queued native work. The native execution boundary is host-pumped, not a native-job scheduler or completion fence; see [threads](threads.md).
+
 ## Operation outcomes and diagnostics
 
 | Outcome | Behaviour |

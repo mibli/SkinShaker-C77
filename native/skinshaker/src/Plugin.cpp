@@ -5,6 +5,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -35,8 +36,11 @@ struct PluginState {
     SkinShaker::Diagnostics diagnostics;
     std::shared_ptr<spdlog::logger> lifecycleLogger;
     std::shared_ptr<spdlog::logger> probeLogger;
+    IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
-    bool probeCompleted = false;
+    std::optional<IronFixer::OperationHandle> probeOperation;
+    bool updateObserved = false;
+    bool contextWarning = false;
 };
 
 // RED4ext owns the load/unload boundary. Do not join the logging worker from
@@ -58,21 +62,68 @@ std::filesystem::path GetLogPath(RED4ext::v1::PluginHandle pluginHandle)
     return std::filesystem::path(modulePath).parent_path() / L"SkinShaker.log";
 }
 
-// [Temporary] Running is the SDK's post-initialization game-state callback.
-// Keep the probe synchronous with the game callback; only the logger's sink is async.
+// E01 and Qc validate reads on Running entry/update with matching thread identity.
+// Only this verified context is allowed to pump the native value-request queue.
 bool OnRunning(RED4ext::CGameApplication*)
 {
-    if (!pluginState || pluginState->probeCompleted) {
+    if (!pluginState || !pluginState->native.Activate()) {
         return true;
     }
 
-    pluginState->probeCompleted = true;
+    auto& state = *pluginState;
 
     try {
-        SkinShaker::RunRecordViewProbe(*pluginState->probeLogger);
+        state.lifecycleLogger->info("Native execution context activated; thread={}",
+                                    GetCurrentThreadId());
+        state.probeOperation = SkinShaker::StartNativeBoundaryProbe(
+            state.execution, state.native.GetPoster(), state.probeLogger);
+
+        if (!state.probeOperation) {
+            state.probeLogger->warn("[Temporary] Native boundary probe submission rejected.");
+        }
     } catch (const std::exception& error) {
-        pluginState->probeLogger->error("Record view probe failed: {}", error.what());
-        pluginState->probeLogger->flush();
+        state.probeLogger->error("Native boundary probe start failed: {}", error.what());
+    }
+
+    return true;
+}
+
+bool OnRunningUpdate(RED4ext::CGameApplication*)
+{
+    if (!pluginState) {
+        return true;
+    }
+
+    auto& state = *pluginState;
+
+    try {
+        // A count budget limits work per callback, not the latency of a native call itself.
+        const auto result = state.native.Pump(1);
+
+        if (!state.updateObserved) {
+            state.updateObserved = true;
+            state.lifecycleLogger->info("Native execution first update; thread={}",
+                                        GetCurrentThreadId());
+        }
+
+        if (result.status == IronFixer::NativePumpStatus::WrongThread && !state.contextWarning) {
+            state.contextWarning = true;
+            state.lifecycleLogger->warn("Native execution skipped: Running update thread differs "
+                                        "from entry; waiting for the verified context.");
+        }
+    } catch (const std::exception& error) {
+        state.lifecycleLogger->error("Native execution pump failed: {}", error.what());
+    }
+
+    // Preserve the Running update callback for later worker requests.
+    return false;
+}
+
+bool OnRunningExit(RED4ext::CGameApplication*)
+{
+    if (pluginState) {
+        pluginState->native.Close();
+        pluginState->lifecycleLogger->info("Native execution context closed.");
     }
 
     return true;
@@ -101,7 +152,8 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 
 /**
  * [RED4ext lifecycle] Initializes diagnostics and the domain worker, and registers the one-shot
- * record view probe. On unload, stops the value-operation host before draining diagnostics.
+ * native execution context. On unload, cancels the value-operation host, closes native admission
+ * and joins the worker before draining diagnostics. Native flights are not supported yet.
  * Returns false on initialization failure.
  */
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
@@ -113,6 +165,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
             std::unique_ptr<PluginState> state(std::exchange(pluginState, nullptr));
 
             if (state) {
+                state->execution.RequestShutdown();
+                state->native.Close();
                 state->execution.Join();
                 state->lifecycleLogger->info("SkinShaker native shutting down.");
                 state->lifecycleLogger->flush();
@@ -127,15 +181,15 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info(
-            "SkinShaker native initialized; execution host running; record view probe enabled.");
+            "SkinShaker native initialized; execution host running; native boundary enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{
-            .OnEnter = OnRunning, .OnUpdate = nullptr, .OnExit = nullptr};
+            .OnEnter = OnRunning, .OnUpdate = OnRunningUpdate, .OnExit = OnRunningExit};
 
         if (!sdk->gameStates->Add(pluginHandle, RED4ext::EGameStateType::Running, &runningState)) {
             throw std::runtime_error(
-                "Could not register the record view probe's Running callback.");
+                "Could not register the native execution context's Running callbacks.");
         }
 
         pluginState = state.release();

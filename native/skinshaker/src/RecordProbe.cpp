@@ -1,4 +1,5 @@
 #include "RecordProbe.hpp"
+#include "ExecutionHost.hpp"
 
 #include <string>
 
@@ -227,6 +228,106 @@ void RunRecordViewProbe(spdlog::logger& logger)
 
     logger.info("[Temporary] Record view probe completed.");
     logger.flush();
+}
+
+namespace {
+
+// [Temporary] A small, owned snapshot; the SDK view and CName conversion stay in the native call.
+struct BoundaryValue {
+    std::string alias;
+    std::uint32_t nativeThread = 0;
+};
+
+using BoundaryFailure = std::variant<IronFixer::NativeRequestError, IronFixer::RecordReadError>;
+using BoundaryRead = std::variant<BoundaryValue, IronFixer::RecordReadError>;
+using BoundaryPipeline =
+    IronFixer::Pipeline<std::string, BoundaryValue, BoundaryValue, BoundaryFailure>;
+using BoundaryStep = IronFixer::StageResult<BoundaryFailure>;
+using BoundaryResult = IronFixer::NativeResult<BoundaryRead>;
+
+BoundaryRead ReadBoundaryValue(const std::string& recordName)
+{
+    const auto opened = IronFixer::WeaponRecordView::Open(RED4ext::TweakDBID(recordName.c_str()));
+
+    if (const auto* failure = std::get_if<IronFixer::RecordReadFailure>(&opened)) {
+        return failure->error;
+    }
+
+    const auto alias = std::get<IronFixer::WeaponRecordView>(opened).ReadAppearanceResourceName();
+
+    if (const auto* failure = std::get_if<IronFixer::RecordReadFailure>(&alias)) {
+        return failure->error;
+    }
+
+    return BoundaryValue{DescribeValue(std::get<RED4ext::CName>(alias)), GetCurrentThreadId()};
+}
+
+BoundaryStep ResumeBoundaryRead(BoundaryPipeline::Context& context, BoundaryResult result)
+{
+    if (const auto* failure = std::get_if<IronFixer::NativeRequestError>(&result)) {
+        return IronFixer::StageFailure<BoundaryFailure>{*failure};
+    }
+
+    auto& read = std::get<BoundaryRead>(result);
+
+    if (const auto* failure = std::get_if<IronFixer::RecordReadError>(&read)) {
+        return IronFixer::StageFailure<BoundaryFailure>{*failure};
+    }
+
+    context.GetPayload() = std::move(std::get<BoundaryValue>(read));
+    return IronFixer::Advance{};
+}
+
+const char* DescribeError(IronFixer::NativeRequestError error)
+{
+    return error == IronFixer::NativeRequestError::ContextUnavailable ? "context unavailable"
+                                                                      : "native C++ exception";
+}
+
+} // namespace
+
+std::optional<IronFixer::OperationHandle>
+StartNativeBoundaryProbe(ExecutionHost& host, IronFixer::PostNativeTask native,
+                         std::shared_ptr<spdlog::logger> logger)
+{
+    BoundaryPipeline pipeline(
+        {[native = std::move(native)](BoundaryPipeline::Context& context) -> BoundaryStep {
+            return context.Await<BoundaryResult>(
+                IronFixer::MakeNativeRequest(
+                    native,
+                    [recordName = context.GetRecipe()](const IronFixer::LifecycleToken&) {
+                        return ReadBoundaryValue(recordName);
+                    }),
+                ResumeBoundaryRead);
+        }},
+        [](BoundaryValue&& payload) { return std::move(payload); });
+
+    // [Temporary] One E01 reference record, not a production resolver or selector registry.
+    return host.Submit(
+        pipeline, "Items.Preset_Grad_Default", {},
+        [logger = std::move(logger)](BoundaryPipeline::Outcome outcome) {
+            if (const auto* value = std::get_if<BoundaryValue>(&outcome)) {
+                logger->info("[Temporary] Native boundary round trip complete; "
+                             "alias={}; nativeThread={}; workerThread={}",
+                             value->alias, value->nativeThread, GetCurrentThreadId());
+            } else if (const auto* failed = std::get_if<BoundaryPipeline::Failed>(&outcome)) {
+                if (const auto* reason = std::get_if<BoundaryFailure>(&failed->reason)) {
+                    logger->warn(
+                        "[Temporary] Native boundary failed; stage={}; {}", failed->stageIndex,
+                        std::visit([](auto error) { return DescribeError(error); }, *reason));
+                } else {
+                    logger->warn(
+                        "[Temporary] Native boundary pipeline error; stage={}; code={}",
+                        failed->stageIndex,
+                        static_cast<unsigned>(std::get<IronFixer::PipelineError>(failed->reason)));
+                }
+            } else {
+                logger->info("[Temporary] Native boundary round trip cancelled.");
+            }
+
+            // This one-shot smoke result must be visible while the game is still running.
+            logger->flush();
+        });
 }
 
 } // namespace SkinShaker
