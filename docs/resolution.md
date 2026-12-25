@@ -18,6 +18,15 @@ Use the most direct available entry point; these are not mandatory sequential st
 
 Distinguish exact resolved definitions, candidate sets and unresolved results. Missing/ambiguous aliases, unavailable resources and transient failures are not proof that an appearance does not exist. Last-observed selections are observations, not cold selection rules. Preserve installed-part identity, provider provenance and component occurrence multiplicity.
 
+### Initial discovery adapters
+
+- `MakeItemAppearanceRequest`: one record's authored entity/appearance aliases, configured appearance name, tags and variant/part flags. Successful None remains distinct from read failure; no slot traversal or variant inference.
+- `MakeWeaponSlotConfigurationRequest`: optional bounded ordered base/preset relationship snapshot, including candidate IDs, nullable item links and raw weights. Checks cancellation between entries; not an installed-part query or time-budgeted scan.
+- `MakeFactoryCatalogueRequest`: one complete observed factory table as owned rows (scope, row index, CName alias, path string and ResourcePath). Malformed or oversized input fails rather than silently truncating. No persistent index yet.
+- `ResolveFactoryAlias`: worker-only lookup across explicitly supplied appearance or entity tables. Retains matching rows including duplicates; only a unique row of the expected path kind resolves. A negative result is scoped, not proof of an absent resource.
+
+These adapters compose with `Await` independently; callers choose only the missing prerequisites. [DF](ai/weapon-appearance-evidence.md#native-df) confirmed the scoped discovery joins, configured relationships and typed failures on the sampled Grad/scope records, plus direct composition with AP.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

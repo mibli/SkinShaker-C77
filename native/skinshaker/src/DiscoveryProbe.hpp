@@ -12,10 +12,10 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] [VerifiedEngineContext] One-shot adapter smoke test for two exact named
- * definitions of one dynamically discovered provider and a missing-definition control.
+/** [Temporary] [VerifiedEngineContext] One-shot smoke test of record and factory discovery,
+ * followed by one exact appearance package request.
  */
-class AppearancePackageProbe {
+class DiscoveryProbe {
   public:
     /** Start one worker pipeline. Pin callback code before admitting dependent jobs. */
     void Start(ExecutionHost& host, const IronFixer::PostNativeTask& native,

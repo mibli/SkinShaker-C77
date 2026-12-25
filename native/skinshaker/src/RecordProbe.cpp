@@ -67,13 +67,21 @@ const char* DescribeError(IronFixer::RecordReadError error)
     case IronFixer::RecordReadError::RecordNotFound:
         return "record not found";
     case IronFixer::RecordReadError::WrongRecordType:
-        return "not a weapon record";
+        return "wrong record type";
     case IronFixer::RecordReadError::ExpiredHandle:
         return "weak handle could not be locked";
     case IronFixer::RecordReadError::MissingMethod:
         return "missing getter";
     case IronFixer::RecordReadError::InvocationFailed:
         return "invocation failed";
+    case IronFixer::RecordReadError::UnexpectedSignature:
+        return "unexpected getter signature";
+    case IronFixer::RecordReadError::WrongRecordID:
+        return "record identity mismatch";
+    case IronFixer::RecordReadError::LimitExceeded:
+        return "record traversal limit exceeded";
+    case IronFixer::RecordReadError::Cancelled:
+        return "cancelled";
     }
 
     return "unknown read error";

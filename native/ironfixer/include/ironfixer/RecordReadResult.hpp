@@ -15,6 +15,10 @@ enum class RecordReadError : std::uint8_t {
     ExpiredHandle,
     MissingMethod,
     InvocationFailed,
+    UnexpectedSignature,
+    WrongRecordID,
+    LimitExceeded,
+    Cancelled,
 };
 
 /** Identifies a failed read; recordID and getter are empty when not known or applicable. */

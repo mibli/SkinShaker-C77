@@ -271,6 +271,23 @@ RF4/RF5 layout: 10,275 raw bytes, 10,079 package bytes, v4/rootIndex=-1, 20 root
 
 Component/mesh counts match H/I. Both first-mesh samples: component name 13998160386639305177, type 10929030985614839238, path 8246980792415099692, meshAppearance 16982411286042166782, full chunk mask, enabled=true. Same first occurrence does not imply identical whole appearances. All controls true at 19:04:33.295, 317 ms from activation (observational end-to-end timing, not isolated native execution). Running exit 19:04:59.371 drained=true, normal shutdown 19:05:01.617. Confirms the reusable passive extraction/value delivery path and typed missing-definition outcome on these specimens. Does not verify every binding field against live assemblies, inherited layouts, concurrent requests, arbitrary contexts or shutdown during pending jobs. Diagnostic DLL pinned before dispatch; no production hot-unload claim. No new caching or variant selection mechanism.
 
+<a id="native-df"></a>
+
+**DF record/factory adapter runtime, 2026-12-25 (user-provided log, fresh main menu), all controls passed.** Running activated 19:19:11.249 on native thread 316; worker 388. Both Grad Default and Panam records shared the entity and appearance aliases (weapon_root / Preset_Grad_Default), configured name None, one visual tag each (count only), isPart=false, usesVariants=false. Normal sniper scope had entity None and alias w_att__scope_sniper_01; Panam_scope had both None. Both part records had no configured name/tags and isPart=true. Absent record and wrong RTTI type returned the expected distinct failures.
+
+Optional Grad configured relationships: 5 base slots, 7 presets, 268 candidate edges, 9 null candidate items, 2 null preset items; scope link present. One observed update interval (16 ms), not measured native-call time. These are authored relationships, not installed composition.
+
+| Scoped factory table | Valid rows | Observed join |
+| --- | ---: | --- |
+| weapons | 16 | weapon_root → weapon_root.ent (row 0) |
+| weapon_parts | 35 | — |
+| weapons_appearances | 97 | shared Grad alias → w_rifle_sniper__techtronika_grad.app (row 40) |
+| parts_appearances | 282 | w_att__scope_sniper_01 → its .app (row 144) |
+
+430 valid rows agree with F's 436 including six empty rows. Exact provider paths/hashes agree with earlier F/AP evidence. Worker lookup distinguished None alias, absent alias in supplied scope, unavailable scope and synthetic duplicate ambiguity. The discovered Grad provider composed directly with AP for explicitly requested default: 20 components, 10 meshes. All five controls true at 19:19:11.611 (362 ms from activation, not isolated native-call timing); Running exit 19:19:38.098 drained=true, normal shutdown 19:19:40.352.
+
+This confirms owned record/slot/row values, scoped joins and typed failures, and composition with passive extraction without a spawned item or baked weapon hash. It does not establish universal catalogue completeness, actual variant choice, installed part identity, time-budgeted traversal, concurrency or pending-flight shutdown.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

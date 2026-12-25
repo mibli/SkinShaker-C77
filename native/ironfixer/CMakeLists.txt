@@ -25,6 +25,10 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         include/ironfixer/SlotRecordView.hpp
         include/ironfixer/PartCandidateView.hpp
         src/RecordViews.cpp
+        include/ironfixer/RecordDiscovery.hpp
+        src/RecordDiscovery.cpp
+        include/ironfixer/FactoryDiscovery.hpp
+        src/FactoryDiscovery.cpp
         include/ironfixer/ResourceFlight.hpp
         src/ResourceFlight.cpp
         include/ironfixer/AppearancePackage.hpp
