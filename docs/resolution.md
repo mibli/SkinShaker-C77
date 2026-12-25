@@ -56,6 +56,14 @@ No logical installed-part traversal, provider discovery, package extraction or m
 
 No mounted weapon lookup, inventory catalogue scan, configured slot traversal, resource request, selection, cache or mutation. IC describes logical composition, not visual presence or provider ownership. The temporary probe uses LA only to discover exact test identities; re-reads the first world item's composition after a different item is observed in the world slot. Preview pairing is diagnostic only (record, seed, counter, structure), never normalization of contextual ItemID flags. [IC](ai/weapon-appearance-evidence.md#native-ic) confirmed both contexts, exact previous-item composition after replacement, the synthetic Receiver substitution, and invalid-item/wrong-owner rejection.
 
+### Live appearance resolution (LR)
+
+`MakeLiveAppearanceResolutionPipeline(factory, poster)` accepts an owner context, optional expected exact assembly identity, and detail level. ObservedOnly groups all LA component occurrences by native provider/name (including zero/incomplete stamps), one native post. LogicalAssociations additionally reads exact IC, one record per distinct TweakDBID using successive Await continuations, and both scoped appearance tables only if a successful record has a non-None alias. Rechecks the exact IC multiset and LA identity/template before joining the latest assembly snapshot; the reads remain time-separated, not an atomic or readiness fence.
+
+The result retains LA/IC values, root/installed occurrence indices, record read/alias outcomes, and group candidate indices for unique factory path correspondence. Multiple logical candidates, unmatched groups, known providers without a group, and missing/ambiguous aliases remain distinct; no component ownership, variant selection or visual absence inference. A failed native/table read or changed identity/membership returns partial payload. No automatic .app extraction, catalogue of definitions, entity spawn, mutation or persistent cache; complete live stamps independently yield exact AR keys for an explicitly requested authored extraction later.
+
+[LR](ai/weapon-appearance-evidence.md#native-lr) confirmed both paths in two world/preview pairs: preview root and synthetic Receiver share a group, and Liberty ELO retains its exact observed key and occurrences despite a scoped factory miss. Both runs completed with ordinary drained exit.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

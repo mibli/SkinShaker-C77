@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ironfixer/NativeExecutionBoundary.hpp>
+#include <ironfixer/NativeFlightRegistry.hpp>
 
 #include <chrono>
 #include <memory>
@@ -12,13 +12,14 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] [VerifiedEngineContext] Owner-scoped composition controls.
- * Submit one native read at a time; compare installed-item values on the worker.
+/** [Temporary] [VerifiedEngineContext] Read-only live resolution controls.
+ * Submit one pipeline at a time; inspect owned observations and associations on the worker.
  */
-class InstalledCompositionProbe {
+class LiveAppearanceResolutionProbe {
   public:
-    /** Start the observation window without requesting any resources. */
-    void Start(const IronFixer::PostNativeTask& native,
+    /** Start the bounded observation window. */
+    void Start(const IronFixer::NativeFlightRegistry::RequestFactory& factory,
+               const IronFixer::PostNativeTask& native,
                const std::shared_ptr<spdlog::logger>& logger);
 
     /** Throttle and submit observations on the lifecycle owner. */

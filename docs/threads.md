@@ -65,6 +65,8 @@ LA uses ordinary `MakeNativeRequest`: obtain and release system/owner/weapon han
 
 IC uses the ordinary native value boundary and shares LA's checked owner lookup. Transaction item-data handles and RTTI-owned opaque part arrays are created/read/released in one bounded callback, with cancellation checked between entries. Workers receive only exact owner/item/slot values or a typed failure; the GetItemParts call itself is not interruptible. The temporary IC probe uses LA to select specimens then reads IC independently, including an item no longer observed in the right slot. [IC](ai/weapon-appearance-evidence.md#native-ic) confirmed world/preview/previous/replacement reads and typed negative controls, with normal drained exit.
 
+LR composes LA and IC value requests and optionally sequential record/table requests on the existing worker. Each record read resumes the same stage and yields before the next native dispatch. Workers group and join only copied values; the only resource flights are the two scoped appearance CSVs when needed (no package jobs). Rechecking exact IC membership and LA identity bounds stale observations without asserting atomicity/readiness. [LR](ai/weapon-appearance-evidence.md#native-lr) confirmed both detail levels, early invalid/stale recipe rejection, distinct record reads, scoped miss and shared-provider cases on two world/preview pairs; both ordinary exits drained.
+
 ## Proposed operation flow
 
 ```mermaid

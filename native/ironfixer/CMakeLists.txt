@@ -47,6 +47,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/InstalledCompositionDiscovery.cpp
         include/ironfixer/LiveAssemblyDiscovery.hpp
         src/LiveAssemblyDiscovery.cpp
+        include/ironfixer/LiveAppearanceResolution.hpp
+        src/LiveAppearanceResolution.cpp
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

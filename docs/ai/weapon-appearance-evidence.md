@@ -347,6 +347,23 @@ All roots counter/structure 0. First specimen matches LA record/seed. All five n
 
 Invalid-item control code 9 (InvalidItemIdentity) and wrong-owner code 8 (OwnerMismatch) matched before transaction data lookup. Complete 21:26:50.491: world/preview/previous/replacement/invalidItem/wrongOwner all true, no deadline or failure. Running exit 21:27:01.942 drained=true; normal shutdown 21:27:04.217. Confirms bounded ordered value capture with exact contextual identities and shared owner lookup. Empty composition and other typed SDK failures remain untested; no guarantee of atomic membership or rendered provider ownership. No explicit resources, mutation or automatic shutdown.
 
+<a id="native-lr"></a>
+
+**LR live appearance resolution pipeline runtime, 2026-12-25 (two user-provided fresh-launch logs), all six controls passed in both.** Running native thread 316, worker 388. Sources `Pasted text(20261225-204552).txt` and `Pasted text (2)(1).txt` (Liberty with ELO). Invalid recipe: zero native posts; exact expected-identity mismatch: one post and no additional discovery. ObservedOnly: one native post each, groups and complete stamps retained, no IC/record/table data. The associated reads followed the exact IC/LA rechecks and distinct record/scoped table paths.
+
+| Specimen / context | Time (associated) | Components / meshes | Exact groups | Unassociated exact / multi-candidate | Logical / distinct records | Native posts |
+| --- | --- | --- | --- | --- | --- | --- |
+| First, world | 21:45:37.287 | 60 / 28 | 6 | 0 / 0 | 7 / 7 | 13 |
+| First, preview | 21:45:39.565 | 84 / 44 | 6 | 0 / 1 | 7 / 6 | 12 |
+| Liberty, world | 21:47:17.333 | 44 / 13 | 5 | 1 / 0 | 6 / 6 | 12 |
+| Liberty, preview | 21:47:20.103 | 64 / 24 | 5 | 1 / 1 | 6 / 5 | 11 |
+
+All four also include one zero-stamped group (11 non-mesh components); two tables were read per associated case. The first root matches LA/IC record 103941575327, seed 2608668328, counter/structure 0; Liberty root 109910532230, seed 3665062134, counter 18450, structure 1. Root flags world 0 and preview 1, all other non-Receiver installed identities match within each pair. The world Receiver provider has 5 non-mesh components; the preview synthetic Receiver and root share one provider group (29/16 first, 25/11 Liberty). Both logical candidates retained, one record read for their shared root record. World root provider has no observed group, not proof of missing geometry.
+
+Liberty scope record 108572516434, seed 1600007919, alias 12914215295777259374 (nokota_elo_app, prior O2/P1), scoped miss in both contexts. Independently observed provider 1436390006782607492 / default 16982411286042166782 retains 10 components, 3 meshes and zero logical candidates in both. Exact key available despite missing factory association. No inferred ownership or additional catalogue scan needed. Other four exact groups have candidate edges.
+
+Completion 21:45:39.582 and 21:47:20.120, all six true, controlsMatch=true, deadlineReached=false, failed=false. Running exit drained=true at 21:45:51.765 and 21:47:31.302; normal native shutdown at 21:45:53.726 and 21:47:33.381. Confirms one-post observation and optional associations, one-to-many provenance, and nonfatal scoped misses in these specimens. Does not establish component ownership, variant selection, atomicity, rendered readiness, or safety of passive package submission in gameplay. No package extraction, mutation or persistent cache; no pending-flight shutdown test.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

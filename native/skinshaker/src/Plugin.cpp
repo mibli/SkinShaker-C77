@@ -1,6 +1,6 @@
 #include "Diagnostics.hpp"
 #include "ExecutionHost.hpp"
-#include "InstalledCompositionProbe.hpp"
+#include "LiveAppearanceResolutionProbe.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -39,10 +39,11 @@ struct PluginState {
     std::shared_ptr<spdlog::logger> probeLogger;
     IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
-    // The registered flight boundary stays available; IC uses only value reads.
+    // The registered flight boundary stays available; LR only admits resource-only catalogue
+    // flights.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
-    SkinShaker::InstalledCompositionProbe installedCompositionProbe;
+    SkinShaker::LiveAppearanceResolutionProbe liveAppearanceResolutionProbe;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -80,10 +81,11 @@ bool OnRunning(RED4ext::CGameApplication*)
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
         if (state.flights->Activate()) {
-            state.installedCompositionProbe.Start(state.native.GetPoster(), state.probeLogger);
+            state.liveAppearanceResolutionProbe.Start(state.flights->GetRequestFactory(),
+                                                      state.native.GetPoster(), state.probeLogger);
         }
     } catch (const std::exception& error) {
-        state.probeLogger->error("Installed composition probe start failed: {}", error.what());
+        state.probeLogger->error("Live appearance resolution probe start failed: {}", error.what());
     }
 
     return true;
@@ -104,11 +106,11 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         if (result.status == IronFixer::NativePumpStatus::Active) {
             const auto progress = state.flights->Poll(1);
             if (progress.retired) {
-                state.probeLogger->debug("[Temporary] [IC] retired={}; pending={}",
+                state.probeLogger->debug("[Temporary] [LR] retired={}; pending={}",
                                          progress.retired, progress.pending);
             }
 
-            state.installedCompositionProbe.Update(state.execution);
+            state.liveAppearanceResolutionProbe.Update(state.execution);
         }
 
         if (!state.updateObserved) {
@@ -133,7 +135,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
-        pluginState->installedCompositionProbe.Close();
+        pluginState->liveAppearanceResolutionProbe.Close();
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -183,7 +185,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->execution.RequestShutdown();
-                state->installedCompositionProbe.Close();
+                state->liveAppearanceResolutionProbe.Close();
                 state->flights->CloseAdmission();
                 state->native.Close();
                 state->execution.Join();
@@ -191,9 +193,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
                     // diagnostic chain until process exit, never block or destroy in-flight
-                    // backing on an unverified thread. IC does not admit dependent jobs.
+                    // backing on an unverified thread. LR has no dependent jobs or callbacks.
                     state->lifecycleLogger->warn(
-                        "Installed composition probe exited early; retaining "
+                        "Live appearance resolution probe exited early; retaining "
                         "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
                 }
@@ -210,7 +212,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "installed item composition discovery probe enabled.");
+                                     "live appearance resolution probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{
