@@ -1,5 +1,7 @@
 # Weapon appearance references
 
+Observed relationships through Probe Qc. Distinguish sampled behavior, unresolved mechanisms and diagnostic policies from engine contracts. The [evidence log](../ai/weapon-appearance-evidence.md) is the source of truth.
+
 ```mermaid
 flowchart TD
     subgraph Records["weapon-record-relations.md"]
@@ -11,8 +13,8 @@ flowchart TD
     subgraph Providers["appearance-provider-relations.md"]
         direction TB
         App["Provider: ResourcePath (.app)"]
-        Def["Recipe: ResourcePath + definition CName"]
-        App -->|"1:N (named definitions)"| Def
+        Def["AppearanceDefinitionKey: ResourcePath + definition CName"]
+        App -->|"0..N (named definitions)"| Def
     end
     subgraph Lifecycle["entity-assembly-lifecycle.md"]
         direction TB
@@ -20,8 +22,8 @@ flowchart TD
         Assembly["Owner-scoped world / preview assembly"]
         Live -->|"N:1 (owner per occurrence)"| Assembly
     end
-    Alias -->|"N:1 (resolved provider paths)"| App
-    Def -.->|"1:N (observed descriptor correspondence)"| Live
+    Alias -->|"N:1 (successful unique joins)"| App
+    Def -.->|"0..N (sampled correspondence per assembly)"| Live
     Live -.->|"N:1 (observed provider stamp)"| App
 ```
 
