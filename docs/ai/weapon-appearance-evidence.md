@@ -288,6 +288,19 @@ Optional Grad configured relationships: 5 base slots, 7 presets, 268 candidate e
 
 This confirms owned record/slot/row values, scoped joins and typed failures, and composition with passive extraction without a spawned item or baked weapon hash. It does not establish universal catalogue completeness, actual variant choice, installed part identity, time-budgeted traversal, concurrency or pending-flight shutdown.
 
+<a id="native-ad"></a>
+
+**AD definition catalogue adapter runtime, 2026-12-25 (user-provided log, fresh main menu), all controls passed.** Running activated 19:50:24.147 on thread 316; worker 388. Record and scoped appearance table discovery dynamically resolved the same Grad and independent sniper scope .app paths as DF. Provider requests at .344/.372 delivered owned metadata at .372/.405 (28/33 ms observed elapsed, not native-call timing).
+
+| Provider | Definitions | Authored tags | Inherited tags | Parent links | Base entity type | Part type | Preset |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| Overall Grad | 11 | 11 | 0 | 0 | 11400817067317984088 | None | 8403237409778199123 |
+| Sniper scope | 11 | 0 | 0 | 0 | 15995808215986410792 | 9034563222990097835 | None |
+
+Both baseType=None. Exact names match earlier E03/E19/F/G observations: nine shared, Grad-only scav/soviet, scope-only breakthrough/reed. Grad default/Default and panam/Panam_Grad tag controls passed. Exact lookup distinguished missing, None and synthetic duplicate ambiguity; the same definition name on separate providers produced distinct keys. Empty-provider and wrong-class (existing factory CSV) controls passed. All five groups true at .455 (308 ms from activation). Running exit 19:51:02.747 drained=true; normal shutdown 19:51:04.924.
+
+Confirms ordered owned header snapshots and scoped exact-name lookup without deferred copies, package jobs or explicit child resource requests. This does not establish automatic selection, inheritance resolution, unsupported package extraction, concurrency, or pending-flight shutdown.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

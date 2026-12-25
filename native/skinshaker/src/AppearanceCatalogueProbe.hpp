@@ -12,12 +12,12 @@ namespace SkinShaker {
 
 class ExecutionHost;
 
-/** [Temporary] [VerifiedEngineContext] One-shot smoke test of record and factory discovery,
- * followed by one exact appearance package request.
+/** [Temporary] [VerifiedEngineContext] One-shot smoke test of passive definition catalogue
+ * discovery.
  */
-class DiscoveryProbe {
+class AppearanceCatalogueProbe {
   public:
-    /** Start one worker pipeline. Pin callback code before admitting dependent jobs. */
+    /** Start one worker pipeline; only ordinary resource flights are admitted. */
     void Start(ExecutionHost& host, const IronFixer::PostNativeTask& native,
                const IronFixer::NativeFlightRegistry::RequestFactory& factory,
                const std::shared_ptr<spdlog::logger>& logger);

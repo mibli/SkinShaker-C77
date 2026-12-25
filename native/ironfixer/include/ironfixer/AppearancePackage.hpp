@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ironfixer/AppearanceDefinitionKey.hpp>
 #include <ironfixer/NativeFlightRegistry.hpp>
 #include <ironfixer/ResourceFlight.hpp>
 
@@ -13,14 +14,6 @@
 #include <vector>
 
 namespace IronFixer {
-
-/** Exact authored definition identity, independent of item/assembly identity. */
-struct AppearanceDefinitionKey {
-    RED4ext::ResourcePath provider;
-    RED4ext::CName definition;
-
-    bool operator==(const AppearanceDefinitionKey&) const noexcept = default;
-};
 
 /** Owned authored mesh reference and appearance; never a resolved resource handle. */
 struct MeshDescriptor {

@@ -27,6 +27,11 @@ Distinguish exact resolved definitions, candidate sets and unresolved results. M
 
 These adapters compose with `Await` independently; callers choose only the missing prerequisites. [DF](ai/weapon-appearance-evidence.md#native-df) confirmed the scoped discovery joins, configured relationships and typed failures on the sampled Grad/scope records, plus direct composition with AP.
 
+- `MakeAppearanceCatalogueRequest`: one provider's ordered definition headers (name, parent, visual and inherited tags), plus provider type/preset names. No package extraction or explicit child resource requests.
+- `FindAppearanceDefinition`: exact name lookup in an owned catalogue; unique identity yields `AppearanceDefinitionKey`, not a guarantee of extraction support. None, missing and ambiguous names remain distinct. The initial bound is 128 definitions and 128 names per tag list; oversized or malformed resources fail rather than truncating. Enumeration is not variant selection; the caller can bypass it when the exact key is already known.
+
+[AD](ai/weapon-appearance-evidence.md#native-ad) confirmed both Grad/scope catalogues, exact-name distinction and typed invalid-provider/wrong-class outcomes on Running.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |
