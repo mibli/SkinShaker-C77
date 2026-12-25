@@ -144,28 +144,48 @@ bool SafeComparison(const AppearanceGroupComparison& comparison)
            comparison.ambiguousCurrent.empty() && comparison.ambiguousDesired.empty();
 }
 
-// [Temporary] Consumer intent: only Base/Barrel material differences and explicitly
-// corresponding root-provider peers in preview; not a universal body ownership rule.
+// [Temporary] Consumer intent: select only the three explicitly chosen internal slots,
+// and their independently matched root-provider peers in preview. Scope remains outside
+// the request. This is diagnostic intent, not a universal part-ownership rule.
 std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
                                         const ResolvedLiveAppearance& target,
                                         const ResolvedLiveAppearance& donor)
 {
+    constexpr std::array selectedSlots{"AttachmentSlots.Barrel", "AttachmentSlots.Magazine",
+                                       "AttachmentSlots.MagazineEmpty"};
     const auto root = Provider(target, std::nullopt);
-    const RED4ext::TweakDBID barrelSlot("AttachmentSlots.Barrel");
-    const auto base = Provider(target, barrelSlot);
-    if (!root || !base || root == base || Provider(donor, std::nullopt) != root ||
-        Provider(donor, barrelSlot) != base ||
+    if (!root || Provider(donor, std::nullopt) != root ||
         target.assembly.identity.context != donor.assembly.identity.context) {
         return {};
     }
 
-    auto baseTarget = GroupTarget(target, donor, *base);
-    if (!baseTarget) {
-        return {};
+    std::vector<AppearanceGroupTarget> targets;
+    for (const auto* slotName : selectedSlots) {
+        const RED4ext::TweakDBID slot(slotName);
+        const auto provider = Provider(target, slot);
+        if (!provider || provider == root || Provider(donor, slot) != provider) {
+            logger.warn("[Temporary] [MB] selected slot provider unavailable or ambiguous; slot={}",
+                        slotName);
+            return {};
+        }
+
+        const auto path = *provider;
+        if (std::ranges::any_of(targets, [path](const auto& existing) {
+                return existing.current.provider == path;
+            })) {
+            logger.warn("[Temporary] [MB] repeated selected provider; slot={}", slotName);
+            return {};
+        }
+
+        auto selected = GroupTarget(target, donor, path);
+        if (!selected) {
+            logger.warn("[Temporary] [MB] selected provider group unavailable; slot={}", slotName);
+            return {};
+        }
+
+        targets.push_back(std::move(*selected));
     }
 
-    std::vector<AppearanceGroupTarget> targets;
-    targets.push_back(std::move(*baseTarget));
     const bool preview = target.assembly.identity.context == ItemOwnerContext::InventoryPreview;
     if (preview) {
         auto rootTarget = GroupTarget(target, donor, *root);
@@ -183,54 +203,68 @@ std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
     }
 
     MaterialBatch batch{target.assembly, {}};
-    std::size_t baseChanges = 0;
-    for (const auto& pair : result.comparisons.front().pairs) {
-        if (pair.difference != Difference::MeshAppearanceOnly) {
-            continue;
-        }
-
-        const auto& current = target.assembly.components[pair.currentIndex].descriptor;
-        const auto& desired = (*targets.front().components)[pair.desiredIndex];
-        if (!current.enabled || !current.mesh || !desired.mesh ||
-            desired.mesh->appearance.IsNone()) {
+    std::array<std::size_t, selectedSlots.size()> slotChanges{};
+    std::size_t selectedChanges = 0;
+    for (std::size_t group = 0; group < selectedSlots.size(); ++group) {
+        const auto& desiredComponents = targets[group].components;
+        if (!desiredComponents) {
             return {};
         }
 
-        const auto appearance = desired.mesh->appearance;
-        batch.changes.push_back({pair.currentIndex, appearance});
-        ++baseChanges;
-        std::size_t peers = 0;
-        for (std::size_t index = 0; index < target.assembly.components.size(); ++index) {
-            const auto& other = target.assembly.components[index].descriptor;
-            if (index == pair.currentIndex || !SameMeshKey(current, other)) {
+        for (const auto& pair : result.comparisons[group].pairs) {
+            if (pair.difference != Difference::MeshAppearanceOnly) {
                 continue;
             }
 
-            // Do not infer the peer's result from the Base pair. Require its own unique
-            // donor correspondence in the explicitly selected overall provider group.
-            if (!preview || other.appearancePath != *root) {
+            const auto& current = target.assembly.components[pair.currentIndex].descriptor;
+            const auto& desired = (*desiredComponents)[pair.desiredIndex];
+            if (!current.enabled || !current.mesh || !desired.mesh ||
+                desired.mesh->appearance.IsNone()) {
                 return {};
             }
 
-            const auto& rootPairs = result.comparisons[1].pairs;
-            const auto peer =
-                std::ranges::find(rootPairs, index, &ComponentCorrespondence::currentIndex);
-            if (peer == rootPairs.end() || peer->difference != Difference::MeshAppearanceOnly ||
-                !other.enabled) {
-                return {};
+            const auto appearance = desired.mesh->appearance;
+            batch.changes.push_back({pair.currentIndex, appearance});
+            ++slotChanges[group];
+            ++selectedChanges;
+            std::size_t peers = 0;
+            for (std::size_t index = 0; index < target.assembly.components.size(); ++index) {
+                const auto& other = target.assembly.components[index].descriptor;
+                if (index == pair.currentIndex || !SameMeshKey(current, other)) {
+                    continue;
+                }
+
+                // Repeated keys are not a propagation rule. Each peer must independently
+                // match an explicitly selected root-group donor occurrence.
+                if (!preview || other.appearancePath != *root) {
+                    return {};
+                }
+
+                const auto& rootPairs = result.comparisons[selectedSlots.size()].pairs;
+                const auto peer =
+                    std::ranges::find(rootPairs, index, &ComponentCorrespondence::currentIndex);
+                if (peer == rootPairs.end() || peer->difference != Difference::MeshAppearanceOnly ||
+                    !other.enabled) {
+                    return {};
+                }
+
+                const auto& desiredRoot = targets[selectedSlots.size()].components;
+                if (!desiredRoot) {
+                    return {};
+                }
+
+                const auto& peerDesired = (*desiredRoot)[peer->desiredIndex];
+                if (!peerDesired.mesh || peerDesired.mesh->appearance != appearance) {
+                    return {};
+                }
+
+                batch.changes.push_back({index, appearance});
+                ++peers;
             }
 
-            const auto& peerDesired = (*targets[1].components)[peer->desiredIndex];
-            if (!peerDesired.mesh || peerDesired.mesh->appearance != appearance) {
+            if (peers != (preview ? 1U : 0U)) {
                 return {};
             }
-
-            batch.changes.push_back({index, appearance});
-            ++peers;
-        }
-
-        if (peers != (preview ? 1U : 0U)) {
-            return {};
         }
     }
 
@@ -238,16 +272,23 @@ std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
         return {};
     }
 
-    logger.info("[Temporary] [MA] plan; context={}; rootProvider={}; baseProvider={}; "
-                "baseChanges={}; coordinatedPeers={}; writes={}; workerThread={}",
-                preview ? "preview" : "world", root->hash, base->hash, baseChanges,
-                batch.changes.size() - baseChanges, batch.changes.size(), GetCurrentThreadId());
+    logger.info("[Temporary] [MB] plan; context={}; rootProvider={}; selectedChanges={}; "
+                "baseChanges={}; magazineChanges={}; magazineEmptyChanges={}; "
+                "coordinatedPeers={}; writes={}; workerThread={}",
+                preview ? "preview" : "world", root->hash, selectedChanges, slotChanges[0],
+                slotChanges[1], slotChanges[2], batch.changes.size() - selectedChanges,
+                batch.changes.size(), GetCurrentThreadId());
+    for (std::size_t group = 0; group < selectedSlots.size(); ++group) {
+        logger.info("[Temporary] [MB] selected group; slot={}; provider={}; changes={}",
+                    selectedSlots[group], targets[group].current.provider.hash, slotChanges[group]);
+    }
+
     for (const auto& change : batch.changes) {
         const auto& component = batch.baseline.components[change.occurrence].descriptor;
         if (!component.mesh) {
             return {};
         }
-        logger.info("[Temporary] [MA] planned occurrence; index={}; provider={}; name={}; "
+        logger.info("[Temporary] [MB] planned occurrence; index={}; provider={}; name={}; "
                     "mesh={}; original={}; desired={}",
                     change.occurrence, component.appearancePath.hash, component.name.hash,
                     component.mesh->mesh.hash, component.mesh->appearance.hash,
@@ -293,7 +334,7 @@ const char* StatusName(Status status)
 void ReportWrite(spdlog::logger& logger, const char* action, Phase phase,
                  const MaterialWriteResult& result)
 {
-    logger.info("[Temporary] [MA] {}; case={}; status={}; code={}; attempted={}; refreshed={}; "
+    logger.info("[Temporary] [MB] {}; case={}; status={}; code={}; attempted={}; refreshed={}; "
                 "assemblyError={}; nativeThread={}",
                 action, PhaseName(phase), StatusName(result.status),
                 static_cast<unsigned>(result.status), result.attempted, result.refreshed,
@@ -387,7 +428,7 @@ struct MaterialApplicationProbe::State {
             return;
         }
 
-        logger->info("[Temporary] [MA] captured; case={}; owner={}; weapon={}; record={}; "
+        logger->info("[Temporary] [MB] captured; case={}; owner={}; weapon={}; record={}; "
                      "seed={}; flags={}; components={}; meshes={}; workerThread={}",
                      PhaseName(phase), identity.owner.hash, identity.weapon.hash,
                      identity.item.tdbid.value, identity.item.rngSeed, identity.item.flags,
@@ -398,13 +439,13 @@ struct MaterialApplicationProbe::State {
             donors[0] = std::move(model);
             phase = Phase::DonorPreview;
             logger->info(
-                "[Temporary] [MA] donor world captured; open inventory with Neon Grad selected");
+                "[Temporary] [MB] donor world captured; open inventory with Neon Grad selected");
             break;
         case Phase::DonorPreview:
             donors[1] = std::move(model);
             phase = Phase::TargetWorld;
             logger->info(
-                "[Temporary] [MA] donor preview captured; close inventory and draw Military Grad");
+                "[Temporary] [MB] donor preview captured; close inventory and draw Military Grad");
             break;
         case Phase::TargetWorld:
         case Phase::TargetPreview: {
@@ -416,7 +457,7 @@ struct MaterialApplicationProbe::State {
                 plan = BuildBatch(*logger, model, *donor);
             }
             if (!plan) {
-                logger->warn("[Temporary] [MA] plan rejected; case={}; no writes",
+                logger->warn("[Temporary] [MB] plan rejected; case={}; no writes",
                              PhaseName(phase));
                 failed = true;
             }
@@ -435,7 +476,7 @@ struct MaterialApplicationProbe::State {
         const auto* domain = reason ? std::get_if<LiveAppearanceError>(reason) : nullptr;
         if (assembly && IsWaiting(assembly->error)) {
             if (waiting != assembly->error) {
-                logger->info("[Temporary] [MA] waiting; case={}; code={}", PhaseName(phase),
+                logger->info("[Temporary] [MB] waiting; case={}; code={}", PhaseName(phase),
                              static_cast<unsigned>(assembly->error));
                 waiting = assembly->error;
             }
@@ -449,7 +490,7 @@ struct MaterialApplicationProbe::State {
             return;
         }
 
-        logger->warn("[Temporary] [MA] resolution failure; case={}; stage={}", PhaseName(phase),
+        logger->warn("[Temporary] [MB] resolution failure; case={}; stage={}", PhaseName(phase),
                      failure.stageIndex);
         failed = true;
     }
@@ -480,10 +521,11 @@ void MaterialApplicationProbe::Start(const NativeFlightRegistry::RequestFactory&
     deadline = Clock::now() + observationWindow;
     nextPoll = Clock::now();
     logger->flush_on(spdlog::level::info);
-    logger->info("[Temporary] [MA] probe started; nativeThread={}; draw Neon Grad FIRST; "
-                 "donor read-only; Military body/Barrel only; 15s automatic restore; "
-                 "do not switch or close context until restored",
-                 GetCurrentThreadId());
+    logger->info(
+        "[Temporary] [MB] probe started; nativeThread={}; draw Neon Grad FIRST; "
+        "donor read-only; Military Barrel/Magazine/MagazineEmpty only; 15s automatic restore; "
+        "do not switch or close context until restored",
+        GetCurrentThreadId());
 }
 
 void MaterialApplicationProbe::BeginBatch()
@@ -561,12 +603,12 @@ void MaterialApplicationProbe::BeginBatch()
     }
 
     ReportWrite(*owner.logger, "apply", owner.phase, applied);
-    owner.logger->info("[Temporary] [MA] apply duration; us={}", elapsed.count());
+    owner.logger->info("[Temporary] [MB] apply duration; us={}", elapsed.count());
 
     writePhase = WritePhase::CheckApplied;
     restoreAt = Clock::now() + visualWindow;
     nextAction = Clock::now() + verifyDelay;
-    owner.logger->info("[Temporary] [MA] material applied; case={}; inspect for 15 seconds; "
+    owner.logger->info("[Temporary] [MB] material applied; case={}; inspect for 15 seconds; "
                        "KEEP this weapon/context until restored",
                        PhaseName(owner.phase));
 }
@@ -595,7 +637,7 @@ void MaterialApplicationProbe::AdvanceBatch()
         ReportWrite(*owner.logger, "restore", owner.phase, restored);
         if (restored.status != Status::Verified) {
             owner.failed = true;
-            owner.logger->warn("[Temporary] [MA] restoration unverified; no further writes");
+            owner.logger->warn("[Temporary] [MB] restoration unverified; no further writes");
             active.reset();
             return;
         }
@@ -617,13 +659,13 @@ void MaterialApplicationProbe::AdvanceBatch()
             owner.worldRestored = true;
             if (!owner.failed) {
                 owner.phase = Phase::TargetPreview;
-                owner.logger->info("[Temporary] [MA] world restored; now open inventory with "
+                owner.logger->info("[Temporary] [MB] world restored; now open inventory with "
                                    "Military Grad selected");
             }
         } else {
             owner.previewRestored = true;
             owner.phase = Phase::Complete;
-            owner.logger->info("[Temporary] [MA] preview restored");
+            owner.logger->info("[Temporary] [MB] preview restored");
         }
         nextPoll = Clock::now() + observationInterval;
         break;
@@ -633,7 +675,7 @@ void MaterialApplicationProbe::AdvanceBatch()
 
 void MaterialApplicationProbe::Finish(bool timedOut)
 {
-    state->logger->info("[Temporary] [MA] probe complete; worldRestored={}; previewRestored={}; "
+    state->logger->info("[Temporary] [MB] probe complete; worldRestored={}; previewRestored={}; "
                         "controlsMatch={}; deadlineReached={}; failed={}; restorationUnverified={}",
                         state->worldRestored, state->previewRestored,
                         state->worldRestored && state->previewRestored && !state->failed &&
@@ -680,7 +722,7 @@ void MaterialApplicationProbe::Update(ExecutionHost& host)
         host.Submit(state->pipeline, state->NextRecipe(), {},
                     [mailbox = state](auto outcome) { mailbox->Observe(std::move(outcome)); });
     if (!operation) {
-        state->logger->warn("[Temporary] [MA] observation rejected");
+        state->logger->warn("[Temporary] [MB] observation rejected");
         state->failed = true;
     }
 }
@@ -696,10 +738,10 @@ void MaterialApplicationProbe::Close() noexcept
     try {
         if (active && state) {
             state->logger->warn(
-                "[Temporary] [MA] exited before restoration verified; no exit-time writes");
+                "[Temporary] [MB] exited before restoration verified; no exit-time writes");
         }
     } catch (...) {
-        OutputDebugStringA("[Temporary] [MA] Could not log restoration warning during teardown.\n");
+        OutputDebugStringA("[Temporary] [MB] Could not log restoration warning during teardown.\n");
     }
     active.reset();
     state.reset();

@@ -412,6 +412,17 @@ Same two mesh keys in both launches: 14768798123914893417 (body) and 24642202243
 
 Run 1 completion 22:46:59.373, run 2 23:01:29.586: worldRestored/previewRestored/controlsMatch true, deadlineReached/failed/restorationUnverified false. Resource flights drained at 22:47:16.596 and 23:01:39.769; native shutdown 22:47:18.651 and 23:01:41.722. User confirmed visually restored original Military and no observed flickering after second run. Validates the selected live material refresh/restore path under stable attachment and coordinated peers, not universal compatibility, atomic render refresh, detached mutation, or recovery after replacement/early exit. Magazine-related differences, scope and structural changes not applied.
 
+<a id="native-mb"></a>
+
+**MB expanded material batch, 2026-12-25 (user-provided fresh launch).** Same Neon donor and Military target as MA, world/preview counts 40/58 and 39/57 (meshes 17/27 and 16/26). Selected three distinct providers dynamically via installed Barrel, Magazine and MagazineEmpty slots: 6100488538727095390, 9763434339350600801, 3059543384581851843. Base two pairs plus one material-only pair per magazine provider; four independently matched overall-provider peers in preview. Added meshes 13837501900999825004 and 8246980792415099692 have original meshAppearance 16982411286042166782 (default), desired 1921555029838719157. Base originals remain 14517425909308050981, same desired. Scope, chunk masks, placement and layout not selected.
+
+| Context | Target entity | Selected + coordinated peers | Apply duration (µs) | Apply / restore refreshes | Delayed apply / restore |
+| --- | --- | --- | --- | --- | --- |
+| World | 10116640 | 4 + 0 | 689 | 4 / 4 | verified / verified |
+| Preview | 10116748 | 4 + 4 | 1661 | 8 / 8 | verified / verified |
+
+Same unchanged MA native adapter, thread 316 / worker 388. Cancellation and stale identity controls in both contexts plus incomplete preview peer control rejected with zero attempts/refreshes. All 12 apply and 12 restore refreshes verified, ~750ms delayed checks, ~15s hold. Completion 23:14:35.776: worldRestored/previewRestored/controlsMatch true, deadlineReached/failed/restorationUnverified false. Exit drained=true 23:14:51.043, native shutdown 23:14:53.333. User reports no observed flickering. Confirms larger explicitly selected material-only batch under stable attachment and same guarded restoration. No proof of lifecycle persistence, reload behavior, atomic render refresh, or safety across replacement. Durations exclude resolution and renderer time.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:
