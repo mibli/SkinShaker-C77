@@ -68,6 +68,8 @@ For short native value operations, `MakeNativeRequest` adapts an authorized cont
 
 For in-flight native work, use the context-owned `NativeFlightRegistry::RequestFactory` with `MakeFlightRequest<Backing>(poster, submit, poll, capture)`. The worker retains only a weak request capability and value results. Operation cancellation discards relevance, not the registered backing; polling continues independently through the verified completion fence and releases backing before publishing an outcome. The [standalone ResourceFlight adapter](ai/weapon-appearance-evidence.md#native-rf) is runtime-confirmed; dependent copy/package retention and cancellation were also confirmed in RF4–6. `MakeAppearancePackageRequest(factory, poster, AppearanceDefinitionKey)` composes directly with `Await<AppearancePackageResult>`: it retains native backing through the same dependency chain and returns an owned ordered component list or a typed failure. The extracted list has mesh, local placement and binding descriptor values, not live objects or a complete serialized blueprint. [AP](ai/weapon-appearance-evidence.md#native-ap) confirms both named definitions and the typed missing-definition outcome; a pending-job unload fence remains open.
 
+The initial [authored appearance resolution pipeline](resolution.md#authored-resolution-pipeline) now composes these native request adapters with conditional stages for record, provider and exact-definition recipes. Its result distinguishes available candidates from extracted components; failures carry the accumulated value payload. [AR](ai/weapon-appearance-evidence.md#native-ar) confirmed all three routes and the typed partial failure contracts.
+
 ## Operation outcomes and diagnostics
 
 | Outcome | Behaviour |

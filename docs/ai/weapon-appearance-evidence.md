@@ -301,6 +301,22 @@ Both baseType=None. Exact names match earlier E03/E19/F/G observations: nine sha
 
 Confirms ordered owned header snapshots and scoped exact-name lookup without deferred copies, package jobs or explicit child resource requests. This does not establish automatic selection, inheritance resolution, unsupported package extraction, concurrency, or pending-flight shutdown.
 
+<a id="native-ar"></a>
+
+**AR authored resolution pipeline runtime, 2026-12-25 (user-provided log, fresh main menu), all five controls passed.** Running activated 20:04:30.515 on native thread 316; worker 388. Sequential invocations reused one pipeline, with provider/key derived from completed earlier results, no new cache.
+
+| Recipe / control | Native boundary posts | Observed elapsed | Result |
+| --- | ---: | ---: | --- |
+| Record (both appearance tables) | 4 | 266 ms | 11 definitions; provider 18409553461461911675; record and factory match present |
+| Provider | 1 | 33 ms | same provider and 11 definitions; no invented record/factory provenance |
+| Exact key | 1 | 67 ms | Panam (6832945415955067534), 30 components, 17 meshes |
+| Missing definition | 1 | 34 ms | stage 6, DefinitionMissing; known provider retained, no record/tables/catalogue/package |
+| None alias | 1 | 23 ms | stage 1, AliasNone; record and alias status retained, no table/provider/catalogue/package |
+
+All controls true at 20:04:31.004 (489 ms from activation). Counts are initial native boundary dispatches, not internal SDK job counts; timings include scheduling/updates. Confirms conditional stage bypass and value-only partial failure delivery for these specimens.
+
+**Separate shutdown diagnostic:** at 20:04:31.021 the registry was drained and an owned foreground window accepted a posted WM_CLOSE request. Running exit logged drained=true at 20:04:31.251. The user reported the process did not finish and required pressing Stop; no final native shutdown log. This establishes delivery of the close request and closure of the verified context, not plugin unload, worker join or complete process shutdown. Cause unisolated (game/Proton/plugin); remove the automatic window-close probe and defer shutdown investigation to actual lifecycle integration. Diagnostic DLL pinned for dependent jobs; no pending-flight shutdown test.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

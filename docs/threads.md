@@ -59,6 +59,8 @@ Running exit cancels the probe and closes admission. Until a real exit-drain pro
 
 Record and catalogue discovery use the same verified context: item selectors and optional configured slot/candidate values are copied via ordinary native requests; one catalogue snapshot uses a registered resource flight. Alias matching happens on the worker over owned rows. A bounded slot/candidate traversal remains one native callback, so keep it opt-in and measure before broader use. No engine handles escape or persistent catalogue cache is introduced by these adapters. [DF](ai/weapon-appearance-evidence.md#native-df) confirmed the record/slot and four-table flight path, worker joins and dependent AP extraction on Running; ordinary exit was drained. [AD](ai/weapon-appearance-evidence.md#native-ad) confirmed the same resource-only flight boundary for passive definition headers and worker exact-name checks.
 
+The temporary AR smoke test submits sequential invocations on the lifecycle owner using a worker-published value handoff; no worker-side host submission. [AR](ai/weapon-appearance-evidence.md#native-ar) confirmed the sequential handoff and conditional paths. Its separate WM_CLOSE diagnostic reached drained Running exit but the process did not finish (user had to stop it). Automatic close removed; complete unload/worker join and pending-flight shutdown remain open.
+
 ## Proposed operation flow
 
 ```mermaid

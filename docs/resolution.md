@@ -32,6 +32,18 @@ These adapters compose with `Await` independently; callers choose only the missi
 
 [AD](ai/weapon-appearance-evidence.md#native-ad) confirmed both Grad/scope catalogues, exact-name distinction and typed invalid-provider/wrong-class outcomes on Running.
 
+### Authored resolution pipeline
+
+`MakeAppearanceResolutionPipeline(factory, poster)` composes the prior adapters. Start with an empty operation payload and one typed recipe:
+
+| Recipe entry | Result | Native requests |
+| --- | --- | --- |
+| `RecordAppearanceSource` (record ID, explicit appearance table scopes) | Catalogue + record/factory provenance | Record, each requested table, unique provider catalogue |
+| `ResourcePath` | Catalogue, no invented record provenance | Provider catalogue |
+| `AppearanceDefinitionKey` | Authored package descriptors | One dependent package flight |
+
+Record None aliases fail immediately with the observed record, missing/ambiguous factory joins retain the scoped lookup and preceding values, and adapter failures retain accumulated payload. No automatic variant selection, cache, entity/slot traversal or lifecycle predicate. Successful results do not retain factory table rows beyond the unique match. [AR](ai/weapon-appearance-evidence.md#native-ar) confirmed all three entry points, expected native post counts and typed partial failures for the sampled Grad/None-alias controls.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

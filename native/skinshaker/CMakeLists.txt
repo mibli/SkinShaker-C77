@@ -17,8 +17,8 @@ add_library(SkinShaker SHARED
     src/Plugin.cpp
     src/RecordProbe.hpp
     src/RecordProbe.cpp
-    src/AppearanceCatalogueProbe.hpp
-    src/AppearanceCatalogueProbe.cpp
+    src/AppearanceResolutionProbe.hpp
+    src/AppearanceResolutionProbe.cpp
 )
 target_link_libraries(SkinShaker PRIVATE SkinShakerExecution IronFixer RED4ext::SDK spdlog::spdlog)
 target_compile_definitions(SkinShaker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
