@@ -44,6 +44,12 @@ These adapters compose with `Await` independently; callers choose only the missi
 
 Record None aliases fail immediately with the observed record, missing/ambiguous factory joins retain the scoped lookup and preceding values, and adapter failures retain accumulated payload. No automatic variant selection, cache, entity/slot traversal or lifecycle predicate. Successful results do not retain factory table rows beyond the unique match. [AR](ai/weapon-appearance-evidence.md#native-ar) confirmed all three entry points, expected native post counts and typed partial failures for the sampled Grad/None-alias controls.
 
+### Live assembly discovery
+
+`MakeLiveAssemblyRequest(poster, context)` reads the explicit world/player or inventory-puppet right weapon slot through the verified context. Returns owner/weapon IDs, exact ItemID, template/appearance names and ordered checked component occurrences (ordinal, CRUID, observed ownership and shared component descriptor). Zero stamps and non-mesh components remain observations, not missing parts. A retained preview does not imply an open menu; attached does not imply populated. Recheck slot/identity and counts before delivery, not an atomic engine snapshot. Unavailable owners/slots and malformed/oversized data have typed outcomes rather than a partial successful snapshot.
+
+No logical installed-part traversal, provider discovery, package extraction or mutation needed for this read. The passive and live readers share the value descriptor and checked field capture; passive extraction still requires ownerless components. [LA](ai/weapon-appearance-evidence.md#native-la) confirmed both explicit context paths, typed unavailable outcomes, owner-matched occurrences and context-dependent multiplicity. Neither matched record/seed nor repeated mesh/CRUID keys establish cross-context assembly identity or readiness.
+
 ## Local prerequisites, not global lifecycle policy
 
 | Operation | Necessary condition |

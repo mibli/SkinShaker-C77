@@ -317,6 +317,21 @@ All controls true at 20:04:31.004 (489 ms from activation). Counts are initial n
 
 **Separate shutdown diagnostic:** at 20:04:31.021 the registry was drained and an owned foreground window accepted a posted WM_CLOSE request. Running exit logged drained=true at 20:04:31.251. The user reported the process did not finish and required pressing Stop; no final native shutdown log. This establishes delivery of the close request and closure of the verified context, not plugin unload, worker join or complete process shutdown. Cause unisolated (game/Proton/plugin); remove the automatic window-close probe and defer shutdown investigation to actual lifecycle integration. Diagnostic DLL pinned for dependent jobs; no pending-flight shutdown test.
 
+<a id="native-la"></a>
+
+**LA live assembly discovery adapter runtime, 2026-12-25 (user-provided log, fresh launch), all controls passed.** Running activated 20:20:36.661 on native thread 316; worker 388. Before available weapons, typed OwnerUnavailable (5) and SlotEmpty (8) observations were delivered; no failed pipeline. The temporary probe required two successive matching sampled signatures with meshes, then two distinct observations per explicit context.
+
+| Time | Context | Owner / weapon | Root record / seed | Components / meshes | Placement / skin binding | Groups | Repeated CRUID / mesh keys |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 20:21:11.499 | World | 1 / 10115672 | 103941575327 / 2608668328 | 60 / 28 | 48 / 26 | 7 | 1 / 0 |
+| 20:21:18.109 | Preview | 10115448 / 10115673 | same | 84 / 44 | 71 / 39 | 7 | 23 / 15 |
+| 20:21:42.798 | World | 1 / 10115674 | 125164720269 / 1004695171 | 42 / 17 | 34 / 16 | 6 | 1 / 0 |
+| 20:21:43.315 | Preview | 10115448 / 10115833 | same | 61 / 28 | 52 / 25 | 6 | 18 / 10 |
+
+All four: counter/structure 0, flags world 0 and preview 1, template 13036079894144937951, entity appearance None. 247/247 occurrences owner-matched; 117/117 meshes stamped. Each has 11 origin-zero non-mesh components. All common provider/definition group counts match within each pair. The world-only group 13726767718689000528 has 5 components and no meshes; preview-only 15340692849518019501 has 29/16 or 24/11 components/meshes respectively, accounting for the entire count delta; definition default (16982411286042166782) or 13493479516358960801 respectively. Consistent with prior M/N/P context-specific Receiver observations, not a new logical slot join. Preserve occurrences; neither CRUID nor repeated mesh key is a unique component identity.
+
+Completion 20:21:43.331, world=2, preview=2, all controls true, no deadline or failure. Running exit 20:21:58.032 drained=true; normal shutdown 20:22:00.197. Confirms bounded value snapshots and shared component reader on live components, typed unavailable observations and manual ordinary shutdown. Does not prove atomic sampling, rendering readiness, installed slot ownership, full descriptor parity across contexts or passive package regression after reader refactoring. No resource jobs, mutation, cache or automated shutdown.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

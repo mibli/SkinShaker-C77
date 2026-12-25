@@ -61,6 +61,8 @@ Record and catalogue discovery use the same verified context: item selectors and
 
 The temporary AR smoke test submits sequential invocations on the lifecycle owner using a worker-published value handoff; no worker-side host submission. [AR](ai/weapon-appearance-evidence.md#native-ar) confirmed the sequential handoff and conditional paths. Its separate WM_CLOSE diagnostic reached drained Running exit but the process did not finish (user had to stop it). Automatic close removed; complete unload/worker join and pending-flight shutdown remain open.
 
+LA uses ordinary `MakeNativeRequest`: obtain and release system/owner/weapon handles inside one checked Running callback, copy bounded ordered component values and revalidate the owner-scoped slot. The worker observes values only. The temporary probe alternates explicit owners with throttled native reads, compares two successive sampled signatures and bounds logging; it has no SDK jobs or automated quit. [LA](ai/weapon-appearance-evidence.md#native-la) confirmed both context paths and ordinary drained exit with all four snapshots copied to the worker; pending-flight shutdown remains open.
+
 ## Proposed operation flow
 
 ```mermaid
