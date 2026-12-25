@@ -19,6 +19,8 @@ add_library(SkinShaker SHARED
     src/RecordProbe.cpp
     src/ResourceFlightProbe.hpp
     src/ResourceFlightProbe.cpp
+    src/DependentFlightProbe.hpp
+    src/DependentFlightProbe.cpp
 )
 target_link_libraries(SkinShaker PRIVATE SkinShakerExecution IronFixer RED4ext::SDK spdlog::spdlog)
 target_compile_definitions(SkinShaker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

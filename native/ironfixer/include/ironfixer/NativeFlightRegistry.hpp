@@ -87,6 +87,9 @@ class NativeFlightRegistry {
             static_assert(!std::is_pointer_v<Value> && !std::is_reference_v<Value> &&
                           !std::is_void_v<Value>);
 
+            // This worker request may allocate/throw before native admission; the pipeline
+            // translates worker-stage exceptions. Clang-tidy 19 misclassifies its callable.
+            // NOLINTNEXTLINE(bugprone-exception-escape)
             return [weak = owner, post = std::move(post), submit = std::move(submit),
                     poll = std::move(poll), capture = std::move(capture)](
                        const LifecycleToken& token, Completion completion) mutable {

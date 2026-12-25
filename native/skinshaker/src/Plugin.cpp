@@ -38,7 +38,8 @@ struct PluginState {
     std::shared_ptr<spdlog::logger> probeLogger;
     IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
-    // [Temporary] Only self-contained SDK resource tokens, no plugin callbacks/jobs.
+    // [Temporary] One resource/dependent diagnostic chain at a time; callback code pinned before
+    // dependent jobs.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
     SkinShaker::ResourceFlightProbe resourceProbe;
@@ -184,8 +185,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
-                    // self-contained resource flight until process exit, never block or destroy
-                    // in-flight backing on an unverified thread. No SDK callbacks were registered.
+                    // diagnostic chain until process exit, never block or destroy in-flight
+                    // backing on an unverified thread. Dependent job closures hold only atomic
+                    // signals; their DLL code was pinned before dispatch.
                     state->lifecycleLogger->warn("Resource flight probe exited early; retaining "
                                                  "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
@@ -203,7 +205,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "resource flight probe enabled.");
+                                     "resource/dependent flight probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

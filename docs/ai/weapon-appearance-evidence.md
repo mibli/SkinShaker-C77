@@ -247,6 +247,19 @@ Report logical relationships during capture and at final summary, and exact grou
 
 Every retirement left pending=0 on thread 344. All controls matched/registry drained at 18:29:26.569; Running exit 18:29:38.948 drained=true; normal shutdown 18:29:41.339. Cancellation stopped progression while SDK I/O was demonstrably pending, did not imply SDK cancellation, and independently retained backing until terminal. The submission-to-retirement intervals are update-observation timings, not exact I/O durations. This establishes normal resource-flight ownership/retirement and idle shutdown in this context, not physical resource eviction, resource job interruption, arbitrary thread affinity, copy/package ownership through the registry, concurrent requests, or shutdown/hot-unload with pending work.
 
+**RF4–6 runtime, 2026-12-25 (user-provided log, fresh main menu), all controls passed.** Running entry 18:44:58.372, native thread 316 / worker 388. RF0–3 repeated with matching outcomes; registry drained at .608. Same dynamically discovered Grad provider and exact `default` definition. One registry admission per dependent chain; SDK job dependencies signal an atomic only, with provider/copy/layout/loader owned by the registry. Passive loader disables imports, preinitialization and postload.
+
+| Case | Submission / cancellation | Observation and retirement |
+| --- | --- | --- |
+| RF4 copy | .641, 41 µs | .658 copy fence, sole copy ownership, layout captured |
+| RF5 package | .708 copy, 27 µs; .724 package, 4 µs | .745 package fence, sole loader ownership, all values captured |
+| RF6a cancel copy | .813 copy, 12 µs, worker cancelled same timestamp | .830 copy fence, sole ownership, no package submitted |
+| RF6b cancel package | .953 copy, 45 µs; .969 package, 3 µs, worker cancelled same timestamp | .986 package fence, sole ownership, no obsolete result |
+
+RF4/RF5 layout: 10,275 raw bytes, 10,079 package bytes, v4/rootIndex=-1, 20 roots, 55 chunks, 29 imports. RF5: 20 results/components, 55 table objects, 10 meshes, zero retained import tokens; agrees with H/I counts. First mesh path/material/mask captured as values. Both cancellations reported retained=1, fenceObservedAtCancel=false (no observed fence yet, not proof the originating job was still executing). Every retirement left pending=0 on Running; all controls matched/drained at .986. Running exit 18:46:20.151 drained=true, normal shutdown 18:46:21.806. Whole sequence 614 ms from Running entry; submission measurements and frame observations are not exact SDK job durations.
+
+**Implication:** retain the entire chain until the dependent fence and sole ownership; cancel logical interest immediately and suppress later submissions/capture. This supports a reusable passive extraction adapter for exact provider/definition requests. It does not establish production shutdown during an outstanding flight, concurrent extractions, arbitrary definition/layout support, import eviction or universal nonblocking submission (Qb remains relevant). Diagnostic DLL pinned before any callbacks; ambiguous submissions retained rather than falsely retired. No early-quit or hot-unload control. Timeout is not a completion fence.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

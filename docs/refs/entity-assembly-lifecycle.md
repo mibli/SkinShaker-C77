@@ -317,4 +317,4 @@ All 128 comparison mesh occurrences match authored values across 11 providers/12
 
 #### RF
 
-RF0–3 all passed on fresh main-menu Running: dynamic resource path, cancelled pending token retained until terminal, independent successful app read, missing-resource failure, drained exit. ([source](../ai/weapon-appearance-evidence.md#native-rf))
+RF0–6 all passed on fresh main-menu Running: dynamic resource path, cancelled pending token retained until terminal, independent successful app read, missing-resource failure, passive copy/package extraction and cancellation before downstream submission/capture. Every backing retired on Running; ordinary exit was drained. Pending-flight shutdown and hot unload remain unverified. ([source](../ai/weapon-appearance-evidence.md#native-rf))

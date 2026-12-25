@@ -1,4 +1,5 @@
 #include "ResourceFlightProbe.hpp"
+#include "DependentFlightProbe.hpp"
 #include "ExecutionHost.hpp"
 
 #include <ironfixer/ResourceFlight.hpp>
@@ -23,8 +24,8 @@ constexpr const char* missingPath =
     "skinshaker\\temporary_resource_flight_probe\\missing_control.app";
 
 enum class ProbeFailure : uint8_t { AliasUnavailable, CatalogueInvalid, AliasNotUnique };
-using Failure =
-    std::variant<ProbeFailure, IronFixer::NativeRequestError, IronFixer::ResourceReadError>;
+using Failure = std::variant<ProbeFailure, IronFixer::NativeRequestError,
+                             IronFixer::ResourceReadError, DependentFailure>;
 
 struct Value {
     std::string alias;
@@ -32,6 +33,7 @@ struct Value {
     uint64_t pathHash = 0;
     uint32_t definitions = 0;
     uint32_t nativeThread = 0;
+    DependentSnapshot dependent;
 };
 
 using Recipe = std::string;
@@ -99,6 +101,11 @@ const char* Describe(ProbeFailure error)
         return "alias missing or ambiguous";
     }
     return "unknown";
+}
+
+const char* Describe(DependentFailure failure) noexcept
+{
+    return DescribeDependentFailure(failure);
 }
 
 Read ReadAlias(const std::string& recordName)
@@ -215,6 +222,24 @@ Step Resume(Pipeline::Context& context, Result result)
     return IronFixer::Advance{};
 }
 
+Step ResumeDependent(Pipeline::Context& context, DependentResult result)
+{
+    if (const auto* error = std::get_if<IronFixer::NativeRequestError>(&result)) {
+        return IronFixer::StageFailure<Failure>{*error};
+    }
+
+    auto& read = std::get<DependentRead>(result);
+    if (const auto* error = std::get_if<DependentFailure>(&read)) {
+        return IronFixer::StageFailure<Failure>{*error};
+    }
+    if (const auto* error = std::get_if<IronFixer::ResourceReadError>(&read)) {
+        return IronFixer::StageFailure<Failure>{*error};
+    }
+
+    context.GetPayload().dependent = std::get<DependentSnapshot>(read);
+    return IronFixer::Advance{};
+}
+
 // Diagnostic logging must not throw across an admitted native flight.
 template <class... Args>
 void Trace(spdlog::logger& logger, spdlog::format_string_t<Args...> format, Args&&... args) noexcept
@@ -306,7 +331,17 @@ struct Mailbox {
 } // namespace
 
 struct ResourceFlightProbe::State {
-    enum class Phase : std::uint8_t { Discovery, Cancel, Success, Missing, Done };
+    enum class Phase : std::uint8_t {
+        Discovery,
+        Cancel,
+        Success,
+        Missing,
+        Copy,
+        Package,
+        CancelCopy,
+        CancelPackage,
+        Done
+    };
 
     ExecutionHost& host;
     IronFixer::PostNativeTask native;
@@ -319,6 +354,7 @@ struct ResourceFlightProbe::State {
     bool cancelIssued = false;
     // Written/read only from the verified context; the worker merely copies the capability.
     std::shared_ptr<IronFixer::ResourceFlightStatus> cancellationSubmission;
+    std::shared_ptr<DependentObservation> dependentObservation;
 
     void Submit(const Pipeline& pipeline, std::string recipe)
     {
@@ -335,6 +371,19 @@ struct ResourceFlightProbe::State {
                               "nativeThread={}; workerThread={}",
                               mailbox->value.alias, mailbox->value.path, mailbox->value.pathHash,
                               mailbox->value.nativeThread, GetCurrentThreadId());
+                    } else if (phase >= Phase::Copy && phase < Phase::Done) {
+                        const auto& d = mailbox->value.dependent;
+                        Trace(*logger,
+                              "[Temporary] [RF+] result; case={}; rawBytes={}; packageBytes={}; "
+                              "version={}; rootIndex={}; roots={}; chunks={}; imports={}; "
+                              "results={}; tableObjects={}; components={}; meshes={}; "
+                              "heldImports={}; firstMeshHash={}; firstMeshAppearanceHash={}; "
+                              "firstMeshMask={}; nativeThread={}; workerThread={}",
+                              static_cast<unsigned>(phase), d.rawBytes, d.packageBytes, d.version,
+                              d.rootIndex, d.roots, d.chunks, d.imports, d.results, d.tableObjects,
+                              d.components, d.meshes, d.heldImports, d.firstMeshHash,
+                              d.firstMeshAppearanceHash, d.firstMeshMask, d.nativeThread,
+                              GetCurrentThreadId());
                     } else {
                         Trace(*logger,
                               "[Temporary] [RF] app result; case={}; path={}; hash={}; "
@@ -428,6 +477,25 @@ struct ResourceFlightProbe::State {
 
         Submit(pipeline, std::move(resourcePath));
     }
+
+    void LoadDependent(const std::string& label, bool extract)
+    {
+        cancelIssued = false;
+        dependentObservation = std::make_shared<DependentObservation>();
+        Pipeline pipeline(
+            {// Worker-stage exceptions are translated by Pipeline; this lambda is not noexcept.
+             // NOLINTNEXTLINE(bugprone-exception-escape)
+             [native = native, factory = factory, logger = logger, label, extract,
+              observation = dependentObservation](Pipeline::Context& context) -> Step {
+                 return context.Await<DependentResult>(
+                     MakeDependentProbeRequest(factory, native, logger, context.GetRecipe(), label,
+                                               extract, observation),
+                     ResumeDependent);
+             }},
+            [](Value&& value) { return std::move(value); });
+
+        Submit(pipeline, path);
+    }
 };
 
 ResourceFlightProbe::ResourceFlightProbe() = default;
@@ -446,9 +514,11 @@ void ResourceFlightProbe::Start(ExecutionHost& host, IronFixer::PostNativeTask n
                           {},
                           {},
                           false,
+                          {},
                           {}});
-    Trace(*state->logger,
-          "[Temporary] [RF] probe started; cases=0:discovery,1:cancel,2:success,3:missing");
+    Trace(*state->logger, "[Temporary] [RF] probe started; "
+                          "cases=0:discovery,1:cancel,2:success,3:missing,4:copy,5:package,6:"
+                          "cancel-copy,7:cancel-package");
     state->Discover();
 }
 
@@ -489,6 +559,23 @@ void ResourceFlightProbe::Update(IronFixer::NativeFlightRegistry& registry)
               GetCurrentThreadId());
     }
 
+    // Dependent jobs are admitted by poll, not by the initial native value task.
+    // Cancel in this same update after actual SDK submission but before any next poll.
+    if (progress.pending && !probe.cancelIssued && probe.operation && probe.dependentObservation &&
+        ((probe.phase == Phase::CancelCopy &&
+          probe.dependentObservation->phase == DependentPhase::Copy) ||
+         (probe.phase == Phase::CancelPackage &&
+          probe.dependentObservation->phase == DependentPhase::Package))) {
+        const auto signaled = probe.dependentObservation->FenceObserved();
+        probe.cancelIssued = true;
+        probe.operation->Cancel();
+        Trace(*probe.logger,
+              "[Temporary] [RF+] cancel issued; case={}; retained={}; fenceObservedAtCancel={}; "
+              "thread={}",
+              static_cast<unsigned>(probe.phase), progress.pending, signaled, GetCurrentThreadId());
+        return;
+    }
+
     if (!registry.IsDrained() || !probe.mailbox ||
         !probe.mailbox->ready.load(std::memory_order_acquire)) {
         return;
@@ -525,7 +612,46 @@ void ResourceFlightProbe::Update(IronFixer::NativeFlightRegistry& registry)
     case Phase::Missing:
         if (probe.mailbox->expectedFailure) {
             Trace(*probe.logger,
-                  "[Temporary] [RF] probe complete; all controls matched; registry drained");
+                  "[Temporary] [RF] RF0-3 regression controls matched; registry drained");
+            if (!PinDependentProbeModule()) {
+                Trace(*probe.logger,
+                      "[Temporary] [RF+] cannot pin callback code; no dependent jobs admitted");
+                break;
+            }
+
+            Trace(*probe.logger,
+                  "[Temporary] [RF+] diagnostic DLL pinned until process exit; no hot unload");
+            probe.phase = Phase::Copy;
+            probe.LoadDependent("RF4-copy", false);
+            return;
+        }
+        break;
+    case Phase::Copy:
+        if (probe.mailbox->success) {
+            probe.phase = Phase::Package;
+            probe.LoadDependent("RF5-package", true);
+            return;
+        }
+        break;
+    case Phase::Package:
+        if (probe.mailbox->success) {
+            probe.phase = Phase::CancelCopy;
+            // Deliberately request package extraction, then cancel at the copy fence boundary.
+            probe.LoadDependent("RF6a-cancel-copy", true);
+            return;
+        }
+        break;
+    case Phase::CancelCopy:
+        if (probe.cancelIssued && probe.mailbox->cancelled) {
+            probe.phase = Phase::CancelPackage;
+            probe.LoadDependent("RF6b-cancel-package", true);
+            return;
+        }
+        break;
+    case Phase::CancelPackage:
+        if (probe.cancelIssued && probe.mailbox->cancelled) {
+            Trace(*probe.logger,
+                  "[Temporary] [RF+] probe complete; RF4-6 controls matched; registry drained");
             probe.phase = Phase::Done;
             return;
         }

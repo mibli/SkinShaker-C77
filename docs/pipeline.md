@@ -66,7 +66,7 @@ public:
 
 For short native value operations, `MakeNativeRequest` adapts an authorized context poster and callable to the same Await contract. It returns `NativeResult<Value>` (owned value or `NativeRequestError`) so missing context is distinguishable from a domain read failure. A stopped operation skips queued native work. The native execution boundary is host-pumped, not a native-job scheduler or completion fence; see [threads](threads.md).
 
-For in-flight native work, use the context-owned `NativeFlightRegistry::RequestFactory` with `MakeFlightRequest<Backing>(poster, submit, poll, capture)`. The worker retains only a weak request capability and value results. Operation cancellation discards relevance, not the registered backing; polling continues independently through the verified completion fence and releases backing before publishing an outcome. The [standalone ResourceFlight adapter](ai/weapon-appearance-evidence.md#native-rf) is runtime-confirmed; dependent copy/package adapters and pending-job unload fence remain open.
+For in-flight native work, use the context-owned `NativeFlightRegistry::RequestFactory` with `MakeFlightRequest<Backing>(poster, submit, poll, capture)`. The worker retains only a weak request capability and value results. Operation cancellation discards relevance, not the registered backing; polling continues independently through the verified completion fence and releases backing before publishing an outcome. The [standalone ResourceFlight adapter](ai/weapon-appearance-evidence.md#native-rf) is runtime-confirmed; dependent copy/package retention and cancellation were also confirmed in RF4–6. A reusable extraction adapter and pending-job unload fence remain open.
 
 ## Operation outcomes and diagnostics
 
