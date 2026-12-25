@@ -380,6 +380,38 @@ Copied-value controls select the same ELO group without factory association. No-
 
 Complete 22:05:49.660 all true, no deadline or failure; Running exit drained=true 22:06:09.206 and native shutdown 22:06:11.621. Establishes the read-only comparison contracts for this specimen and controlled copied-value differences, not real unequal donor variants, actual compatibility, overlapping-group coordination, mutation or reconstruction safety. No package extraction, automatic quit, or persistent cache. The verified rules are covered by host GoogleTest cases using the same pure comparison implementation and descriptor layout, with opaque integer identifiers instead of engine mocks.
 
+<a id="native-rd"></a>
+
+**RD real donor reconciliation, 2026-12-25 (two user-provided fresh-launch logs).** Both runs captured the same Military Grad target (record 112383679730, seed 2212566548), then a different donor: Neon (94765516275, seed 1293351343) and integrated Panam (99108122247, seed 2443114600). World/preview flags 0/1; native thread 316, worker 388. Each capture used two matching mesh-bearing observations followed by an associated LR read, not a readiness fence. All three roots resolve to provider 18409553461461911675.
+
+| Donor / context | Target / donor components | Compared / changed-definition groups | Equal / material-only / other pairs | Unmatched target / donor | Preserved target | Repeated material occurrences / agreements |
+| --- | --- | --- | --- | --- | --- | --- |
+| Neon world | 39 / 40 | 5 / 5 | 21 / 6 / 1 | 0 / 1 | 11 | 0 / 0 |
+| Neon preview | 57 / 58 | 5 / 5 | 34 / 10 / 2 | 0 / 1 | 11 | 8 / 8 |
+| Panam world | 39 / 41 | 0 / 0 | 0 / 0 / 0 | 0 / 0 | 39 | 0 / 0 |
+| Panam preview | 57 / 41 | 1 / 1 | 15 / 1 / 1 | 3 / 13 | 37 | 1 / 0 |
+
+All partitions valid, zero ambiguous occurrences, zero native posts during reconciliation. Neon: same five distinct stamped providers in each corresponding context. Base/Barrel provider 6100488538727095390 has two material-only pairs and one chunk-mask difference in each context; the preview overall provider independently has those same differences plus two material-only pairs also present in the Magazine and MagazineEmpty providers. Four distinct repeated material keys (eight occurrences) have one peer each and independently agree on the desired mesh appearance. Scope provider 11586683210468222389 has two material-only pairs and one donor-only mesh; no attachment coupling is implied. The observed root definition changes 14517425909308050981 to 1921555029838719157. Base mesh 14768798123914893417 and internal muzzle mesh 2464220224391066944 are repeated in preview, consistent with E35–E36. E35–E36 visually confirmed only the tested overlapping body pair, not every repeated key.
+
+Panam: both contexts have 30 components stamped with overall provider/definition 18409553461461911675 / 6832945415955067534, plus 11 zero-stamped components, unlike the modular target. No common stamped world provider; five target-only and one donor-only groups. Preview comparison shares only the overall provider; one body material difference and one proxy placement difference, three target-only and thirteen donor-only occurrences in that group. Its body-material pair has a separate Base peer with no compared desired value. Two Panam overall scope mesh keys match keys under the Military separate scope provider, corroborating E10 and I, not an authorized cross-provider match. All unmatched/out-of-scope descriptors remain evidence, not removal/injection requests. Same family/provider does not imply the same assembly topology.
+
+Target world/preview association posts 12/11 in both launches, donor Neon 12/11 and Panam 13/12. Neon complete 22:20:22.737 controlsMatch=true; Panam complete 22:22:17.534 controlsMatch=false because the diagnostic requires at least one world comparison (expected limitation, failed=false). Both all four captures true, no deadline or failure; exit drained=true at 22:20:44.157 and 22:22:23.541, native shutdown at 22:20:46.059 and 22:22:25.732. No package extraction, mutation or persistent cache. Confirms guarded correspondence against real unequal donors, not cross-provider reconstruction or material refresh safety.
+
+<a id="native-ma"></a>
+
+**MA guarded material application, 2026-12-25 (two user-provided fresh launches).** Donor Neon Grad record 94765516275, seed 1293351343, 40/58 world/preview components (17/27 meshes); target Military Grad record 112383679730, seed 2212566548, 39/57 (16/26 meshes). Flags 0/1; native thread 316, worker 388. Donor first in both contexts, stable target observations, independently reconciled Base/Barrel material-only pairs and root-provider peers. Discovery used the installed Barrel slot relationship, not a provider hash table.
+
+| Run / context | Target entity | Selected Base + root peers | Apply duration (µs) | Apply / restore refreshes | Delayed apply / restore |
+| --- | --- | --- | --- | --- | --- |
+| 1 world | 10116643 | 2 + 0 | 441 | 2 / 2 | verified / verified |
+| 1 preview | 10116745 | 2 + 2 | 699 | 4 / 4 | verified / verified |
+| 2 world | 10116645 | 2 + 0 | 462 | 2 / 2 | verified / verified |
+| 2 preview | 10116747 | 2 + 2 | 514 | 4 / 4 | verified / verified |
+
+Same two mesh keys in both launches: 14768798123914893417 (body) and 2464220224391066944 (internal muzzle), Base provider 6100488538727095390; preview independently agrees under overall provider 18409553461461911675. Both material values 14517425909308050981 -> 1921555029838719157 and restored. Native runtime-checked Codeware `LoadAppearance(Bool)->Bool` returned true on all 12 apply and 12 restore refreshes. Exact contextual baseline and selected material postconditions verified after each write and again after ~750ms; 15s hold before restore. Cancellation, stale donor identity and missing preview peer controls rejected in both launches with zero attempts/refreshes (10 controls total). Nonselected descriptors unchanged in the captured fields; no package extraction or record/layout changes. Durations include guarded immediate apply/verification, not discovery or renderer completion.
+
+Run 1 completion 22:46:59.373, run 2 23:01:29.586: worldRestored/previewRestored/controlsMatch true, deadlineReached/failed/restorationUnverified false. Resource flights drained at 22:47:16.596 and 23:01:39.769; native shutdown 22:47:18.651 and 23:01:41.722. User confirmed visually restored original Military and no observed flickering after second run. Validates the selected live material refresh/restore path under stable attachment and coordinated peers, not universal compatibility, atomic render refresh, detached mutation, or recovery after replacement/early exit. Magazine-related differences, scope and structural changes not applied.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

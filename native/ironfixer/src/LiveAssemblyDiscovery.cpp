@@ -1,7 +1,7 @@
 #include <ironfixer/LiveAssemblyDiscovery.hpp>
 
 #include "ComponentDescriptorReader.hpp"
-#include "NativeItemAccess.hpp"
+#include "NativeLiveAssemblyAccess.hpp"
 
 #include <RED4ext/Scripting/Natives/Generated/ent/Entity.hpp>
 #include <RED4ext/Scripting/Natives/Generated/game/weapon/Object.hpp>
@@ -97,9 +97,10 @@ ItemRead ReadItemID(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& item)
     return result;
 }
 
-LiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& transactions,
-                                 ScriptHandle& owner, ItemOwnerContext context,
-                                 const LifecycleToken& token)
+Detail::NativeLiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti,
+                                               RED4ext::IScriptable& transactions,
+                                               ScriptHandle& owner, ItemOwnerContext context,
+                                               const LifecycleToken& token)
 {
     const auto* entityType = Detail::CheckedClass<RED4ext::ent::Entity>(rtti);
     auto* ownerEntity = CheckedEntity(owner, entityType);
@@ -201,7 +202,7 @@ LiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti, RED4ext::IScriptabl
         return Fail(LiveAssemblyError::ChangedDuringRead);
     }
 
-    return result;
+    return Detail::NativeLiveAssembly{std::move(result), owner, std::move(item)};
 }
 
 LiveAssemblyFailure OwnerFailure(const Detail::OwnerAccessFailure& failure)
@@ -231,7 +232,10 @@ LiveAssemblyFailure OwnerFailure(const Detail::OwnerAccessFailure& failure)
     return Fail(LiveAssemblyError::InvalidOwner);
 }
 
-LiveAssemblyRead ReadAssembly(ItemOwnerContext context, const LifecycleToken& token)
+} // namespace
+
+Detail::NativeLiveAssemblyRead Detail::ReadNativeLiveAssembly(ItemOwnerContext context,
+                                                              const LifecycleToken& token)
 {
     if (context != ItemOwnerContext::World && context != ItemOwnerContext::InventoryPreview) {
         return Fail(LiveAssemblyError::InvalidContext);
@@ -251,12 +255,15 @@ LiveAssemblyRead ReadAssembly(ItemOwnerContext context, const LifecycleToken& to
     return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token);
 }
 
-} // namespace
-
 LiveAssemblyRequest MakeLiveAssemblyRequest(PostNativeTask native, ItemOwnerContext context)
 {
     return MakeNativeRequest(std::move(native), [context](const LifecycleToken& token) {
-        return ReadAssembly(context, token);
+        auto read = Detail::ReadNativeLiveAssembly(context, token);
+        if (auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+            return LiveAssemblyRead(*failure);
+        }
+
+        return LiveAssemblyRead(std::move(std::get<Detail::NativeLiveAssembly>(read).snapshot));
     });
 }
 

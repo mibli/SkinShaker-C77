@@ -1,0 +1,337 @@
+#include <ironfixer/MaterialApplication.hpp>
+
+#include "ComponentDescriptorReader.hpp"
+#include "NativeLiveAssemblyAccess.hpp"
+
+#include <algorithm>
+
+namespace IronFixer {
+namespace {
+
+using Status = MaterialWriteStatus;
+using Detail::NativeLiveAssembly;
+using Detail::NativeLiveAssemblyRead;
+using RED4ext::ent::Entity;
+using RED4ext::ent::IComponent;
+using RED4ext::ent::MeshComponent;
+using RED4ext::ent::SkinnedMeshComponent;
+
+bool SameMeshKey(const ComponentDescriptor& left, const ComponentDescriptor& right)
+{
+    return left.type == right.type && left.name == right.name && left.mesh && right.mesh &&
+           left.mesh->mesh == right.mesh->mesh;
+}
+
+const MaterialChange* FindChange(const MaterialBatch& batch, std::size_t occurrence)
+{
+    const auto found = std::ranges::find(batch.changes, occurrence, &MaterialChange::occurrence);
+    return found == batch.changes.end() ? nullptr : &*found;
+}
+
+bool ValidBatch(const MaterialBatch& batch)
+{
+    if (batch.changes.empty() || batch.changes.size() > batch.baseline.components.size() ||
+        batch.baseline.components.size() > 256) {
+        return false;
+    }
+
+    for (const auto& change : batch.changes) {
+        if (change.occurrence >= batch.baseline.components.size() || change.desired.IsNone() ||
+            std::ranges::count(batch.changes, change.occurrence, &MaterialChange::occurrence) !=
+                1) {
+            return false;
+        }
+
+        const auto& occurrence = batch.baseline.components[change.occurrence];
+        const auto& descriptor = occurrence.descriptor;
+        if (occurrence.ordinal != change.occurrence ||
+            occurrence.ownership != ComponentOwnership::Assembly || descriptor.type.IsNone() ||
+            descriptor.name.IsNone() || descriptor.appearancePath.IsEmpty() ||
+            descriptor.appearanceName.IsNone() || !descriptor.enabled || !descriptor.mesh ||
+            descriptor.mesh->mesh.IsEmpty() || descriptor.mesh->appearance.IsNone() ||
+            descriptor.mesh->appearance == change.desired) {
+            return false;
+        }
+
+        // A repeated key is not a permission to propagate. Each peer must be independently
+        // selected by the caller and agree. Same-provider multiplicity is not supported.
+        for (std::size_t index = 0; index < batch.baseline.components.size(); ++index) {
+            const auto& other = batch.baseline.components[index].descriptor;
+            if (index != change.occurrence && SameMeshKey(descriptor, other)) {
+                const auto* peer = FindChange(batch, index);
+                if (!peer || peer->desired != change.desired ||
+                    other.appearancePath == descriptor.appearancePath) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+bool SameObservation(const LiveAssemblySnapshot& expected, const LiveAssemblySnapshot& actual)
+{
+    return expected.identity == actual.identity &&
+           expected.entityTemplate == actual.entityTemplate &&
+           expected.entityAppearance == actual.entityAppearance &&
+           std::ranges::equal(expected.components, actual.components,
+                              [](const auto& a, const auto& b) {
+                                  return a.ordinal == b.ordinal && a.ownership == b.ownership &&
+                                         a.descriptor == b.descriptor;
+                              });
+}
+
+std::optional<LiveAssemblySnapshot> DesiredSnapshot(const MaterialBatch& batch)
+{
+    auto expected = batch.baseline;
+    for (const auto& change : batch.changes) {
+        auto& mesh = expected.components[change.occurrence].descriptor.mesh;
+        if (!mesh) {
+            return {};
+        }
+
+        mesh->appearance = change.desired;
+    }
+
+    return expected;
+}
+
+bool IsRestorable(const MaterialBatch& batch, const LiveAssemblySnapshot& actual)
+{
+    if (actual.components.size() != batch.baseline.components.size()) {
+        return false;
+    }
+
+    auto expected = batch.baseline;
+    for (const auto& change : batch.changes) {
+        const auto& observed = actual.components[change.occurrence].descriptor.mesh;
+        auto& original = expected.components[change.occurrence].descriptor.mesh;
+        if (!observed || !original ||
+            (observed->appearance != original->appearance &&
+             observed->appearance != change.desired)) {
+            return false;
+        }
+        original->appearance = observed->appearance;
+    }
+
+    return SameObservation(expected, actual);
+}
+
+struct RefreshAccess {
+    RED4ext::Handle<IComponent> component;
+    RED4ext::CName* appearance;
+    RED4ext::CBaseFunction* method;
+    RED4ext::rtti::IType* boolean;
+};
+
+std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live, std::size_t index)
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return {};
+    }
+
+    const auto* entityType = Detail::CheckedClass<Entity>(*rtti);
+    auto* owner = Detail::CheckedEntity(live.owner, entityType);
+    auto* weapon = Detail::CheckedEntity(live.item, entityType);
+    if (!owner || !weapon || owner->status != RED4ext::EntityStatus::Attached ||
+        weapon->status != RED4ext::EntityStatus::Attached || index >= weapon->components.Size() ||
+        owner->entityID != live.snapshot.identity.owner ||
+        weapon->entityID != live.snapshot.identity.weapon) {
+        return {};
+    }
+
+    auto handle = weapon->components[static_cast<std::uint32_t>(index)];
+    auto* component = handle.GetPtr();
+    const auto* type = component ? component->GetType() : nullptr;
+    if (!type || component->owner != weapon || !component->isEnabled) {
+        return {};
+    }
+
+    const Detail::ComponentDescriptorReader reader(*rtti);
+    ComponentDescriptor descriptor;
+    if (!reader.IsValid() ||
+        !reader.Read(*component, descriptor, Detail::ComponentOwnerPolicy::ObserveLive) ||
+        descriptor != live.snapshot.components[index].descriptor) {
+        return {};
+    }
+
+    RED4ext::CName* appearance = nullptr;
+    if (type->IsA(reader.mesh) && type->GetSize() >= sizeof(MeshComponent)) {
+        appearance = &static_cast<MeshComponent&>(*component).meshAppearance;
+    } else if (type->IsA(reader.skinned) && type->GetSize() >= sizeof(SkinnedMeshComponent)) {
+        appearance = &static_cast<SkinnedMeshComponent&>(*component).meshAppearance;
+    }
+
+    // The existing Codeware dependency exposes this method (E09, E32, E36).
+    // No SDK offsets/function pointers from Codeware are imported.
+    auto* method = type->GetFunction("LoadAppearance");
+    auto* boolean = rtti->GetType("Bool");
+    if (!appearance || !method || method->flags.isStatic || method->params.Size() != 1 ||
+        !method->params[0] || method->params[0]->flags.isOut || !boolean ||
+        boolean->GetSize() != sizeof(bool) || method->params[0]->type != boolean ||
+        !method->returnType || method->returnType->type != boolean) {
+        return {};
+    }
+
+    return RefreshAccess{std::move(handle), appearance, method, boolean};
+}
+
+bool ReadObservation(const MaterialBatch& batch, const LifecycleToken& token,
+                     NativeLiveAssemblyRead& read, MaterialWriteResult& result)
+{
+    read = Detail::ReadNativeLiveAssembly(batch.baseline.identity.context, token);
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+        result.assemblyFailure = *failure;
+        result.status = failure->error == LiveAssemblyError::Cancelled
+                            ? Status::Cancelled
+                            : Status::AssemblyUnavailable;
+        return false;
+    }
+
+    return true;
+}
+
+MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken& token,
+                               bool restore)
+{
+    MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
+    try {
+        if (!ValidBatch(batch)) {
+            return result;
+        }
+
+        if (token.stop_requested()) {
+            result.status = Status::Cancelled;
+            return result;
+        }
+
+        NativeLiveAssemblyRead read{LiveAssemblyFailure{}};
+        if (!ReadObservation(batch, token, read, result)) {
+            return result;
+        }
+
+        auto& initial = std::get<NativeLiveAssembly>(read);
+        if (!(restore ? IsRestorable(batch, initial.snapshot)
+                      : SameObservation(batch.baseline, initial.snapshot))) {
+            result.status = Status::ObservationChanged;
+            return result;
+        }
+
+        // Preflight all methods and live owners before the first side effect.
+        for (const auto& change : batch.changes) {
+            if (!GetRefreshAccess(initial, change.occurrence)) {
+                result.status = Status::RefreshUnavailable;
+                return result;
+            }
+        }
+
+        auto expected = initial.snapshot;
+        for (const auto& change : batch.changes) {
+            if (token.stop_requested()) {
+                result.status = Status::Cancelled;
+                return result;
+            }
+
+            auto& current = std::get<NativeLiveAssembly>(read);
+            auto& mesh = expected.components[change.occurrence].descriptor.mesh;
+            const auto& original = batch.baseline.components[change.occurrence].descriptor.mesh;
+            if (!mesh || !original) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+
+            auto& appearance = mesh->appearance;
+            const auto desired = restore ? original->appearance : change.desired;
+            if (appearance == desired) {
+                continue;
+            }
+
+            const auto access = GetRefreshAccess(current, change.occurrence);
+            if (!access || token.stop_requested()) {
+                result.status =
+                    token.stop_requested() ? Status::Cancelled : Status::ObservationChanged;
+                return result;
+            }
+
+            // Prepare arguments before mutation. The retained owner/item are native-local.
+            bool force = true;
+            bool loaded = false;
+            RED4ext::StackArgs_t args;
+            args.emplace_back(access->boolean, &force);
+            ++result.attempted;
+            *access->appearance = desired;
+            if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method, &loaded,
+                                          args) ||
+                !loaded) {
+                result.status = Status::RefreshFailed;
+                return result;
+            }
+            ++result.refreshed;
+            appearance = desired;
+
+            // Reacquire the slot and compare every captured field after each refresh; never
+            // use the old component pointer across refresh or a later callback.
+            if (!ReadObservation(batch, token, read, result)) {
+                return result;
+            }
+
+            if (!SameObservation(expected, std::get<NativeLiveAssembly>(read).snapshot)) {
+                result.status = Status::VerificationFailed;
+                return result;
+            }
+        }
+
+        result.status = Status::Verified;
+    } catch (...) {
+        result.status = Status::UnexpectedException;
+    }
+
+    return result;
+}
+
+} // namespace
+
+MaterialWriteResult ApplyMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token)
+{
+    return WriteBatch(batch, token, false);
+}
+
+MaterialWriteResult RestoreMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token)
+{
+    return WriteBatch(batch, token, true);
+}
+
+MaterialWriteResult VerifyMaterialBatch(const MaterialBatch& batch, bool restored,
+                                        const LifecycleToken& token)
+{
+    MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
+    try {
+        if (!ValidBatch(batch)) {
+            return result;
+        }
+
+        if (token.stop_requested()) {
+            result.status = Status::Cancelled;
+            return result;
+        }
+
+        NativeLiveAssemblyRead read{LiveAssemblyFailure{}};
+        if (!ReadObservation(batch, token, read, result)) {
+            return result;
+        }
+
+        const auto expected = restored ? std::optional{batch.baseline} : DesiredSnapshot(batch);
+        result.status =
+            expected && SameObservation(*expected, std::get<NativeLiveAssembly>(read).snapshot)
+                ? Status::Verified
+                : Status::VerificationFailed;
+    } catch (...) {
+        result.status = Status::UnexpectedException;
+    }
+
+    return result;
+}
+
+} // namespace IronFixer
