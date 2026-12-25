@@ -1,0 +1,50 @@
+# Resolution paths and caching
+
+> **TODO: Align after implementation.** Proposed resolution and optimization policy, not an engine or public API contract.
+
+Resolve only what an operation lacks. Reuse valid knowledge and the engine's naturally assembled composition; reconcile only the differences. Prefer authoritative engine relationships over inferred selectors, baked hashes or maintained weapon registries.
+
+## Shortest viable paths
+
+| Required information | Preferred source |
+| --- | --- |
+| Actual visible appearance | Naturally assembled entity's provider/definition stamps and component descriptors. |
+| Installed logical composition | Owner-scoped `gameItemData` for the exact ItemID, independent of entity lookup. |
+| Available appearance candidates | Record appearance alias → unique factory match → `.app` definition headers. |
+| Exact authored descriptors | Known `AppearanceDefinitionKey` → cached value data or passive extraction of the requested definition. |
+| Reconciliation | Current assembly snapshot + desired descriptors; revalidate before applying compatible differences. |
+
+Use the most direct available entry point; these are not mandatory sequential stages. A live stamp may bypass an unresolved alias (P1). Explicit definition selection does not require resolving a native random selector or spawning a donor. Do not force extraction of unstamped logical parts solely to account for visual composition (Qc).
+
+Distinguish exact resolved definitions, candidate sets and unresolved results. Missing/ambiguous aliases, unavailable resources and transient failures are not proof that an appearance does not exist. Last-observed selections are observations, not cold selection rules. Preserve installed-part identity, provider provenance and component occurrence multiplicity.
+
+## Local prerequisites, not global lifecycle policy
+
+| Operation | Necessary condition |
+| --- | --- |
+| Record / factory discovery | Relevant engine data or valid cached values available. |
+| Native extraction | Verified resource access, execution context and dependent job ownership. |
+| Installed composition | Valid owner and exact ItemID. |
+| Reconciliation / application | Suitable, owner-matched and populated assembly; current operation validity. |
+| Pure-data comparison | Appropriate value data; no engine access. |
+| Native retirement | Dependent completion and verified release affinity. |
+
+IronFixer does not require a universal main-menu, inventory or gameplay state. Each native boundary checks its actual prerequisites and reports unavailable/deferred work as appropriate. Qc's menu-quiet gate was a diagnostic policy, not a universal extraction prerequisite; asynchronous native submission safety remains unresolved.
+
+## Initial optimization policy
+
+| Mechanism | Starting approach |
+| --- | --- |
+| Factory index | Lazily index relevant game-owned catalogue tables by scoped alias, preserving ambiguities. F inspected 436 rows across four tables; avoid scanning the whole weapon catalogue. Retain values, release native resources. |
+| Record metadata | Read on demand; introduce a TweakDBID-keyed value cache if repeated reads justify it. |
+| Authored descriptors | Reuse completed value sets keyed by `(ResourcePath, definition CName)`. Start without persistent caching if sufficient; add a bounded session-scoped cache when useful. |
+| In-flight coalescing | Add when overlapping requests justify it. Shared work remains valid while needed by any consumer; cancellation never bypasses safe retirement. |
+| Native residency | Retain only required flight backing initially; reuse within a provider flight as appropriate. Defer warm resource-token retention. |
+| Prefetch | Defer; allow explicit advance requests later based on consumer needs. |
+| Live assembly state | Reconcile relevant instantiated assemblies; do not introduce a fixed three-equipment-slot appearance cache. |
+
+Caches are optional stage-internal optimizations, not pipeline contracts. Keep cached knowledge separate from current assembly identity and consumer generation; scope values to valid game/resource data. Resource/data invalidation, bounds and eviction policies must be established before retaining knowledge beyond that scope. A superseded operation does not invalidate already complete, still-valid descriptor knowledge. Do not cache transient failures as permanent misses or retain engine handles in value caches.
+
+Measure the working end-to-end implementation before adding complexity: resolution latency, repeated native requests/extractions, cache memory and engine-thread workload. Keep diagnostics bounded and use the smallest useful optimization.
+
+Related: [threads](threads.md), [pipeline](pipeline.md), [weapon record relations](refs/weapon-record-relations.md), [appearance provider relations](refs/appearance-provider-relations.md), [entity assembly lifecycle](refs/entity-assembly-lifecycle.md).
