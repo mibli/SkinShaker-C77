@@ -58,6 +58,7 @@ struct TargetSelection {
     ItemIdentifier item;
     bool visual;
     std::stop_token token;
+    bool seeded = false;
 };
 
 /** Serialized consumer lifecycle. No SDK access, scheduling or engine state observation.
@@ -101,8 +102,11 @@ class LifecycleCoordinator {
     /** [VerifiedEngineContext] Inventory UI demand, independent of preview target lifetime. */
     [[nodiscard]] bool PreviewOpen() const noexcept
     {
-        return previewOpen;
+        return previewDemand.has_value();
     }
+
+    /** [VerifiedEngineContext] Separate relevance of open inventory demand. */
+    [[nodiscard]] std::optional<std::stop_token> PreviewDemandToken() const noexcept;
 
     /** [VerifiedEngineContext] Current exact logical selection and its relevance token. */
     [[nodiscard]] std::optional<TargetSelection> Target(TargetContext context) const noexcept;
@@ -128,7 +132,7 @@ class LifecycleCoordinator {
     std::optional<std::stop_source> session;
     bool playerAttached = false;
     bool sessionReady = false;
-    bool previewOpen = false;
+    std::optional<std::stop_source> previewDemand;
     std::array<Owner, 2> owners{};
 };
 

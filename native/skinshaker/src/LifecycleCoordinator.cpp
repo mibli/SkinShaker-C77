@@ -29,13 +29,25 @@ void LifecycleCoordinator::Close() noexcept
 
     playerAttached = false;
     sessionReady = false;
-    previewOpen = false;
+    if (previewDemand) {
+        previewDemand->request_stop();
+        previewDemand.reset();
+    }
 }
 
 std::optional<std::stop_token> LifecycleCoordinator::SessionToken() const noexcept
 {
     if (session) {
         return session->get_token();
+    }
+
+    return std::nullopt;
+}
+
+std::optional<std::stop_token> LifecycleCoordinator::PreviewDemandToken() const noexcept
+{
+    if (previewDemand) {
+        return previewDemand->get_token();
     }
 
     return std::nullopt;
@@ -48,7 +60,7 @@ std::optional<TargetSelection> LifecycleCoordinator::Target(TargetContext contex
     if (owner.selection) {
         const auto& selection = *owner.selection;
         return TargetSelection{owner.id, selection.item, selection.visual,
-                               selection.scope.get_token()};
+                               selection.scope.get_token(), !owner.slotObserved};
     }
 
     return std::nullopt;
@@ -96,21 +108,23 @@ bool LifecycleCoordinator::Apply(const EngineNotification& event)
         sessionReady = true;
         return true;
     case PreviewOpened:
-        if (previewOpen) {
+        if (previewDemand) {
             return false;
         }
 
-        previewOpen = true;
+        previewDemand.emplace();
         return true;
     case PreviewClosed:
-        if (!previewOpen) {
+        if (!previewDemand) {
             return false;
         }
 
-        previewOpen = false;
+        previewDemand->request_stop();
+        previewDemand.reset();
         return true;
     case PreviewBindingOpportunity:
-        return previewOpen && owners[static_cast<std::size_t>(TargetContext::Preview)].id == 0;
+        return previewDemand.has_value() &&
+               owners[static_cast<std::size_t>(TargetContext::Preview)].id == 0;
     default:
         return ApplyTarget(owners[static_cast<std::size_t>(event.context)], event);
     }
@@ -156,16 +170,18 @@ bool LifecycleCoordinator::ApplyTarget(Owner& owner, const EngineNotification& e
 
         owner.selection.emplace(Selection{event.item, false, {}});
         return true;
-    case SlotEquipped:
+    case SlotEquipped: {
+        const bool seeded = !owner.slotObserved;
         owner.slotObserved = true;
 
         if (matches && !owner.selection->visual) {
-            return false;
+            return seeded;
         }
 
         ResetSelection(owner);
         owner.selection.emplace(Selection{event.item, false, {}});
         return true;
+    }
     case SlotVisual:
         // A visual callback can establish the first observed selection. Once a slot
         // change was observed, never let a late visual callback resurrect an old item.

@@ -17,8 +17,10 @@ class EngineNotificationBridge {
     /** [VerifiedEngineContext] Drain a bounded notification batch and bind owners on demand.
      * Returns false while notifications remain queued, so the host can defer native requests.
      * Any ingress loss invalidates the coordinator and disables further session processing.
+     * Sets changed on accepted state transitions; caller retains it across partial batches.
      */
-    [[nodiscard]] bool Drain(LifecycleCoordinator& coordinator, spdlog::logger& logger);
+    [[nodiscard]] bool Drain(LifecycleCoordinator& coordinator, spdlog::logger& logger,
+                             bool& changed);
 
     /** [SerializedContextOwner] Stop ingress and invalidate all accepted lifecycle scopes. */
     void Close(LifecycleCoordinator& coordinator) noexcept;

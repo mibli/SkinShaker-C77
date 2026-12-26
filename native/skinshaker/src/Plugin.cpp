@@ -1,6 +1,7 @@
 #include "Diagnostics.hpp"
 #include "EngineNotificationBridge.hpp"
 #include "ExecutionHost.hpp"
+#include "ResolutionCoordinator.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -30,13 +31,16 @@ struct PluginState {
     explicit PluginState(const std::filesystem::path& logPath)
         : diagnostics(logPath),
           lifecycleLogger(diagnostics.CreateLogger("lifecycle", spdlog::level::info)),
-          notificationLogger(diagnostics.CreateLogger("notifications", spdlog::level::debug))
+          notificationLogger(diagnostics.CreateLogger("notifications", spdlog::level::debug)),
+          resolutionLogger(diagnostics.CreateLogger("resolution", spdlog::level::debug)),
+          resolution(flights->GetRequestFactory(), native.GetPoster(), resolutionLogger)
     {
     }
 
     SkinShaker::Diagnostics diagnostics;
     std::shared_ptr<spdlog::logger> lifecycleLogger;
     std::shared_ptr<spdlog::logger> notificationLogger;
+    std::shared_ptr<spdlog::logger> resolutionLogger;
     IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
     // Native flight retirement remains independent of session visibility.
@@ -44,6 +48,8 @@ struct PluginState {
         std::make_unique<IronFixer::NativeFlightRegistry>();
     SkinShaker::LifecycleCoordinator lifecycle;
     SkinShaker::EngineNotificationBridge notifications;
+    SkinShaker::ResolutionCoordinator resolution;
+    bool resolutionDirty = false;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -103,9 +109,14 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         const auto result = state.native.Pump(0);
 
         if (result.status == IronFixer::NativePumpStatus::Active) {
-            // Receive invalidations before running queued native work. No observations are
-            // scheduled by the coordinator; the existing worker stays idle.
-            if (state.notifications.Drain(state.lifecycle, *state.notificationLogger)) {
+            // Coalesce accepted changes until ingress is drained. No idle observation or
+            // resubmission; target/demand stop callbacks invalidate accepted requests immediately.
+            if (state.notifications.Drain(state.lifecycle, *state.notificationLogger,
+                                          state.resolutionDirty)) {
+                if (std::exchange(state.resolutionDirty, false)) {
+                    state.resolution.Synchronize(state.lifecycle, state.execution);
+                }
+
                 static_cast<void>(state.native.Pump(1));
             }
 
@@ -135,6 +146,7 @@ bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
         pluginState->notifications.Close(pluginState->lifecycle);
+        pluginState->resolution.Close();
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -184,6 +196,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->notifications.Close(state->lifecycle);
+                state->resolution.Close();
                 state->execution.RequestShutdown();
                 state->flights->CloseAdmission();
                 state->native.Close();
@@ -191,8 +204,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
-                    // diagnostic chain until process exit, never block or destroy in-flight
-                    // backing on an unverified thread. No flights are submitted by this iteration.
+                    // registry until process exit, never block or destroy in-flight
+                    // backing on an unverified thread.
                     state->lifecycleLogger->warn("Native context exited early; retaining "
                                                  "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
@@ -210,7 +223,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "scoped notifications enabled.");
+                                     "event-driven resolution enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

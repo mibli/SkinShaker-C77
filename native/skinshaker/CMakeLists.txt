@@ -24,6 +24,8 @@ add_library(SkinShaker SHARED
     src/RecordProbe.cpp
     src/EngineNotificationBridge.hpp
     src/EngineNotificationBridge.cpp
+    src/ResolutionCoordinator.hpp
+    src/ResolutionCoordinator.cpp
     src/MaterialApplicationProbe.hpp
     src/MaterialApplicationProbe.cpp
 )

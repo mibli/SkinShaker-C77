@@ -494,6 +494,18 @@ All seven successful installs (three into empty slots, four replacements inferre
 
 Session End 15:45:46.134, Begin epoch 3 at 15:45:46.355, new player binding and preview binding (same puppet ID 10117625 reused) followed. End 15:46:36.093, Pregame epoch 4, closed/drained 15:46:53.800 and normal shutdown. Production decision: retain scoped callbacks, use successful InstallItemPart with captured session/owner registration, omit unobserved PartAdded override and SwapItemPart probe. Cache invalidation is item-specific; live target relevance is independently scoped. No automatic observation loops; next verify notification-triggered resolution delivery and stale cancellation.
 
+<a id="native-event-resolution"></a>
+
+**Event-driven resolution integration, 2026-12-26 (user log `Pasted text(20261226-150738).txt`, 16:03–16:07).** Scoped lifecycle notifications drove LR ObservedOnly and preview AR record-to-catalogue requests, without periodic observations, resource package extraction or writes. Native thread 344, worker 388. User deliberately switched rapidly (including fists and duplicate weapons) and opened/closed inventory ten times. Epochs 2 and 3 reached Ready; no request before Ready, for closed preview demand, or after End.
+
+| Route | Requests | Resolved | Identity discarded | Median successful elapsed time |
+| --- | ---: | ---: | ---: | ---: |
+| World LR | 28 | 22 | 6 | 17 ms |
+| Preview LR | 33 | 32 | 1 | 17 ms |
+| Preview AR | 33 | 33 | 0 | 100 ms |
+
+All 94 requests had logged outcomes, no ingress loss or pipeline failure. Three additions and five removals (five modification batches) were followed by fresh world/preview resolution for root 198356331133/2266306874. Mesh counts changed from 22/34 through 21/33, 19/31, 19/31, 16/28 to 11/23; counts alone do not prove complete assembly or exact composition. The seven mismatches shared the same requested record/seed/counter (109910532230/3665062134/18450); observed identities were not logged, and prior LR reported structure 1 versus current slot notifications 0. This is a hypothesis, not proof of normalization or a current native discrepancy. Four world results for 114125024658 had 11 components/zero meshes; visual hints do not establish completeness. Deliberate fast switches and multiple copies limit attribution. Keep strict equality, log expected and observed identity fields on mismatch, do not introduce retry or per-record exceptions. No superseded/cancelled deliveries captured; cancellation under genuinely pending work remains open. Ordinary exit drained at 16:07:33.812, shutdown 16:07:36.097. Repeated AR requests (14 for the same record) identify a possible cache opportunity, not a requirement.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

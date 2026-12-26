@@ -129,21 +129,33 @@ TEST(LifecycleCoordinatorTest, PreviewVisibilityDoesNotInvalidateRetainedAssembl
     ASSERT_TRUE(coordinator.Apply(Event(OwnerBound)));
     ASSERT_TRUE(coordinator.Apply(Event(SlotVisual)));
     ASSERT_TRUE(coordinator.Apply(Event(PreviewOpened)));
+    const auto demandScope = coordinator.PreviewDemandToken();
+    ASSERT_TRUE(demandScope);
+    const auto demand = demandScope.value_or(std::stop_token{});
     EXPECT_TRUE(coordinator.Apply(Event(PreviewBindingOpportunity)));
     ASSERT_TRUE(coordinator.Apply(Event(OwnerBound, 1, Preview, 2, 43)));
     EXPECT_FALSE(coordinator.Apply(Event(PreviewBindingOpportunity)));
     ASSERT_TRUE(coordinator.Apply(Event(SlotSeeded, 1, Preview, 2, 43, previewMilitary)));
     const auto preview = Selected(coordinator, Preview).token;
+    EXPECT_TRUE(Selected(coordinator, Preview).seeded);
     const auto world = Selected(coordinator, World).token;
 
     EXPECT_TRUE(coordinator.Apply(Event(PreviewClosed)));
     EXPECT_FALSE(coordinator.PreviewOpen());
+    EXPECT_TRUE(demand.stop_requested());
+    EXPECT_FALSE(coordinator.PreviewDemandToken());
     EXPECT_FALSE(preview.stop_requested());
     EXPECT_FALSE(world.stop_requested());
     EXPECT_TRUE(coordinator.Apply(Event(PreviewOpened)));
+    const auto reopenedScope = coordinator.PreviewDemandToken();
+    ASSERT_TRUE(reopenedScope);
+    const auto reopened = reopenedScope.value_or(std::stop_token{});
+    EXPECT_FALSE(reopened.stop_requested());
+    EXPECT_NE(reopened, demand);
     EXPECT_EQ(Selected(coordinator, Preview).item, previewMilitary);
     EXPECT_FALSE(Selected(coordinator, Preview).visual);
     EXPECT_TRUE(coordinator.Apply(Event(SlotVisual, 1, Preview, 2, 43, previewMilitary)));
+    EXPECT_FALSE(Selected(coordinator, Preview).seeded);
     EXPECT_FALSE(coordinator.Apply(Event(SlotUnequipped, 1, Preview, 2, 43, military)));
     EXPECT_FALSE(preview.stop_requested());
 }

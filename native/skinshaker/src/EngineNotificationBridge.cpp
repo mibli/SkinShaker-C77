@@ -243,13 +243,15 @@ bool EngineNotificationBridge::Register()
     return true;
 }
 
-bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::logger& logger)
+bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::logger& logger,
+                                     bool& changed)
 {
     auto& queue = Queue();
 
     if (queue.failure.load() != IngressFailure::None) {
         if (queue.accepting.exchange(false)) {
             coordinator.Close();
+            changed = true;
             LogIngressFailure(queue.failure.load(), queue.events.size(), logger);
         }
 
@@ -305,6 +307,7 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
             continue;
         }
 
+        changed = true;
         LogTransition(raw, *event, coordinator, logger);
 
         if (event->kind == PlayerAttached || event->kind == SessionReady) {
@@ -317,6 +320,7 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
     if (queue.failure.load() != IngressFailure::None) {
         // Discard the remainder and close before permitting any further native work.
         coordinator.Close();
+        changed = true;
         queue.accepting.store(false);
         LogIngressFailure(queue.failure.load(), queue.events.size(), logger);
         return true;
