@@ -1,5 +1,5 @@
 #include "Diagnostics.hpp"
-#include "EngineNotificationProbe.hpp"
+#include "EngineNotificationBridge.hpp"
 #include "ExecutionHost.hpp"
 
 #include <exception>
@@ -30,20 +30,20 @@ struct PluginState {
     explicit PluginState(const std::filesystem::path& logPath)
         : diagnostics(logPath),
           lifecycleLogger(diagnostics.CreateLogger("lifecycle", spdlog::level::info)),
-          probeLogger(diagnostics.CreateLogger("ironfixer", spdlog::level::info))
+          notificationLogger(diagnostics.CreateLogger("notifications", spdlog::level::debug))
     {
     }
 
     SkinShaker::Diagnostics diagnostics;
     std::shared_ptr<spdlog::logger> lifecycleLogger;
-    std::shared_ptr<spdlog::logger> probeLogger;
+    std::shared_ptr<spdlog::logger> notificationLogger;
     IronFixer::NativeExecutionBoundary native;
     SkinShaker::ExecutionHost execution;
-    // The registered flight boundary stays available; MB only admits resource-only catalogue
-    // flights.
+    // Native flight retirement remains independent of session visibility.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
-    SkinShaker::EngineNotificationProbe engineNotificationProbe;
+    SkinShaker::LifecycleCoordinator lifecycle;
+    SkinShaker::EngineNotificationBridge notifications;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -80,11 +80,11 @@ bool OnRunning(RED4ext::CGameApplication*)
     try {
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
-        if (state.flights->Activate()) {
-            state.engineNotificationProbe.Start(state.native.GetPoster(), state.probeLogger);
+        if (!state.flights->Activate()) {
+            state.lifecycleLogger->warn("Native flight context activation failed.");
         }
     } catch (const std::exception& error) {
-        state.probeLogger->error("Engine notification probe start failed: {}", error.what());
+        state.lifecycleLogger->error("Native context activation failed: {}", error.what());
     }
 
     return true;
@@ -100,16 +100,16 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 
     try {
         // A count budget limits work per callback, not the latency of a native call itself.
-        const auto result = state.native.Pump(1);
+        const auto result = state.native.Pump(0);
 
         if (result.status == IronFixer::NativePumpStatus::Active) {
-            const auto progress = state.flights->Poll(1);
-            if (progress.retired) {
-                state.probeLogger->debug("[Temporary] [EN] retired={}; pending={}",
-                                         progress.retired, progress.pending);
+            // Receive invalidations before running queued native work. No observations are
+            // scheduled by the coordinator; the existing worker stays idle.
+            if (state.notifications.Drain(state.lifecycle, *state.notificationLogger)) {
+                static_cast<void>(state.native.Pump(1));
             }
 
-            state.engineNotificationProbe.Update(state.execution);
+            static_cast<void>(state.flights->Poll(1));
         }
 
         if (!state.updateObserved) {
@@ -134,7 +134,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
-        pluginState->engineNotificationProbe.Close();
+        pluginState->notifications.Close(pluginState->lifecycle);
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -170,7 +170,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 /**
  * [RED4ext lifecycle] Initializes diagnostics and the domain worker, and registers the one-shot
  * native execution context. On unload, cancels the value-operation host, closes native admission
- * and joins the worker before draining diagnostics. Pending probe tokens have a temporary
+ * and joins the worker before draining diagnostics. Pending native backing has a temporary
  * process-exit fallback; this is not a general native-job shutdown protocol.
  * Returns false on initialization failure.
  */
@@ -183,8 +183,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
             std::unique_ptr<PluginState> state(std::exchange(pluginState, nullptr));
 
             if (state) {
+                state->notifications.Close(state->lifecycle);
                 state->execution.RequestShutdown();
-                state->engineNotificationProbe.Close();
                 state->flights->CloseAdmission();
                 state->native.Close();
                 state->execution.Join();
@@ -192,10 +192,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
                     // diagnostic chain until process exit, never block or destroy in-flight
-                    // backing on an unverified thread. EN does not submit resource flights.
-                    state->lifecycleLogger->warn(
-                        "Engine notification probe exited early; retaining "
-                        "undrained backing until process exit.");
+                    // backing on an unverified thread. No flights are submitted by this iteration.
+                    state->lifecycleLogger->warn("Native context exited early; retaining "
+                                                 "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
                 }
                 state->lifecycleLogger->info("SkinShaker native shutting down.");
@@ -211,7 +210,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "engine notification probe enabled.");
+                                     "scoped notifications enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{
@@ -222,8 +221,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 "Could not register the native execution context's Running callbacks.");
         }
 
-        if (!SkinShaker::EngineNotificationProbe::Register()) {
-            throw std::runtime_error("Could not register the EN native ingress.");
+        if (!SkinShaker::EngineNotificationBridge::Register()) {
+            throw std::runtime_error("Could not register the SkinShaker notification ingress.");
         }
 
         pluginState = state.release();

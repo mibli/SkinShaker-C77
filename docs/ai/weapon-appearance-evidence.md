@@ -477,6 +477,23 @@ Military preview 10116749 (57 components/26 meshes) persisted across inventory c
 
 **Cost and production direction:** user reported occasional stutter during loading/new-area streaming, not on reload; causation unmeasured. The diagnostic collected 268 entity lifecycle receipts (excluding registration acknowledgements), 118 inspections, 191 LA outcomes (102 success/89 unavailable), and 24 IC reads; many redundant snapshots of unchanged targets. Global weapon callbacks and diagnostic native reads are plausible overhead, while logging already uses an asynchronous sink. End-to-end elapsedUs includes scheduling, not native execution duration. Owner agreed to omit a dedicated ENb performance probe: replace the temporary global observer with the minimum scoped callback set when assembling the real consumer. Callbacks communicate session/target/composition changes, not engine-thread permission; retain the verified native execution boundary and cancellation scopes. No observation worker, periodic scanning, generic menu-triggered reconciliation, or global entity lifecycle subscriptions in the proposed production path. Targeted reassembly, exact part-addition delivery and direct loading notifications remain conditional follow-ups; no new API or readiness guarantee established here.
 
+<a id="native-en-scoped"></a>
+
+**EN scoped coordinator / part notification follow-up, 2026-12-26.** Initial reduced-subscription run (15:23–15:28) confirmed pregame, session Begin/Ready, owner binding, world/preview slot events and five accepted removals during user-confirmed interleaved installations. Ingress disabled at 15:25:58.010 with no reason distinction (producer try-lock and queue overflow shared a loss flag). Contention was suspected, not proven.
+
+Second run (`Pasted text(20261226-144710).txt`, 15:42–15:46) used short mutex-protected value ingress, separate overflow/protocol failure reasons, raw inventory callbacks before coordinator filtering and passive post-hooks for InstallItemPart/SwapItemPart. No appearance or inventory mutation by the mod.
+
+| Receipt | Epoch 2 | Epoch 3 (save reload) |
+| --- | ---: | ---: |
+| Successful InstallItemPart | 5 | 2 |
+| Raw / accepted PartRemoved | 5 / 5 | 2 / 2 |
+| Raw PartAdded / SwapItemPart | 0 / 0 | 0 / 0 |
+| Reported ingress loss | 0 | 0 |
+
+All seven successful installs (three into empty slots, four replacements inferred from the matching removed part) accompanied world and preview re-equip/visual notifications for the same contextual root items. At 15:44:41.349 InstallItemPart reported slot 91724734610, new part record 157326925346/seed 4291459264/counter 12313; removal reported prior part 158796802019/3858403386/6047, on root 198356331133/2266306874. Both contexts emitted visual notifications by 15:44:41.449. The same relation recurred after save reload. Drain timestamps establish observation order, not callback execution duration or renderer readiness. These tests support successful InstallItemPart as an addition/replacement hint and the existing removal callback as removal hint, not a guarantee of other paths or future engine versions.
+
+Session End 15:45:46.134, Begin epoch 3 at 15:45:46.355, new player binding and preview binding (same puppet ID 10117625 reused) followed. End 15:46:36.093, Pregame epoch 4, closed/drained 15:46:53.800 and normal shutdown. Production decision: retain scoped callbacks, use successful InstallItemPart with captured session/owner registration, omit unobserved PartAdded override and SwapItemPart probe. Cache invalidation is item-specific; live target relevance is independently scoped. No automatic observation loops; next verify notification-triggered resolution delivery and stale cancellation.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

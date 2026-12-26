@@ -23,7 +23,7 @@ native-package: native
 	$(CMAKE) --install "$(NATIVE_BUILD_DIR)" --prefix "$(abspath $(NATIVE_STAGE_DIR))"
 	mkdir -p dist
 	rm -f "$(NATIVE_ZIP)"
-	(cd "$(NATIVE_STAGE_DIR)" && zip -r "$(NATIVE_ZIP)" red4ext)
+	(cd "$(NATIVE_STAGE_DIR)" && zip -r "$(NATIVE_ZIP)" red4ext r6)
 
 HOST_TEST_BUILD_DIR ?= build/host-tests
 CTEST ?= ctest

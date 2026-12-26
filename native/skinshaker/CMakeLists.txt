@@ -1,4 +1,9 @@
-add_library(SkinShakerExecution STATIC src/ExecutionHost.hpp src/ExecutionHost.cpp)
+add_library(SkinShakerExecution STATIC
+    src/ExecutionHost.hpp
+    src/ExecutionHost.cpp
+    src/LifecycleCoordinator.hpp
+    src/LifecycleCoordinator.cpp
+)
 target_include_directories(SkinShakerExecution PUBLIC src)
 target_link_libraries(SkinShakerExecution PUBLIC IronFixer)
 skinshaker_enable_warnings(SkinShakerExecution)
@@ -17,8 +22,8 @@ add_library(SkinShaker SHARED
     src/Plugin.cpp
     src/RecordProbe.hpp
     src/RecordProbe.cpp
-    src/EngineNotificationProbe.hpp
-    src/EngineNotificationProbe.cpp
+    src/EngineNotificationBridge.hpp
+    src/EngineNotificationBridge.cpp
     src/MaterialApplicationProbe.hpp
     src/MaterialApplicationProbe.cpp
 )
@@ -41,4 +46,8 @@ install(FILES "${spdlog_SOURCE_DIR}/include/spdlog/fmt/bundled/fmt.license.rst"
 install(FILES "${red4ext_sdk_SOURCE_DIR}/LICENSE.md"
     DESTINATION red4ext/plugins/SkinShaker/licenses
     RENAME RED4ext.SDK-LICENSE.md
+)
+
+install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/core/EngineNotifications.reds"
+    DESTINATION r6/scripts/skinshaker/core
 )

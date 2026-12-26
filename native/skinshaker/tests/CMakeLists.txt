@@ -1,4 +1,4 @@
-add_executable(SkinShakerTests ExecutionHostTests.cpp)
+add_executable(SkinShakerTests ExecutionHostTests.cpp LifecycleCoordinatorTests.cpp)
 target_link_libraries(SkinShakerTests PRIVATE SkinShakerExecution GTest::gtest_main)
 skinshaker_enable_warnings(SkinShakerTests)
 
