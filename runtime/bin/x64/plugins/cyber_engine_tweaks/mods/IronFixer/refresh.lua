@@ -329,9 +329,7 @@ end
 -- an action; the caller checks menu, item identity and preference before
 -- executing the action. Never perform equipment operations here.
 --
--- XXX: THIS IS HILLARIOUS, I told ChatGPT that I didn't want to waste resources
---      on timers... so it invented it's own frame-based timer on callbacks 
---      XDDDDDDDDDDDD
+-- // XXX: The following is an anti pattern :p
 function Refresh.advance(job, step, current, left)
     job.age = job.age + step
     if job.stage == "holstering" then
