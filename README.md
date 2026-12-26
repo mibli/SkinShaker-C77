@@ -1,5 +1,5 @@
 # obs-control
-Python 3.11+ and websockets. Native OBS WebSocket v5, no MQTT; built-in local Unix socket. Uses your existing obs-osd executable unchanged. Linux only for interactive stdin and X11 OSD.
+Python 3.11+, websockets and PyYAML. Native OBS WebSocket v5, no MQTT; built-in local Unix socket. Uses your existing obs-osd executable unchanged. Linux only for interactive stdin and X11 OSD.
 
 ## Run locally
 Enable OBS Tools > WebSocket Server Settings, port 4455. Keep authentication enabled.
@@ -7,24 +7,24 @@ Enable OBS Tools > WebSocket Server Settings, port 4455. Keep authentication ena
     python -m venv .venv
     .venv/bin/pip install -r requirements.txt
     read -rsp 'OBS WebSocket password: ' OBS_PASSWORD; export OBS_PASSWORD; echo
-    .venv/bin/python controller.py --config config.toml --interactive --no-osd
+    .venv/bin/python controller.py --config config.yaml --interactive --no-osd
 
-Use `scenes`, `inputs`, `items Game` to discover exact names and edit config.toml. Restart without --no-osd to enable the overlay. Set binary and args to match your local OSD. Commands: help, state, i/g/b/o, scene NAME, mic on/off/toggle, cam on/off/toggle, stream start CONFIRM, stream stop CONFIRM, quit. The last two really control your broadcast. Do not test them against a live stream unless intended. EOF also exits. No actions are issued automatically on connect/reconnect. Optional per-scene microphone mode can issue mute changes on later scene switches.
+Use `scenes`, `inputs`, `items Game` to discover exact names and edit config.yaml. Restart without --no-osd to enable the overlay. Set binary and args to match your local OSD. Commands: help, state, i/g/b/o, scene NAME, mic on/off/toggle, cam on/off/toggle, stream start CONFIRM, stream stop CONFIRM, quit. The last two really control your broadcast. Do not test them against a live stream unless intended. EOF also exits. No actions are issued automatically on connect/reconnect. Optional per-scene microphone mode can issue mute changes on later scene switches.
 
-Camera discovery follows the current program scene, including nested scenes and groups. No camera.scene setting is needed. The OSD indicates enabled camera references whose ancestors are enabled; absent sources display 0. This is not a guarantee of actual on-air pixels. With camera.persistent=true, explicit cam on/off/toggle commands update existing camera references in all four configured scenes plus the current scene; shared references are deduplicated. No items are created and no parent is enabled. Manual OBS visibility edits remain local, and nothing is automatically synchronized on connection or scene changes. Enabling all existing references may enable a camera previously deliberately disabled in another scene; disable persistent mode if that is undesirable. Toggle requires a reference in the current scene. Microphone state combines input mute with scene membership/enabled ancestry or global audio input membership. microphone.persistent=true leaves OBS global mute semantics untouched; false remembers and restores mute preferences for visited scenes during the connection (may automatically unmute on return to a scene). Unmapped scenes or RPC failures hide the OSD rather than publishing a false state. Terminal state remains available. State is refreshed on relevant events and every 3 seconds as a fallback; separate requests are not a transactional snapshot. OSD is started only after valid state, restarted on subsequent refresh if it exits, terminated on disconnect. The runtime file is atomically replaced and removed on disconnect. Run only one instance per session; stop the service before interactive testing.
+Camera discovery follows the current program scene, including nested scenes and groups. No camera.scene setting is needed. The OSD indicates enabled camera references whose ancestors are enabled; absent sources display 0. This is not a guarantee of actual on-air pixels. With `cam.persistent: true`, explicit cam on/off/toggle commands update existing camera references in all configured scenes plus the current scene; shared references are deduplicated. No items are created and no parent is enabled. Manual OBS visibility edits remain local, and nothing is automatically synchronized on connection or scene changes. Enabling all existing references may enable a camera previously deliberately disabled in another scene; disable persistent mode if that is undesirable. Toggle requires a reference in the current scene. Microphone state combines input mute with scene membership/enabled ancestry or global audio input membership. `mic.persistent: true` leaves OBS global mute semantics untouched; false remembers and restores mute preferences for visited scenes during the connection (may automatically unmute on return to a scene). Unmapped scenes or RPC failures hide the OSD rather than publishing a false state. Terminal state remains available. State is refreshed on relevant events and every 3 seconds as a fallback; separate requests are not a transactional snapshot. OSD is started only after valid state, restarted on subsequent refresh if it exits, terminated on disconnect. The runtime file is atomically replaced and removed on disconnect. Run only one instance per session; stop the service before interactive testing.
 
 ## Install user service
 
     mkdir -p ~/.local/share/obs-control ~/.config/obs-control ~/.config/systemd/user
     cp -r controller.py obs_control requirements.txt ~/.local/share/obs-control/
     make install
-    cp config.toml ~/.config/obs-control/
+    cp config.yaml ~/.config/obs-control/
     cp obs-control.service ~/.config/systemd/user/
     python -m venv ~/.local/share/obs-control/.venv
     ~/.local/share/obs-control/.venv/bin/pip install -r requirements.txt
     install -m 600 /dev/null ~/.config/obs-control/credentials.env
 
-Edit credentials.env to contain OBS_PASSWORD='your password' (systemd EnvironmentFile syntax). Do not commit it. Edit config.toml. Then:
+Edit credentials.env to contain OBS_PASSWORD='your password' (systemd EnvironmentFile syntax). Do not commit it. Edit config.yaml. Then:
 
     systemctl --user daemon-reload
     systemctl --user import-environment DISPLAY
@@ -43,7 +43,7 @@ Do not enable a second OSD service. The controller owns its subprocess. Stop con
 Mock OBS WebSocket handshake, snapshot, scene command, event notification; dummy OSD subprocess and state-file lifecycle. No live OBS or X11 integration test. Authentication, real OBS requests, reconnection and session environment need local validation.
 
 ## i3 shortcuts (v4)
-Keep your existing config.toml and credentials. Replace controller.py and install obsctl:
+Keep your existing config.yaml and credentials. Replace controller.py and install obsctl:
 
     cp -r controller.py obs_control ~/.local/share/obs-control/
     make install
@@ -63,8 +63,8 @@ Build and install with `make -C utils/obskeypad install`. Set
 and `obskeypad --mode`. Select `obskeypad --mode custom` once if needed.
 Mode changes may persist. The controller only sends LED colours.
 
-Copy the [keypad] section from config.toml into the active config and set
-`enabled = true`. Use `--no-keypad` to bypass it for a session.
+Copy the `keypad:` section from config.yaml into the active config and set
+`enabled: true`. Use `--no-keypad` to bypass it for a session.
 The OSD and keypad work independently. Defaults in physical order:
 
 | Left | Centre left | Centre right | Right |
@@ -79,18 +79,18 @@ and dark when absent. Live is red while streaming and has no button action.
 Unused keys are dark. OBS disconnect and normal shutdown clear the pad.
 
 Reorder the 12 layout entries to move buttons and their colours together.
-Use `-` for unused positions. The 12 Linux keycodes stay in physical order.
+Use `null` for unused positions. The 12 Linux keycodes stay in physical order.
 These defaults assume the factory numpad layout. Verify the input path
 and codes using `utils/obskeypad/watch.sh` (Bash and Perl) before use.
 The reader does not grab keys, so they also reach the focused application.
-Set `keycodes = []` for LEDs only.
+Set `keycodes: []` for LEDs only.
 
 ### Hold to start or stop streaming
 
-In `[keypad]`, assign one layout entry to `stream_toggle` and set
-`stream_toggle_hold = 2.0` (seconds). The sample uses the rightmost key
+Assign one layout entry to `broadcast`. Set the duration in seconds with
+`broadcast: {action: stream, hold: 2}` at the top level. The sample uses the rightmost key
 of the middle row (index 7, KP+, Linux code 78). Verify this keycode before
-enabling the button. Omitting the duration or setting it to zero disables
+enabling the button. The default is two seconds. Setting it to zero disables
 the action. The separate `live` indicator remains read-only.
 
 The button is purple at rest and amber during a hold. Once the timer
@@ -99,3 +99,66 @@ hold starts an inactive stream or stops an active one, without another
 prompt. Release early to cancel. Release before another hold can fire.
 A disconnect, dropped input events or a detected stream state change
 cancels the hold. Terminal and IPC commands still require CONFIRM.
+
+## Declarative YAML configuration
+
+Install the dependencies from requirements.txt and run
+`python controller.py --config config.yaml`. The user service reads
+`~/.config/obs-control/config.yaml`. An explicit `--config` also accepts .yml.
+
+When upgrading, copy [config.yaml](config.yaml) to that location and transfer
+your scene names, sources, and device settings. Keep credentials.env unchanged.
+Install the updated requirements in the service virtual environment before restarting.
+
+The sample [config.yaml](config.yaml) keeps the keypad disabled until you
+set `enabled: true`. Including a keypad section without an enabled flag
+enables it. Use `keycodes: []` for LED feedback only.
+
+These two scene declarations resolve to the same objects.
+
+```yaml
+obs:
+  scenes: {intro: Intro, game: Game}
+```
+
+```yaml
+intro: {name: Intro}
+game: {name: Game}
+scenes: [intro, game]
+```
+
+Named declarations accumulate in this order, independent of file order.
+Built-ins come first, then OBS declarations, top-level scenes, the optional
+actions mapping and finally individual top-level IDs. Nested mappings merge,
+while a later scalar or list replaces an earlier one. References may point
+forward. Duplicate YAML keys and YAML aliases are rejected. Use IDs for reuse.
+
+The built-in mic and cam sources default to Mic/Aux and Camera. Set their
+name and persistent properties directly, or reference your own declarations
+with `obs.microphone` and `obs.camera`. The IDs intro, game, brb and outro
+supply the I/G/B/O shortcuts and OSD codes. Additional scenes work on the pad.
+Use `code: G` on a differently named scene to assign a legacy code.
+
+```yaml
+theme:
+  accent: '#55ff88'
+  pressed: '#ffffff'
+  studio: {extends: toggle, active: accent}
+mic: {theme: studio}
+broadcast: {action: stream, hold: 3}
+live: {indicator: stream}
+keypad:
+  layout:
+    - [mic, {ref: mic, active: '#00ffff'}, cam, null]
+    - [live, broadcast, null, null]
+    - [null, null, null, null]
+```
+
+Quote hex colours. Named palettes can extend scene, toggle, stream or another
+palette. A button can override active, inactive, unavailable, error, pressed,
+holding or idle colours. A null colour turns that state dark. Each layout ID
+shares a resolved Action object. Inline overrides apply at that position only.
+A null position is unused. Indicators never dispatch commands. The stream
+action defaults to a two-second hold, with zero disabling it. Only one stream
+hold button is supported. Volume, shell commands and soundboard actions are
+outside the current set of operations.

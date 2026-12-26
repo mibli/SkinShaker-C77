@@ -2,7 +2,6 @@
 import asyncio
 import fcntl
 import logging
-import math
 import os
 import struct
 from pathlib import Path
@@ -11,34 +10,34 @@ LOG = logging.getLogger('obs-control')
 EVENT = struct.Struct('@llHHi')  # Linux input_event
 OFF = '000000'
 DARK = (OFF,) * 12
-ACTIONS = {'I': 'i', 'G': 'g', 'B': 'b', 'O': 'o',
-           'mic': 'mic toggle', 'cam': 'cam toggle'}
 
 
-def indicator(present, enabled):
-    if enabled is None:
-        return 'ff9900'
-    if not present:
+def binding_color(item, state, pressed=False):
+    if item is None or state is None:
         return OFF
-    return '00ff40' if enabled else 'ff0000'
-
-
-def frame(state, layout):
-    if state is None:
-        return DARK
-    colors = {code: '00cfff' if state.code == code else '000022' for code in 'IGBO'}
-    colors.update(mic=indicator(state.mic_present, state.mic),
-                  cam=indicator(state.camera_present, state.camera),
-                  live='ff0000' if state.live else OFF)
-    return tuple(colors.get(key, OFF) for key in layout)
+    if pressed and 'pressed' in item.colors:
+        return item.colors['pressed']
+    if item.kind == 'stream':
+        if not item.indicator:
+            return OFF
+        active = state.live
+    elif item.kind == 'scene':
+        active = state.scene == item.name
+    else:
+        active = state.mic if item.kind == 'mic' else state.camera
+        present = state.mic_present if item.kind == 'mic' else state.camera_present
+        if active is None:
+            return item.colors['error']
+        if not present:
+            return item.colors['unavailable']
+    return item.colors['active' if active else 'inactive']
 
 
 class Keypad:
     def __init__(self, cfg):
         self.binary = os.path.expanduser(cfg['binary'])
         self.layout = cfg['layout']
-        if len(self.layout) != 12 or set(self.layout) - ACTIONS.keys() - {'live', 'stream_toggle', '-'}:
-            raise ValueError('keypad.layout needs 12 entries from I G B O mic cam live stream_toggle -')
+        self.down = set()
         self.path = Path(cfg.get('input', '/dev/input/event-k12-main'))
         if not self.path.match('/dev/input/event-k12-*'):
             raise ValueError('Use a /dev/input/event-k12-* input')
@@ -46,13 +45,15 @@ class Keypad:
         if codes and (len(codes) != 12 or len(set(codes)) != 12 or
                       any(type(c) is not int or not 0 < c <= 0x2ff for c in codes)):
             raise ValueError('keypad.keycodes needs 12 distinct positive Linux key codes')
-        self.commands = {c: ACTIONS[key] for c, key in zip(codes, self.layout) if key in ACTIONS}
-        self.seconds = cfg.get('stream_toggle_hold', 0)
-        if (type(self.seconds) not in (int, float) or not math.isfinite(self.seconds)
-                or self.seconds < 0 or self.layout.count('stream_toggle') > 1):
-            raise ValueError('Use one stream_toggle and a finite nonnegative stream_toggle_hold in seconds')
-        self.button = self.layout.index('stream_toggle') if (
-            self.seconds and codes and 'stream_toggle' in self.layout) else None
+        self.codes = codes
+        self.commands = {c: item.command for c, item in zip(codes, self.layout)
+                         if item and item.command}
+        buttons = [i for i, item in enumerate(self.layout)
+                   if item and item.kind == 'stream' and not item.indicator and item.hold]
+        if len(buttons) > 1:
+            raise ValueError('Only one stream hold button is supported')
+        self.button = buttons[0] if codes and buttons else None
+        self.seconds = self.layout[self.button].hold if self.button is not None else 0
         self.stream_code = codes[self.button] if self.button is not None else None
         self.hold = None
         self.stream_down = False
@@ -64,14 +65,18 @@ class Keypad:
 
     def update(self, state):
         self.state = state
+        if state is None:
+            self.down.clear()
         if state is None or (self.hold and state.live != self.held_live):
             self.cancel_hold()
         self.render()
 
     def render(self):
-        colors = list(frame(self.state, self.layout))
+        colors = [binding_color(item, self.state, i in self.down)
+                  for i, item in enumerate(self.layout)]
         if self.state and self.button is not None:
-            colors[self.button] = 'ff9900' if self.hold else '300050'
+            palette = self.layout[self.button].colors
+            colors[self.button] = palette['holding'] if self.hold else palette.get('idle', OFF)
         self.desired = tuple(colors)
         self.changed.set()
 
@@ -137,7 +142,16 @@ class Keypad:
 
     async def handle(self, controller, event, device=None):
         _, _, kind, code, value = EVENT.unpack(event)
+        if kind == 1 and code in self.codes and value in (0, 1):
+            index = self.codes.index(code)
+            if value:
+                self.down.add(index)
+            else:
+                self.down.discard(index)
+            self.render()
         if kind == 0 and code == 3:  # SYN_DROPPED
+            self.down.clear()
+            self.render()
             self.cancel_hold()
             return
         if kind == 1 and code == self.stream_code:
@@ -188,5 +202,7 @@ class Keypad:
                             await self.handle(controller, data[i:i+EVENT.size], device)
             except OSError as exc:
                 self.cancel_hold()
+                self.down.clear()
+                self.render()
                 LOG.warning('Keypad input unavailable: %s', exc)
                 await asyncio.sleep(3)

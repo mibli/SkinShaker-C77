@@ -1,0 +1,25 @@
+obs:
+  scenes:
+    intro: (Desktop) RS Intro
+    game: (Desktop) RS Game
+    brb: (Desktop) RS BRB
+    outro: (Desktop) RS Outro
+
+mic: {name: Mic/Aux, persistent: true}
+cam: {name: Camera, persistent: true}
+
+theme:
+  pressed: '#ffffff'
+  scene: {active: '#00cfff', inactive: '#000022'}
+
+broadcast: {action: stream, hold: 2}
+live: {indicator: stream}
+
+keypad:
+  enabled: false
+  layout:
+    - [intro, game, brb, outro]
+    - [mic, cam, live, broadcast]
+    - [null, null, null, null]
+
+osd: {enabled: true}

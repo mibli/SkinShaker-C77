@@ -151,6 +151,8 @@ class Controller:
             if obs is None:
                 raise RPCError('OBS offline')
             if cmd in ('i','g','b','o') and not arg:
+                if cmd.upper() not in self.cfg['scenes']:
+                    raise RPCError(f'No scene configured for {cmd}')
                 await obs.call('SetCurrentProgramScene', sceneName=self.cfg['scenes'][cmd.upper()])
             elif cmd == 'scene' and arg:
                 await obs.call('SetCurrentProgramScene', sceneName=arg)

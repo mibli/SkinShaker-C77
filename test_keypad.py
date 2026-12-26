@@ -7,24 +7,27 @@ from unittest.mock import AsyncMock, Mock, call
 from dataclasses import replace
 from obs_control.controller import Controller
 
-from obs_control.config import load_config
-from obs_control.modules.keypad import DARK, EVENT, Keypad, frame
+from obs_control.config import read_yaml, resolve_config
+from obs_control.modules.keypad import DARK, EVENT, Keypad
 from obs_control.state import State
 
 
 class KeypadTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.cfg = load_config('config.toml')['keypad']
+        self.doc = read_yaml(Path('config.yaml').read_text())
+        self.cfg = resolve_config(self.doc)['keypad']
         self.pad = Keypad(self.cfg)
-        self.state = State('Game', 'G', True, False, True)
+        self.state = State('(Desktop) RS Game', 'G', True, False, True)
 
     def test_feedback(self):
-        colors = frame(self.state, self.pad.layout)
+        self.pad.update(self.state)
+        colors = self.pad.desired
         self.assertEqual(colors[:7], ('000022', '00cfff', '000022', '000022',
                                       '00ff40', 'ff0000', 'ff0000'))
-        self.assertEqual(colors[7:], DARK[7:])
+        self.assertEqual(colors[7:], ('300050', *DARK[8:]))
         unknown = State('Other', None, None, False, False, camera_present=False)
-        self.assertEqual(frame(unknown, self.pad.layout)[4:7], ('ff9900', *DARK[:2]))
+        self.pad.update(unknown)
+        self.assertEqual(self.pad.desired[4:7], ('ff9900', *DARK[:2]))
 
     async def test_keys(self):
         controller = SimpleNamespace(command=AsyncMock(), state=self.state)
@@ -34,10 +37,16 @@ class KeypadTests(unittest.IsolatedAsyncioTestCase):
         controller.state = None
         await self.pad.handle(controller, EVENT.pack(0, 0, 1, 71, 1))
         self.assertEqual([c.args[0] for c in controller.command.await_args_list],
-                         ['i', 'g', 'b', 'o', 'mic toggle', 'cam toggle'])
+                         ['scene (Desktop) RS Intro', 'scene (Desktop) RS Game',
+                          'scene (Desktop) RS BRB', 'scene (Desktop) RS Outro',
+                          'mic toggle', 'cam toggle'])
+
+    def with_hold(self, seconds):
+        self.doc['broadcast']['hold'] = seconds
+        return Keypad(resolve_config(self.doc)['keypad'])
 
     def stream_fixture(self, live):
-        self.pad = Keypad(dict(self.cfg, stream_toggle_hold=0.005))
+        self.pad = self.with_hold(0.005)
         self.pad.pressed = Mock(return_value=True)
         controller = Controller({}, None, self.pad)
         controller.state = replace(self.state, live=live)
@@ -99,7 +108,7 @@ class KeypadTests(unittest.IsolatedAsyncioTestCase):
         try:
             os.write(writer, b''.join(EVENT.pack(0, 0, 1, code, value)
                                       for code, value in [(72, 1), (72, 0), (75, 1)]))
-            self.assertEqual(await asyncio.wait_for(commands.get(), 1), 'g')
+            self.assertEqual(await asyncio.wait_for(commands.get(), 1), 'scene (Desktop) RS Game')
             self.assertEqual(await asyncio.wait_for(commands.get(), 1), 'mic toggle')
         finally:
             task.cancel()
@@ -108,13 +117,15 @@ class KeypadTests(unittest.IsolatedAsyncioTestCase):
             os.close(writer)
 
     def test_config(self):
-        self.assertIsNone(Keypad(dict(self.cfg, stream_toggle_hold=0)).stream_code)
+        self.assertIsNone(self.with_hold(0).stream_code)
         for invalid in (-1, True, float('nan'), '2'):
             with self.assertRaises(ValueError):
-                Keypad(dict(self.cfg, stream_toggle_hold=invalid))
+                self.with_hold(invalid)
         self.assertFalse(Keypad(dict(self.cfg, keycodes=[])).commands)
-        with self.assertRaises(ValueError):
-            Keypad(dict(self.cfg, layout=['stream start CONFIRM'] * 12))
+        self.doc['broadcast']['hold'] = 2
+        self.doc['keypad']['layout'][0][0] = 'stream start CONFIRM'
+        with self.assertRaisesRegex(ValueError, 'Unknown or circular reference'):
+            resolve_config(self.doc)
 
     async def test_feedback_lifecycle(self):
         sent = asyncio.Queue()

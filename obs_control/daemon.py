@@ -39,7 +39,7 @@ async def main(args):
     tasks = [asyncio.create_task(controller.run()), asyncio.create_task(stop.wait())]
     if keypad:
         tasks.append(asyncio.create_task(keypad.lights()))
-        if keypad.commands or keypad.stream_code is not None:
+        if keypad.codes:
             tasks.append(asyncio.create_task(keypad.inputs(controller)))
     if args.interactive:
         tasks.append(asyncio.create_task(terminal(controller)))
@@ -59,7 +59,8 @@ async def main(args):
 def cli():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     parser = argparse.ArgumentParser()
-    parser.add_argument('--config', default=str(Path.home()/'.config/obs-control/config.toml'))
+    directory = Path.home() / '.config/obs-control'
+    parser.add_argument('--config', default=str(directory / 'config.yaml'))
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--no-osd', action='store_true')
     parser.add_argument('--no-keypad', action='store_true')
