@@ -3,6 +3,7 @@
 #include "ExecutionHost.hpp"
 #include "LifecycleCoordinator.hpp"
 
+#include <ironfixer/AppearanceReconciliation.hpp>
 #include <ironfixer/AppearanceResolution.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
 
@@ -17,6 +18,14 @@ class logger;
 }
 
 namespace SkinShaker {
+
+/** One immutable publication: logical/live evidence and its no-selection reconciliation.
+ * The baseline preserves all occurrences; it makes no compatibility or readiness claim.
+ */
+struct ResolvedTargetAppearance {
+    IronFixer::ResolvedLiveAppearance observed;
+    IronFixer::AppearanceReconciliation baseline;
+};
 
 /** Consumer-owned, read-only resolution work for the current relevant selections.
  * No timer, native observer, resource residency cache or application policy.
@@ -37,8 +46,10 @@ class ResolutionCoordinator {
     /** [SerializedContextOwner] Cancel work and discard current results; no wait for retirement. */
     void Close() noexcept;
 
-    /** [VerifiedEngineContext] Current relevant, owned live observation if delivered. */
-    [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedLiveAppearance>
+    /** [VerifiedEngineContext] Current owned live/installed evidence and preserve-only baseline,
+     * if delivered and relevant. A later explicit cosmetic selection supplies desired targets.
+     */
+    [[nodiscard]] std::shared_ptr<const ResolvedTargetAppearance>
     Live(TargetContext context) const noexcept;
 
     /** [VerifiedEngineContext] Authored candidates for the current preview demand if delivered. */
@@ -108,7 +119,7 @@ class ResolutionCoordinator {
         std::optional<std::stop_callback<std::function<void()>>> demandStop;
     };
 
-    using LiveRequest = Request<IronFixer::ResolvedLiveAppearance>;
+    using LiveRequest = Request<ResolvedTargetAppearance>;
     using CatalogueRequest = Request<IronFixer::ResolvedAppearanceCatalogue>;
 
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);

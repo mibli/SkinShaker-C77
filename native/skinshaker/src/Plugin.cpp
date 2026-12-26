@@ -223,7 +223,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "event-driven resolution enabled.");
+                                     "event-driven composition and reconciliation enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

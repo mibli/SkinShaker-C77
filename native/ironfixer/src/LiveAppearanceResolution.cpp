@@ -58,9 +58,26 @@ Step ValidateRecipe(Context& context)
         return Fail(LiveAppearanceError::InvalidRecipe);
     }
 
-    if (recipe.expected && (recipe.expected->context != recipe.context || !recipe.expected->owner ||
-                            !recipe.expected->weapon || !recipe.expected->item.tdbid.IsValid())) {
-        return Fail(LiveAppearanceError::InvalidRecipe);
+    if (recipe.expected) {
+        const auto valid = std::visit(
+            [&recipe](const auto& expected) {
+                if (expected.context != recipe.context || !expected.owner ||
+                    !expected.item.tdbid.IsValid()) {
+                    return false;
+                }
+
+                if constexpr (std::is_same_v<std::decay_t<decltype(expected)>,
+                                             LiveAssemblyIdentity>) {
+                    return static_cast<bool>(expected.weapon);
+                } else {
+                    return true;
+                }
+            },
+            *recipe.expected);
+
+        if (!valid) {
+            return Fail(LiveAppearanceError::InvalidRecipe);
+        }
     }
 
     return Advance{};
@@ -98,9 +115,21 @@ Step ReadAssembly(Context& context, const PostNativeTask& native)
                 payload.groups = GroupOccurrences(assembly);
                 payload.assembly = std::move(assembly);
 
-                if (const auto& expected = resumed.GetRecipe().expected;
-                    expected && payload.assembly->identity != *expected) {
-                    return Fail(LiveAppearanceError::AssemblyIdentityMismatch);
+                if (const auto& expected = resumed.GetRecipe().expected; expected) {
+                    const auto matches = std::visit(
+                        [&payload](const auto& identity) {
+                            if constexpr (std::is_same_v<std::decay_t<decltype(identity)>,
+                                                         LiveAssemblyIdentity>) {
+                                return payload.assembly->identity == identity;
+                            } else {
+                                return OwnedIdentity(payload.assembly->identity) == identity;
+                            }
+                        },
+                        *expected);
+
+                    if (!matches) {
+                        return Fail(LiveAppearanceError::AssemblyIdentityMismatch);
+                    }
                 }
 
                 return Advance{};

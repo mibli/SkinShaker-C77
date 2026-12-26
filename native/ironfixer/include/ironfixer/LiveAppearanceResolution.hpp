@@ -12,13 +12,14 @@ namespace IronFixer {
 /** Choose the required knowledge. ObservedOnly never requests records, tables or item data. */
 enum class LiveAppearanceDetail : std::uint8_t { ObservedOnly, LogicalAssociations };
 
-/** Read an explicitly selected owner context. An optional expected identity guards a request
- * based on a previously observed assembly; it is never normalized across contexts.
+/** Read an explicitly selected owner context. A request may guard the exact owned item
+ * known from a notification, or the full identity of an already observed assembly.
+ * Neither identity is normalized across contexts.
  */
 struct LiveAppearanceRecipe {
     ItemOwnerContext context;
     LiveAppearanceDetail detail = LiveAppearanceDetail::LogicalAssociations;
-    std::optional<LiveAssemblyIdentity> expected;
+    std::optional<std::variant<OwnedItemIdentity, LiveAssemblyIdentity>> expected;
 };
 
 /** One observed provider/name pair, including incomplete or zero stamps. Indices refer to
@@ -106,6 +107,7 @@ using LiveAppearanceResolutionPipeline = Pipeline<LiveAppearanceRecipe, LiveAppe
  * then rechecks IC's exact part multiset and LA's exact identity, using the last assembly snapshot.
  * Missing record/alias associations remain evidence rather than inferred variants. Failed
  * native/table work or changed identity/membership terminates with the owned partial payload.
+ * An expected identity is checked on the first LA read, before IC or table requests.
  * No .app extraction, catalogue of definitions, entity spawn, mutation or persistent cache;
  * exact observed keys may be passed separately to authored resolution when needed.
  * Host must continue pumping registered CSV flights through terminal retirement.

@@ -506,6 +506,22 @@ Session End 15:45:46.134, Begin epoch 3 at 15:45:46.355, new player binding and 
 
 All 94 requests had logged outcomes, no ingress loss or pipeline failure. Three additions and five removals (five modification batches) were followed by fresh world/preview resolution for root 198356331133/2266306874. Mesh counts changed from 22/34 through 21/33, 19/31, 19/31, 16/28 to 11/23; counts alone do not prove complete assembly or exact composition. The seven mismatches shared the same requested record/seed/counter (109910532230/3665062134/18450); observed identities were not logged, and prior LR reported structure 1 versus current slot notifications 0. This is a hypothesis, not proof of normalization or a current native discrepancy. Four world results for 114125024658 had 11 components/zero meshes; visual hints do not establish completeness. Deliberate fast switches and multiple copies limit attribution. Keep strict equality, log expected and observed identity fields on mismatch, do not introduce retry or per-record exceptions. No superseded/cancelled deliveries captured; cancellation under genuinely pending work remains open. Ordinary exit drained at 16:07:33.812, shutdown 16:07:36.097. Repeated AR requests (14 for the same record) identify a possible cache opportunity, not a requirement.
 
+<a id="native-associated-resolution"></a>
+
+**Event-driven associated resolution and preserve-only reconciliation, 2026-12-26 (user log `Pasted text(20261226-152917).txt`, 16:24–16:29).** User deliberately switched duplicate weapons and stressed rapid selection, opened/closed inventory four times and reloaded a save. Native thread 344, worker 388. LR LogicalAssociations guarded the exact notified owner/item before further discovery; successful LR published its owned observation and RC with no selected cosmetic intent.
+
+| Route | Requests | Resolved | Superseded | Identity mismatch | Median successful elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| World LR | 24 | 20 | 0 | 4 | 233 ms |
+| Preview LR | 44 | 18 | 26 | 0 | 234 ms |
+| Preview AR | 44 | 41 | 3 | 0 | 100 ms |
+
+112 terminal outcomes; no reported pipeline failure, ingress loss or out-of-demand request. All 38 live results were mesh-bearing and visited two scoped appearance tables; 38 RC baselines preserved every captured occurrence (1719 total), no comparisons or needed definitions. Successful LR latency range world 217–416ms, preview 200–367ms; these are scheduled end-to-end times, not engine thread costs. Superseded outcomes prove relevance rejection, not interruption of already dispatched SDK jobs. No package extraction or writes. Session End/Pregame followed by drained exit at 16:29:15.837 and shutdown 16:29:17.769.
+
+All four Liberty mismatches (109910532230/3665062134/18450) now report exact notified structure 0 vs observed structure 1, all other item fields and owner equal, including after reload. Preview seed at 16:26:11.556 uses the mounted weapon's GetItemID: structure 1, flags 1; LR succeeded (64 components, 24 meshes, five parts). This supports investigating authoritative mounted identity rather than globally ignoring structure. Three preview specimens sharing record 121435397203 had seeds 463622835/156017431/316423891, respectively 4/4/5 parts and 36/54/67 components; record equality is not live equivalence.
+
+Ten adds and ten removals were accepted. Between 16:27:01.729 and 16:27:33.060, 19 part notifications for player item 119567514519/1993070633/18455 occurred while the preview showed that item (flags 1) but the world slot held another. No fresh preview slot event or LR request; do not infer a native preview rebuild. Later world draw resolved 4 parts; next installation at 16:27:46.736 accompanied re-equip and fresh world/preview resolution, 5 parts each. Decision: do not force preview rebuilds or add polling; validate current observation before applying, defer cross-context invalidation policy until needed by the cosmetic consumer. Rapid intermediate states may be skipped. Preserve-only reconciliation confirms wiring, not desired-target matching or renderer readiness.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

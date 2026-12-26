@@ -23,13 +23,37 @@ const char* ContextName(TargetContext context)
     return context == TargetContext::World ? "world" : "preview";
 }
 
-bool MatchesIdentity(const LiveAssemblyIdentity& identity, TargetContext context,
-                     const TargetSelection& target)
+OwnedItemIdentity ExpectedItem(TargetContext context, const TargetSelection& target)
 {
-    const auto& item = identity.item;
-    return identity.context == NativeContext(context) && identity.owner.hash == target.owner &&
-           target.item == ItemIdentifier{item.tdbid.value, item.rngSeed, item.uniqueCounter,
-                                         item.structure, item.flags};
+    RED4ext::ItemID item{};
+    item.tdbid.value = target.item.record;
+    item.rngSeed = target.item.seed;
+    item.uniqueCounter = target.item.counter;
+    item.structure = target.item.structure;
+    item.flags = target.item.flags;
+    RED4ext::ent::EntityID owner{};
+    owner.hash = target.owner;
+    return {NativeContext(context), owner, item};
+}
+
+bool MatchesIdentity(const LiveAssemblyIdentity& identity, const OwnedItemIdentity& expected)
+{
+    return OwnedItemIdentity{identity.context, identity.owner, identity.item} == expected;
+}
+
+void LogIdentityMismatch(spdlog::logger& logger, std::uint64_t id, const char* path,
+                         const TargetSelection& target, const LiveAssemblyIdentity& observed)
+{
+    const auto& item = observed.item;
+    logger.debug("Live discarded; request={}; context={}; record={}; "
+                 "reason=identity-mismatch; "
+                 "expected(owner={},seed={},counter={},structure={},flags={}); "
+                 "observed(context={},owner={},record={},seed={},counter={},"
+                 "structure={},flags={},weapon={})",
+                 id, path, target.item.record, target.owner, target.item.seed, target.item.counter,
+                 target.item.structure, target.item.flags, static_cast<unsigned>(observed.context),
+                 observed.owner.hash, item.tdbid.value, item.rngSeed, item.uniqueCounter,
+                 item.structure, item.flags, observed.weapon.hash);
 }
 
 template <class Error> int ErrorCode(const Error& error)
@@ -126,14 +150,17 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
     const auto relevance = request.relevance.get_token();
     const auto id = request.stamp.id;
     const auto path = ContextName(context);
+    const auto expected = ExpectedItem(context, target);
     logger->debug("Live request; request={}; epoch={}; context={}; record={}; seed={}; "
-                  "visualHint={}; seeded={}",
+                  "visualHint={}; seeded={}; detail=logical",
                   id, request.stamp.epoch, path, target.item.record, target.item.seed,
                   target.visual, target.seeded);
     request.operation = host.Submit(
         livePipeline,
-        LiveAppearanceRecipe{NativeContext(context), LiveAppearanceDetail::ObservedOnly, {}}, {},
-        [sink = logger, publication = request.publication, target, relevance, id, context,
+        LiveAppearanceRecipe{NativeContext(context), LiveAppearanceDetail::LogicalAssociations,
+                             expected},
+        {},
+        [sink = logger, publication = request.publication, target, relevance, id, expected,
          path](LiveAppearanceResolutionPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || target.token.stop_requested()) {
@@ -144,37 +171,69 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
                 }
 
                 if (auto* resolved = std::get_if<ResolvedLiveAppearance>(&outcome)) {
-                    if (!MatchesIdentity(resolved->assembly.identity, context, target)) {
-                        const auto& observed = resolved->assembly.identity;
-                        const auto& item = observed.item;
-                        sink->debug("Live discarded; request={}; context={}; record={}; "
-                                    "reason=identity-mismatch; "
-                                    "expected(owner={},seed={},counter={},structure={},flags={}); "
-                                    "observed(context={},owner={},record={},seed={},counter={},"
-                                    "structure={},flags={},weapon={})",
-                                    id, path, target.item.record, target.owner, target.item.seed,
-                                    target.item.counter, target.item.structure, target.item.flags,
-                                    static_cast<unsigned>(observed.context), observed.owner.hash,
-                                    item.tdbid.value, item.rngSeed, item.uniqueCounter,
-                                    item.structure, item.flags, observed.weapon.hash);
+                    if (!MatchesIdentity(resolved->assembly.identity, expected)) {
+                        LogIdentityMismatch(*sink, id, path, target, resolved->assembly.identity);
                         return;
                     }
 
+                    // No desired finish has been selected yet. An empty target list means
+                    // preserve all occurrences, not that the assembly is mutation-ready.
+                    auto baseline = ReconcileAppearance(*resolved, {});
                     const auto meshes = std::ranges::count_if(
                         resolved->assembly.components, [](const auto& component) {
                             return component.descriptor.mesh.has_value();
                         });
+                    const auto uniqueGroups =
+                        std::ranges::count_if(resolved->groups, [](const auto& group) {
+                            return group.logicalCandidates.size() == 1;
+                        });
+                    const auto ambiguousGroups =
+                        std::ranges::count_if(resolved->groups, [](const auto& group) {
+                            return group.logicalCandidates.size() > 1;
+                        });
+                    const auto exactGroups =
+                        std::ranges::count_if(resolved->groups, [](const auto& group) {
+                            return group.ExactKey().has_value();
+                        });
+                    auto result = std::make_shared<const ResolvedTargetAppearance>(
+                        ResolvedTargetAppearance{std::move(*resolved), std::move(baseline)});
+
+                    if (relevance.stop_requested() || target.token.stop_requested()) {
+                        sink->debug(
+                            "Live discarded; request={}; context={}; record={}; reason=superseded",
+                            id, path, target.item.record);
+                        return;
+                    }
+
+                    publication->result.store(result);
+                    const auto& observed = result->observed;
                     sink->debug(
                         "Live resolved; request={}; context={}; record={}; seed={}; weapon={}; "
-                        "components={}; meshes={}; groups={}; workerThread={}",
+                        "components={}; meshes={}; groups={}; parts={}; records={}; "
+                        "exactGroups={}; uniqueCandidates={}; sharedCandidates={}; tables={}; "
+                        "workerThread={}",
                         id, path, target.item.record, target.item.seed,
-                        resolved->assembly.identity.weapon.hash,
-                        resolved->assembly.components.size(), meshes, resolved->groups.size(),
-                        GetCurrentThreadId());
-                    publication->result.store(
-                        std::make_shared<const ResolvedLiveAppearance>(std::move(*resolved)));
+                        observed.assembly.identity.weapon.hash, observed.assembly.components.size(),
+                        meshes, observed.groups.size(),
+                        observed.composition ? observed.composition->parts.size() : 0,
+                        observed.records.size(), exactGroups, uniqueGroups, ambiguousGroups,
+                        observed.catalogueScopes.size(), GetCurrentThreadId());
+                    sink->debug("Reconciliation baseline; request={}; context={}; preserved={}; "
+                                "comparisons={}; neededDefinitions={}; workerThread={}",
+                                id, path, result->baseline.preservedCurrent.size(),
+                                result->baseline.comparisons.size(),
+                                result->baseline.neededDefinitions.size(), GetCurrentThreadId());
                 } else if (const auto* failure =
                                std::get_if<LiveAppearanceResolutionPipeline::Failed>(&outcome)) {
+                    // The LR recipe rejects a foreign owner/item before any composition
+                    // or catalogue work. The initial rejected snapshot is retained in partial.
+                    if (failure->partial.assembly &&
+                        !MatchesIdentity(failure->partial.assembly->identity, expected)) {
+                        LogIdentityMismatch(*sink, id, path, target,
+                                            failure->partial.assembly->identity);
+                        return;
+                    }
+
                     LogFailure(*sink, path, id, target.item.record, *failure);
                 } else {
                     sink->debug("Live cancelled; request={}; context={}; record={}", id, path,
@@ -265,7 +324,7 @@ void ResolutionCoordinator::Close() noexcept
     catalogue.reset();
 }
 
-std::shared_ptr<const ResolvedLiveAppearance>
+std::shared_ptr<const ResolvedTargetAppearance>
 ResolutionCoordinator::Live(TargetContext context) const noexcept
 {
     const auto& request = live[static_cast<std::size_t>(context)];

@@ -87,6 +87,14 @@ The lifecycle checkpoint alone did not submit pipelines or apply appearances; th
 
 [Event-driven resolution stress run](ai/weapon-appearance-evidence.md#native-event-resolution) confirmed 94 terminal outcomes in two gameplay sessions, preview demand gating, attachment-triggered re-reads and normal drained exit. Seven identity mismatches were safely discarded; visual hints and mesh counts remain insufficient readiness evidence. In-flight cancellation in this integrated path remains unobserved.
 
+## Associated live resolution and reconciliation
+
+The next consumer slice selects LR LogicalAssociations for the same event-driven world/preview demand. The recipe accepts either an exact owner/item or a complete observed assembly identity; check the initial LA observation against that expectation before releasing any IC/record/table work. LR still rechecks the exact installed-part multiset and assembly identity before joining, and preserves missing/shared provider associations as evidence. This route intentionally costs more native posts than ObservedOnly; measure cancellation and latency before caching or narrowing demand.
+
+On worker completion, the coordinator publishes one immutable `ResolvedTargetAppearance` (joined live/installed evidence and RC result) under the original relevance scope. With no cosmetic intent selected, pass an empty target list to RC, preserving every observed occurrence. A future selection supplies explicit desired targets; no synthetic donor, package load, renderer-readiness claim or material application in this iteration. No additional native posts for RC; preview AR stays independent.
+
+[Associated resolution stress run](ai/weapon-appearance-evidence.md#native-associated-resolution) confirmed 112 terminal outcomes, 29 superseded deliveries, 38 preserve-only baselines, and drained ordinary exit. Four strict identity mismatches localized to notified vs mounted structure. Part-edit notifications can occur without preview slot rebuild events; no forced refresh or polling is planned.
+
 ## Proposed operation flow
 
 ```mermaid
