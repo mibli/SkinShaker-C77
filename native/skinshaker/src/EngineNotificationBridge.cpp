@@ -175,6 +175,27 @@ void ProbeVisibility(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     PushSelection(std::move(command));
 }
 
+// [Temporary] Explicit synthetic multi-property target with a caller-provided material.
+void ProbeProperties(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                     const RED4ext::rtti::IType*)
+{
+    AppearanceSelectionCommand command;
+    command.kind = AppearanceCommandKind::ProbeVisibility;
+    RED4ext::TweakDBID part;
+    RED4ext::CName component;
+    RED4ext::CName appearance;
+    RED4ext::GetParameter(frame, &command.slot);
+    RED4ext::GetParameter(frame, &part);
+    RED4ext::GetParameter(frame, &component);
+    RED4ext::GetParameter(frame, &appearance);
+    ++frame->code;
+    command.partSlot = part.value;
+    command.definition = RED4ext::CName("combined").hash;
+    command.component = component.hash;
+    command.meshAppearance = appearance.hash;
+    PushSelection(std::move(command));
+}
+
 void ClearAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                            const RED4ext::rtti::IType*)
 {
@@ -272,6 +293,16 @@ void PostRegisterTypes()
     visibility->AddParam("CName", "mode");
     visibility->AddParam("CName", "component");
     rtti->RegisterFunction(visibility);
+
+    auto* properties = RED4ext::CGlobalFunction::Create(
+        "SkinShakerProbeWeaponProperties", "SkinShakerProbeWeaponProperties", &ProbeProperties);
+    properties->flags.isNative = true;
+    properties->flags.isStatic = true;
+    properties->AddParam("Int32", "slot");
+    properties->AddParam("TweakDBID", "partSlot");
+    properties->AddParam("CName", "component");
+    properties->AddParam("CName", "meshAppearance");
+    rtti->RegisterFunction(properties);
 
     auto* clearIntent =
         RED4ext::CGlobalFunction::Create("SkinShakerClearWeaponAppearance",

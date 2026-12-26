@@ -43,7 +43,7 @@ inline ComponentDifference CompareValues(const auto& left, const auto& right)
     const bool appearance =
         left.mesh && right.mesh && left.mesh->appearance != right.mesh->appearance;
     if (static_cast<int>(enabled) + static_cast<int>(mask) + static_cast<int>(appearance) > 1) {
-        return ComponentDifference::OtherFields;
+        return ComponentDifference::CombinedVisualFields;
     }
 
     if (enabled) {

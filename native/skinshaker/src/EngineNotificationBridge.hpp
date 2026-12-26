@@ -26,6 +26,7 @@ struct AppearanceSelectionCommand {
     std::uint64_t partSlot = 0;
     std::uint64_t definition = 0;
     std::uint64_t component = 0;
+    std::uint64_t meshAppearance = 0;
     std::shared_ptr<AppearanceQueryReply> reply;
 };
 

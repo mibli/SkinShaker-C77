@@ -131,6 +131,8 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         definition.hash = command->definition;
                         RED4ext::CName component;
                         component.hash = command->component;
+                        RED4ext::CName appearance;
+                        appearance.hash = command->meshAppearance;
                         state.resolution.SelectEquipped(
                             command->slot, RED4ext::TweakDBID(command->partSlot), definition,
                             state.lifecycle, state.execution, command->reply,
@@ -138,7 +140,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                             command->kind == SkinShaker::AppearanceCommandKind::SetIntent ||
                                 command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
                             command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
-                            component);
+                            component, appearance);
                     }
                 }
 

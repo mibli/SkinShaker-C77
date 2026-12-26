@@ -77,7 +77,7 @@ class ResolutionCoordinator {
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                         const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false,
                         bool automatic = false, bool visibilityProbe = false,
-                        RED4ext::CName probeComponent = {});
+                        RED4ext::CName probeComponent = {}, RED4ext::CName probeAppearance = {});
 
     /** [VerifiedEngineContext] Cancel session intent and restore only matching live assemblies.
      * Detached baselines are retained until their exact assembly is observed or session ends. */
@@ -212,7 +212,7 @@ class ResolutionCoordinator {
     // not to the choice or observation. Detached baselines are bounded, never evicted silently.
     // [Temporary] Synthetic desired descriptor variants for independently exercising the
     // normal component comparison/application path on the chosen installed mesh group.
-    enum class VisibilityProbe : std::uint8_t { None, ChunkMask, Disable };
+    enum class VisibilityProbe : std::uint8_t { None, ChunkMask, Disable, MaskDisable, Combined };
 
     struct AppearanceIntent {
         IronFixer::OwnedItemIdentity item;
@@ -223,6 +223,7 @@ class ResolutionCoordinator {
         std::stop_token session;
         VisibilityProbe visibility = VisibilityProbe::None;
         RED4ext::CName probeComponent;
+        RED4ext::CName probeAppearance;
     };
 
     struct IntentBatch {

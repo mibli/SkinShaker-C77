@@ -114,7 +114,25 @@ TEST_F(AppearanceReconciliationTest, MaterialOnlyDifferenceRequiresEqualOtherCap
     values[0].mesh = Mesh{5, 42, 6};
     target.components = values;
     const auto combined = CompareOne();
-    EXPECT_EQ(combined.comparisons[0].pairs[0].difference, Difference::OtherFields);
+    EXPECT_EQ(combined.comparisons[0].pairs[0].difference, Difference::CombinedVisualFields);
+
+    values[0].enabled = false;
+    target.components = values;
+    const auto allThree = CompareOne();
+    EXPECT_EQ(allThree.comparisons[0].pairs[0].difference, Difference::CombinedVisualFields);
+    Placement shifted{};
+    shifted.positionBits[0] = 1;
+    values[0].placement = shifted;
+    target.components = values;
+    const auto structuralWithVisual = CompareOne();
+    EXPECT_EQ(structuralWithVisual.comparisons[0].pairs[0].difference, Difference::OtherFields);
+    values[0].placement = components[0].descriptor.placement;
+
+    values[0].mesh = Mesh{5, 6, 0};
+    target.components = values;
+    const auto maskToggle = CompareOne();
+    EXPECT_EQ(maskToggle.comparisons[0].pairs[0].difference, Difference::CombinedVisualFields);
+    values[0].enabled = true;
 
     values[0].mesh = Mesh{5, 6, 6};
     target.components = values;

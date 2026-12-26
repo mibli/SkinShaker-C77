@@ -835,13 +835,11 @@ void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoor
     equipment->sessionStop.emplace(*session, [reply] { reply->Cancel(); });
 }
 
-void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot,
-                                           RED4ext::CName definition,
-                                           const LifecycleCoordinator& lifecycle,
-                                           ExecutionHost& host,
-                                           const std::shared_ptr<AppearanceQueryReply>& reply,
-                                           bool apply, bool automatic, bool visibilityProbe,
-                                           RED4ext::CName probeComponent)
+void ResolutionCoordinator::SelectEquipped(
+    std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
+    const LifecycleCoordinator& lifecycle, ExecutionHost& host,
+    const std::shared_ptr<AppearanceQueryReply>& reply, bool apply, bool automatic,
+    bool visibilityProbe, RED4ext::CName probeComponent, RED4ext::CName probeAppearance)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -941,8 +939,13 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
                 visibility = VisibilityProbe::ChunkMask;
             } else if (definition == RED4ext::CName("disable")) {
                 visibility = VisibilityProbe::Disable;
+            } else if (definition == RED4ext::CName("maskDisable")) {
+                visibility = VisibilityProbe::MaskDisable;
+            } else if (definition == RED4ext::CName("combined") && !probeAppearance.IsNone()) {
+                visibility = VisibilityProbe::Combined;
             } else {
-                reject("Visibility probe requires CName mask or disable.");
+                reject("Visibility probe requires mask, disable, maskDisable or a combined "
+                       "material target.");
                 return;
             }
         }
@@ -958,7 +961,9 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
             const auto eligible = std::ranges::count_if(group.componentIndices, [&](auto ordinal) {
                 const auto& descriptor = observed.assembly.components[ordinal].descriptor;
                 return descriptor.name == probeComponent && descriptor.enabled && descriptor.mesh &&
-                       descriptor.mesh->chunkMask != 0;
+                       descriptor.mesh->chunkMask != 0 &&
+                       (visibility != VisibilityProbe::Combined ||
+                        descriptor.mesh->appearance != probeAppearance);
             });
             if (probeComponent.IsNone() || eligible != 1) {
                 reject("Visibility probe requires one enabled mesh with that component name.");
@@ -975,12 +980,14 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
                              id,
                              *session,
                              visibility,
-                             probeComponent});
-        logger->info("Intent set; intent={}; slot={}; record={}; seed={}; partSlot={}; "
-                     "provider={}; definition={}; visibilityProbe={}; component={}",
-                     id, slot, item->item.tdbid.value, item->item.rngSeed, partSlot.value,
-                     key->provider.hash, definition.hash, static_cast<unsigned>(visibility),
-                     probeComponent.hash);
+                             probeComponent,
+                             probeAppearance});
+        logger->info(
+            "Intent set; intent={}; slot={}; record={}; seed={}; partSlot={}; "
+            "provider={}; definition={}; visibilityProbe={}; component={}; probeAppearance={}",
+            id, slot, item->item.tdbid.value, item->item.rngSeed, partSlot.value,
+            key->provider.hash, definition.hash, static_cast<unsigned>(visibility),
+            probeComponent.hash, probeAppearance.hash);
         reply->Publish(
             visibilityProbe
                 ? "[Temporary] Visibility probe set; clear intent to restore."
@@ -1085,20 +1092,25 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                         const auto toggles =
                             std::ranges::count(group.pairs, ComponentDifference::EnabledOnly,
                                                &ComponentCorrespondence::difference);
+                        const auto combined = std::ranges::count(
+                            group.pairs, ComponentDifference::CombinedVisualFields,
+                            &ComponentCorrespondence::difference);
                         display << "Status=" << static_cast<unsigned>(group.status)
                                 << "; pairs=" << group.pairs.size()
                                 << "; material-only=" << materials << "; mask-only=" << masks
-                                << "; enabled-only=" << toggles << "; other fields=" << structural
+                                << "; enabled-only=" << toggles << "; combined=" << combined
+                                << "; other fields=" << structural
                                 << "; unmatched current/desired=" << group.unmatchedCurrent.size()
                                 << "/" << group.unmatchedDesired.size()
                                 << "; ambiguous current/desired=" << group.ambiguousCurrent.size()
                                 << "/" << group.ambiguousDesired.size() << "\n";
                         sink->info("Selection comparison; request={}; status={}; pairs={}; "
-                                   "materialOnly={}; maskOnly={}; enabledOnly={}; otherFields={}; "
+                                   "materialOnly={}; maskOnly={}; enabledOnly={}; "
+                                   "combinedVisual={}; otherFields={}; "
                                    "unmatchedCurrent={}; "
                                    "unmatchedDesired={}; ambiguousCurrent={}; ambiguousDesired={}",
                                    id, static_cast<unsigned>(group.status), group.pairs.size(),
-                                   materials, masks, toggles, structural,
+                                   materials, masks, toggles, combined, structural,
                                    group.unmatchedCurrent.size(), group.unmatchedDesired.size(),
                                    group.ambiguousCurrent.size(), group.ambiguousDesired.size());
                     }

@@ -7,8 +7,8 @@
 namespace IronFixer {
 
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
- * for enabled state: use the runtime-validated Toggle API. Combined changes per occurrence
- * remain unsupported until their ordering is established. Initial enabled=false is not
+ * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same
+ * occurrence may be changed in appearance, mask, enabled order. Initial enabled=false is not
  * admitted: re-enabling is restricted to restoring a previously enabled mesh.
  */
 using ComponentValue = std::variant<RED4ext::CName, std::uint64_t, bool>;
@@ -63,7 +63,7 @@ enum class ComponentPlanStatus : std::uint8_t { NoChanges, UnsupportedComparison
 using ComponentPlan = std::variant<ComponentBatch, ComponentPlanStatus>;
 
 /** [WorkerThread] Build a value-only batch for one explicitly compared group. Require complete
- * unambiguous pairing and only equal or single supported property differences; reject missing,
+ * unambiguous pairing and only equal or supported visual property differences; reject missing,
  * structural or unsupported repeated occurrences. An optional second preview-only comparison is
  * peer evidence: match each repeated occurrence independently and require agreement with the
  * selected group. Never apply unrelated witness differences or request resources here.
@@ -83,17 +83,26 @@ enum class ComponentWriteStatus : std::uint8_t {
     UnexpectedException
 };
 
+enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled };
+
+struct VerifiedComponentChange {
+    std::size_t occurrence;
+    ComponentProperty property;
+};
+
 struct ComponentWriteResult {
     ComponentWriteStatus status;
     std::size_t attempted = 0;
     std::size_t refreshed = 0;
     std::optional<LiveAssemblyFailure> assemblyFailure;
+    std::vector<VerifiedComponentChange> verifiedSteps{};
 };
 
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the
  * entire baseline and every affected occurrence/method before changing any field. Use
  * runtime-checked LoadAppearance(Bool)->Bool, RefreshAppearance()->Bool or Toggle(Bool)->Void.
- * Verify copied descriptors after each write. No record/resource/layout edits. Caller retains batch
+ * Apply appearance, then mask, then enabled changes; restore in reverse. Verify copied
+ * descriptors after each write. No record/resource/layout edits. Caller retains batch
  * before invoking and must attempt guarded restoration even on failure after an attempted write.
  * This is not atomic. An optional lifetime witness binds before mutation; a previously bound
  * witness must match the reacquired item.

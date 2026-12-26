@@ -75,10 +75,18 @@ bool SameMeshKey(const ComponentDescriptor& left, const ComponentDescriptor& rig
            left.mesh->mesh == right.mesh->mesh;
 }
 
-const ComponentChange* FindChange(const ComponentBatch& batch, std::size_t occurrence)
+const ComponentChange* FindChange(const ComponentBatch& batch, std::size_t occurrence,
+                                  std::size_t property)
 {
-    const auto found = std::ranges::find(batch.changes, occurrence, &ComponentChange::occurrence);
+    const auto found = std::ranges::find_if(batch.changes, [&](const auto& change) {
+        return change.occurrence == occurrence && change.desired.index() == property;
+    });
     return found == batch.changes.end() ? nullptr : &*found;
+}
+
+auto ChangeKey(const ComponentChange& change)
+{
+    return std::pair{change.desired.index(), change.occurrence};
 }
 
 ComponentValue ReadValue(const ComponentDescriptor& descriptor, const ComponentValue& kind)
@@ -113,36 +121,42 @@ void SetValue(ComponentDescriptor& descriptor, const ComponentValue& value)
     }
 }
 
-std::optional<ComponentValue> DesiredValue(const ComponentDescriptor& descriptor,
-                                           ComponentDifference difference)
+std::vector<ComponentValue> DesiredValues(const ComponentDescriptor& current,
+                                          const ComponentDescriptor& desired,
+                                          ComponentDifference difference)
 {
-    if (!descriptor.mesh) {
+    if (!current.mesh || !desired.mesh || !SameMeshKey(current, desired) ||
+        current.placement != desired.placement || current.skinning != desired.skinning ||
+        difference == ComponentDifference::OtherFields ||
+        difference == ComponentDifference::EqualValues) {
         return {};
     }
 
-    switch (difference) {
-    case ComponentDifference::MeshAppearanceOnly:
-        return descriptor.mesh->appearance;
-    case ComponentDifference::ChunkMaskOnly:
-        return descriptor.mesh->chunkMask;
-    case ComponentDifference::EnabledOnly:
-        return descriptor.enabled;
-    default:
-        return {};
+    std::vector<ComponentValue> values;
+    if (current.mesh->appearance != desired.mesh->appearance) {
+        values.emplace_back(desired.mesh->appearance);
     }
+    if (current.mesh->chunkMask != desired.mesh->chunkMask) {
+        values.emplace_back(desired.mesh->chunkMask);
+    }
+    if (current.enabled != desired.enabled) {
+        values.emplace_back(desired.enabled);
+    }
+    return values;
 }
 
 bool ValidBatch(const ComponentBatch& batch)
 {
-    if (batch.changes.empty() || batch.changes.size() > batch.baseline.components.size() ||
-        batch.baseline.components.size() > 256) {
+    if (batch.changes.empty() || batch.baseline.components.size() > 256 ||
+        batch.changes.size() > 3 * batch.baseline.components.size()) {
         return false;
     }
 
     for (const auto& change : batch.changes) {
         if (change.occurrence >= batch.baseline.components.size() ||
-            std::ranges::count(batch.changes, change.occurrence, &ComponentChange::occurrence) !=
-                1) {
+            std::ranges::count_if(batch.changes, [&](const auto& candidate) {
+                return ChangeKey(candidate) == ChangeKey(change);
+            }) != 1) {
             return false;
         }
 
@@ -164,7 +178,7 @@ bool ValidBatch(const ComponentBatch& batch)
         for (std::size_t index = 0; index < batch.baseline.components.size(); ++index) {
             const auto& other = batch.baseline.components[index].descriptor;
             if (index != change.occurrence && SameMeshKey(descriptor, other)) {
-                const auto* peer = FindChange(batch, index);
+                const auto* peer = FindChange(batch, index, change.desired.index());
                 if (!peer || peer->desired != change.desired ||
                     other.appearancePath == descriptor.appearancePath) {
                     return false;
@@ -237,7 +251,8 @@ struct RefreshAccess {
 };
 
 std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
-                                              const ComponentChange& change)
+                                              const ComponentChange& change,
+                                              bool allowDisabledPreflight = false)
 {
     const auto index = change.occurrence;
     const bool toggle = std::holds_alternative<bool>(change.desired);
@@ -260,7 +275,8 @@ std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
     auto handle = weapon->components[static_cast<std::uint32_t>(index)];
     auto* component = handle.GetPtr();
     const auto* type = component ? component->GetType() : nullptr;
-    if (!type || component->owner != weapon || (!toggle && !component->isEnabled)) {
+    if (!type || component->owner != weapon ||
+        (!toggle && !component->isEnabled && !allowDisabledPreflight)) {
         return {};
     }
 
@@ -344,9 +360,24 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
             return result;
         }
 
-        // Preflight all methods and live owners before the first side effect.
+        // Order all material changes before masks, and all masks before disabling meshes.
+        // On restore, independently verify each re-enable before invoking any refresh.
+        std::vector<const ComponentChange*> ordered;
+        ordered.reserve(batch.changes.size());
         for (const auto& change : batch.changes) {
-            if (!GetRefreshAccess(initial, change)) {
+            ordered.push_back(&change);
+        }
+        std::ranges::sort(ordered, {}, [](const auto* change) { return ChangeKey(*change); });
+        if (restore) {
+            std::ranges::reverse(ordered);
+        }
+        result.verifiedSteps.reserve(ordered.size());
+
+        // Preflight all methods, including those currently disabled but scheduled for re-enable.
+        for (const auto& change : batch.changes) {
+            const bool willEnable =
+                restore && FindChange(batch, change.occurrence, ComponentValue{false}.index());
+            if (!GetRefreshAccess(initial, change, willEnable)) {
                 result.status = Status::RefreshUnavailable;
                 return result;
             }
@@ -361,7 +392,8 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
         }
 
         auto expected = initial.snapshot;
-        for (const auto& change : batch.changes) {
+        for (const auto* entry : ordered) {
+            const auto& change = *entry;
             if (token.stop_requested()) {
                 result.status = Status::Cancelled;
                 return result;
@@ -426,6 +458,8 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
                 result.status = Status::VerificationFailed;
                 return result;
             }
+            result.verifiedSteps.push_back(
+                {change.occurrence, static_cast<ComponentProperty>(change.desired.index())});
         }
 
         result.status = Status::Verified;
@@ -478,16 +512,14 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
 
         const auto& current = batch.baseline.components[pair.currentIndex].descriptor;
         const auto& desired = (*target.components)[pair.desiredIndex];
-        const auto value = DesiredValue(desired, pair.difference);
-        if (!value) {
+        const auto values = DesiredValues(current, desired, pair.difference);
+        if (values.empty()) {
             return ComponentPlanStatus::UnsupportedComparison;
         }
 
-        if (!SameMeshKey(current, desired)) {
-            return ComponentPlanStatus::InvalidBatch;
+        for (const auto& value : values) {
+            batch.changes.push_back({pair.currentIndex, value});
         }
-
-        batch.changes.push_back({pair.currentIndex, *value});
 
         if (previewPeerEvidence) {
             // The second group is evidence only. Never apply its unrelated differences.
@@ -510,12 +542,14 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
                 }
 
                 const auto& witness = (*witnessComponents)[match->desiredIndex];
-                const auto peerValue = DesiredValue(witness, match->difference);
-                if (!peerValue || *peerValue != *value || !SameMeshKey(other, witness)) {
+                const auto peerValues = DesiredValues(other, witness, match->difference);
+                if (peerValues != values) {
                     return ComponentPlanStatus::UnsupportedComparison;
                 }
 
-                batch.changes.push_back({index, *peerValue});
+                for (const auto& value : peerValues) {
+                    batch.changes.push_back({index, value});
+                }
             }
         }
     }
@@ -528,6 +562,7 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
         return ComponentPlanStatus::InvalidBatch;
     }
 
+    std::ranges::sort(batch.changes, {}, ChangeKey);
     return batch;
 }
 

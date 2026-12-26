@@ -84,6 +84,15 @@ void LogWrite(spdlog::logger& logger, const char* action, std::uint64_t id,
                 static_cast<unsigned>(result.status), result.attempted, result.refreshed,
                 result.assemblyFailure ? static_cast<int>(result.assemblyFailure->error) : -1,
                 GetCurrentThreadId());
+    for (const auto& step : result.verifiedSteps) {
+        const auto* property = step.property == ComponentProperty::MeshAppearance ? "appearance"
+                               : step.property == ComponentProperty::ChunkMask    ? "mask"
+                                                                                  : "enabled";
+        logger.debug("Intent step verified; action={}; intent={}; context={}; weapon={}; "
+                     "occurrence={}; property={}",
+                     action, id, ContextLabel(identity.context), identity.weapon.hash,
+                     step.occurrence, property);
+    }
 }
 } // namespace
 
@@ -291,9 +300,13 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
                 auto descriptor = observed.assembly.components[ordinal].descriptor;
                 if (descriptor.name == choice.probeComponent && descriptor.mesh &&
                     descriptor.enabled && descriptor.mesh->chunkMask != 0) {
-                    if (choice.visibility == VisibilityProbe::ChunkMask) {
+                    if (choice.visibility == VisibilityProbe::Combined) {
+                        descriptor.mesh->appearance = choice.probeAppearance;
+                    }
+                    if (choice.visibility != VisibilityProbe::Disable) {
                         descriptor.mesh->chunkMask = 0;
-                    } else {
+                    }
+                    if (choice.visibility != VisibilityProbe::ChunkMask) {
                         descriptor.enabled = false;
                     }
                 }
@@ -342,12 +355,16 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
                     const auto enabled =
                         std::ranges::count(compared.pairs, ComponentDifference::EnabledOnly,
                                            &ComponentCorrespondence::difference);
+                    const auto combined = std::ranges::count(
+                        compared.pairs, ComponentDifference::CombinedVisualFields,
+                        &ComponentCorrespondence::difference);
                     sink->debug(
                         "Intent comparison; intent={}; request={}; group={}; status={}; pairs={}; "
-                        "materialOnly={}; maskOnly={}; enabledOnly={}; otherFields={}; "
+                        "materialOnly={}; maskOnly={}; enabledOnly={}; combinedVisual={}; "
+                        "otherFields={}; "
                         "unmatched={}/{}; ambiguous={}/{}",
                         intentId, id, group, static_cast<unsigned>(compared.status),
-                        compared.pairs.size(), material, masks, enabled, other,
+                        compared.pairs.size(), material, masks, enabled, combined, other,
                         compared.unmatchedCurrent.size(), compared.unmatchedDesired.size(),
                         compared.ambiguousCurrent.size(), compared.ambiguousDesired.size());
                 }
@@ -420,7 +437,18 @@ void ResolutionCoordinator::ApplyIntentBatch(ComponentBatch batch, std::uint64_t
     const auto identity = batch.baseline.identity;
     for (const auto& change : batch.changes) {
         const auto& original = batch.baseline.components[change.occurrence].descriptor;
-        if (const auto* mask = std::get_if<std::uint64_t>(&change.desired)) {
+        if (const auto* appearance = std::get_if<RED4ext::CName>(&change.desired)) {
+            if (!original.mesh) {
+                logger->warn(
+                    "Intent component appearance rejected; reason=missing-mesh-descriptor");
+                return;
+            }
+            logger->debug(
+                "Intent component appearance; intent={}; weapon={}; occurrence={}; provider={}; "
+                "name={}; original={}; desired={}",
+                intentId, identity.weapon.hash, change.occurrence, original.appearancePath.hash,
+                original.name.hash, original.mesh->appearance.hash, appearance->hash);
+        } else if (const auto* mask = std::get_if<std::uint64_t>(&change.desired)) {
             if (!original.mesh) {
                 logger->warn("Intent component mask rejected; reason=missing-mesh-descriptor");
                 return;

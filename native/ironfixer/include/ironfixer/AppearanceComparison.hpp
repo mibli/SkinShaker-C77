@@ -25,7 +25,8 @@ enum class ComponentDifference : std::uint8_t {
     MeshAppearanceOnly,
     OtherFields,
     ChunkMaskOnly,
-    EnabledOnly
+    EnabledOnly,
+    CombinedVisualFields
 };
 
 /** One unique candidate on both sides within an explicitly selected provider group.
