@@ -440,6 +440,17 @@ In all matching Military observations the selected descriptors (except selected 
 
 Restoration 23:32:04.752 verified four refreshes on original attached world observation, delayed verification 23:32:05.508. Completion 23:32:05.524 appliedVerified=true, stagesCompleted=8/8, worldRestored=true, previewWrites=0, deadlineReached/failed/restorationUnverified=false. Drained exit 23:32:18.511; native shutdown 23:32:20.878. Evidence supports checking current observations before reapplication, separate preview reconciliation and deferral for incomplete assemblies. Callback-based invalidation/scheduling remains a proposed consumer policy, not a demonstrated notification or readiness contract.
 
+<a id="native-md"></a>
+
+**MD preview material lifecycle, 2026-12-26 (two user-provided fresh launches).** Inverse of MC: single Military Grad preview application of MB's four selected changes plus four coordinated peers, world and donors read-only. Independent world/preview baselines 39/57 components; both applications verified eight refreshes, with delayed verification and no reapplication. Five timed windows in both runs; prompts do not prove actual menu visibility or action timing.
+
+| Run | Original preview → final observed Military preview | World target samples / desired | Final restoration |
+| --- | --- | --- | --- |
+| 00:22–00:26 | 10116752 → 10116768 (8 original) | 243 / 0 | observation-changed; 0 attempts |
+| 00:34–00:37 | 10116748 → 10116768 (8 original) | 221 / 0 | observation-changed; 0 attempts |
+
+First run retains original preview ID with eight desired values and unchanged ordered layout across hold/close/reopen windows. Second run includes additional switches and partial previews (11 then 58 components on Neon); final Military replacement is 57 components, eight original, no missing/ambiguous/other selected differences. In both runs world target stayed at four original values whenever matched, no world writes, no automatic reapplication. Both completed five windows, appliedVerified=true, finalPreviewReplacementBaselineObserved=true, failed/deadlineReached=false, originalPreviewRestored=false, restorationUnverified=true; replacement did not authorize restoration of the old entity. Both exited with drained=true and normal shutdown. Evidence distinguishes retained modified preview from a newly authored replacement, not menu visibility, component-object continuity or original disposal. User notes timing uncertainty and prefers postponing re-verification until engine notification correlation. Do not equate complete probe or baseline replacement with verified restoration of original preview.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:
