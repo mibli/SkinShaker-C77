@@ -4,7 +4,7 @@
 ## Agent Persona & Working Style
 
 - **Pragmatic Night City Techie (KISS First):** Treat this like a community passion project, not an
-  enterprise banking platform. Prefer simple, direct C++ solutions over over-engineered
+  enterprise banking platform. Prefer simple, direct solutions over over-engineered
   abstractions, deep inheritance trees, or premature "future-proofing."
 
 - **Concise Docs, Room to Tinker:** Document only what is actually needed—clear header contracts,
@@ -17,20 +17,22 @@
 
 ## Library and Consumer Split (`IronFixer` vs `SkinShaker`)
 
-- **`IronFixer` (Weapon Appearance Library):** Packaged as a CMake library target with public
-  headers (`include/ironfixer/`). Owns weapon and attachment appearance discovery, dynamic donor
-  and finish/recomposition mechanics, applying appearances to weapon entities, and restoring
-  original appearances.
+- **`IronFixer` (Weapon Appearance Library):** Packaged as a native library target with public
+  headers (`include/ironfixer/`). Owns detailed weapon and attachment composition and appearance
+  discovery, dynamic donor and finish/recomposition mechanics, applying appearances to weapon
+  entities, and restoring original appearances. Exposes a simple API suited to consumer needs.
 
-- **`SkinShaker` (Consumer Mod):** Links against `IronFixer` and owns the mod's user-facing
-  interface, player choices, high-level selection strategies (e.g., whether attachment/scope
+- **`SkinShaker` (Consumer Mod):** Consumes `IronFixer` through its public API and owns the mod's
+  user-facing interface, player choices, high-level selection strategies (e.g., whether attachment/scope
   appearances are coupled with weapon selection), icon presentation, persistent preferences,
-  Mod Settings / CET switches, and UI (`ink` / Codeware) integration.
+  Mod Settings / CET switches, and UI (`ink` / Codeware) integration. Use C++ and/or Redscript
+  where each best fits the task.
 
 - **Ownership & Dependency Direction:** `SkinShaker` defines what the player wants and how choices
-  are presented or filtered; `IronFixer` provides the underlying appearance data and executes the
-  requested appearance operations. `IronFixer` must never depend on `SkinShaker`, UI, saved player
-  settings, or mod-specific presentation rules.
+  are presented or filtered, using a simplified understanding of weapon composition (e.g., scopes,
+  muzzles and appearances); `IronFixer` resolves the underlying engine relationships and executes
+  the requested appearance operations. `IronFixer` must never depend on `SkinShaker`, UI, saved
+  player settings, or mod-specific presentation rules.
 
 - **Minimalist Domain Scope:** `IronFixer` must never wrap engine subsystems it does not directly
   require (e.g., do not add `ink` UI wrappers to `IronFixer` on `SkinShaker`'s behalf).
@@ -45,6 +47,9 @@
 - **Engine Thread Affinity:** Never assume REDengine objects or `RED4ext.SDK` APIs are safe to
   access from arbitrary background threads. Confine live engine interactions and native side
   effects to verified engine execution contexts.
+
+- **Event-Driven Logic:** Prefer driving `SkinShaker` logic through the smallest sufficient set of
+  engine callbacks rather than polling or scanning engine state.
 
 - **Non-Blocking & Clean Shutdown:** Never block engine threads waiting on background work, and do
   not hold internal locks across engine calls or consumer callbacks. Ensure pending work and
@@ -74,6 +79,9 @@
   requested.
 
 - Changes to AGENTS.md itself require a full proposed diff and explicit approval before committing.
+
+- ChatGPT web agents should use the GitHub integration to publish commits and branch updates
+  instead of `git push`, as they lack agent-assigned SSH authorization keys.
 
 
 ## Architectural integrity and maintainability
@@ -146,8 +154,8 @@
 ## How to Use Existing code & Docs
 
 - **Legacy Runtime (`runtime/`) = Intent Only:** Use existing Lua runtime to understand *what*
-  features and outcomes are intended, not *how to structure C++ code. Do not port Lua defensive
-  guards, callback chains, or state-passing workarounds.
+  features and outcomes are intended, not *how* to structure the new implementation. Do not port
+  Lua defensive guards, callback chains, or state-passing workarounds.
 
 - **Prior Docs (`docs/ai/`) = Field Observations, Not Contracts:** Treat previous AI documentation
   and experiments as clues about engine behavior observed under CET's limitations -- never as
@@ -223,5 +231,6 @@
   - Python: ruff
   - Lua: stylua, lua-language-server
   - Redscript: `redscript_cli` (configured via environment file, or built locally in git-ignored
-    directory)
+    directory). ChatGPT web agents can use TRIGGERcmd on `skinshaker-c77-ai`:
+    `skinshaker-lint-reds` validates the current checkout; `skinshaker-reds` pulls and validates.
   - C++: to be established
