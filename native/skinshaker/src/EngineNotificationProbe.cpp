@@ -154,7 +154,7 @@ void LogCandidates(const std::shared_ptr<spdlog::logger>& logger)
             ++logged;
             logger->info(
                 "[Temporary] [EN] candidate method; class={}; name={}; params={}; native={}", name,
-                method, function->params.Size(), function->flags.isNative);
+                method, function->params.Size(), static_cast<bool>(function->flags.isNative));
         }
     }
 }
