@@ -1,6 +1,6 @@
 #include "Diagnostics.hpp"
+#include "EngineNotificationProbe.hpp"
 #include "ExecutionHost.hpp"
-#include "MaterialApplicationProbe.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -43,7 +43,7 @@ struct PluginState {
     // flights.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
-    SkinShaker::MaterialApplicationProbe materialApplicationProbe;
+    SkinShaker::EngineNotificationProbe engineNotificationProbe;
     bool updateObserved = false;
     bool contextWarning = false;
 };
@@ -81,11 +81,10 @@ bool OnRunning(RED4ext::CGameApplication*)
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
         if (state.flights->Activate()) {
-            state.materialApplicationProbe.Start(state.flights->GetRequestFactory(),
-                                                 state.native.GetPoster(), state.probeLogger);
+            state.engineNotificationProbe.Start(state.native.GetPoster(), state.probeLogger);
         }
     } catch (const std::exception& error) {
-        state.probeLogger->error("Material application probe start failed: {}", error.what());
+        state.probeLogger->error("Engine notification probe start failed: {}", error.what());
     }
 
     return true;
@@ -106,11 +105,11 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         if (result.status == IronFixer::NativePumpStatus::Active) {
             const auto progress = state.flights->Poll(1);
             if (progress.retired) {
-                state.probeLogger->debug("[Temporary] [MD] retired={}; pending={}",
+                state.probeLogger->debug("[Temporary] [EN] retired={}; pending={}",
                                          progress.retired, progress.pending);
             }
 
-            state.materialApplicationProbe.Update(state.execution);
+            state.engineNotificationProbe.Update(state.execution);
         }
 
         if (!state.updateObserved) {
@@ -135,7 +134,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
-        pluginState->materialApplicationProbe.Close();
+        pluginState->engineNotificationProbe.Close();
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -185,7 +184,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->execution.RequestShutdown();
-                state->materialApplicationProbe.Close();
+                state->engineNotificationProbe.Close();
                 state->flights->CloseAdmission();
                 state->native.Close();
                 state->execution.Join();
@@ -193,9 +192,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
                     // diagnostic chain until process exit, never block or destroy in-flight
-                    // backing on an unverified thread. MD has no dependent jobs or callbacks.
+                    // backing on an unverified thread. EN does not submit resource flights.
                     state->lifecycleLogger->warn(
-                        "Material application probe exited early; retaining "
+                        "Engine notification probe exited early; retaining "
                         "undrained backing until process exit.");
                     [[maybe_unused]] auto* retained = state->flights.release();
                 }
@@ -212,7 +211,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "preview material lifecycle probe enabled.");
+                                     "engine notification probe enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{
@@ -221,6 +220,10 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         if (!sdk->gameStates->Add(pluginHandle, RED4ext::EGameStateType::Running, &runningState)) {
             throw std::runtime_error(
                 "Could not register the native execution context's Running callbacks.");
+        }
+
+        if (!SkinShaker::EngineNotificationProbe::Register()) {
+            throw std::runtime_error("Could not register the EN native ingress.");
         }
 
         pluginState = state.release();
