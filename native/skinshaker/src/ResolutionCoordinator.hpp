@@ -56,6 +56,23 @@ class ResolutionCoordinator {
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceCatalogue>
     Catalogue() const noexcept;
 
+    /** [VerifiedEngineContext] Describe exact group keys from the current immutable observation.
+     * Diagnostic presentation only; never enumerates the engine or initiates a load.
+     */
+    void Inspect(TargetContext context) const;
+
+    /** [VerifiedEngineContext] Select one exact observed group and named definition in its
+     * provider, against the inspected request ID. Reject a stale observation or invalid key.
+     * Replacing intent cancels the previous comparison; no material mutation.
+     */
+    [[nodiscard]] bool Select(TargetContext context, std::uint64_t observationId,
+                              std::size_t groupIndex, RED4ext::CName definition,
+                              ExecutionHost& host);
+
+    /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
+    [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
+    Reconciliation(TargetContext context) const noexcept;
+
   private:
     // The worker only owns this publication slot, not the coordinator or engine objects.
     template <class Value> struct Publication {
@@ -121,6 +138,7 @@ class ResolutionCoordinator {
 
     using LiveRequest = Request<ResolvedTargetAppearance>;
     using CatalogueRequest = Request<IronFixer::ResolvedAppearanceCatalogue>;
+    using SelectionRequest = Request<IronFixer::ResolvedAppearanceReconciliation>;
 
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);
@@ -128,7 +146,9 @@ class ResolutionCoordinator {
     std::shared_ptr<spdlog::logger> logger;
     IronFixer::LiveAppearanceResolutionPipeline livePipeline;
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
+    IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
     std::array<std::optional<LiveRequest>, 2> live;
+    std::array<std::optional<SelectionRequest>, 2> selections;
     std::optional<CatalogueRequest> catalogue;
     std::uint64_t nextRequestId = 0;
 };

@@ -60,7 +60,14 @@ Step ValidateRecipe(Context& context)
 
     if (recipe.expected) {
         const auto valid = std::visit(
-            [&recipe](const auto& expected) {
+            [&recipe](const auto& value) {
+                const auto& expected = [&]() -> const auto& {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(value)>, OwnedItemQuery>) {
+                        return value.identity;
+                    } else {
+                        return value;
+                    }
+                }();
                 if (expected.context != recipe.context || !expected.owner ||
                     !expected.item.tdbid.IsValid()) {
                     return false;
@@ -121,17 +128,59 @@ Step ReadAssembly(Context& context, const PostNativeTask& native)
                             if constexpr (std::is_same_v<std::decay_t<decltype(identity)>,
                                                          LiveAssemblyIdentity>) {
                                 return payload.assembly->identity == identity;
+                            } else if constexpr (std::is_same_v<std::decay_t<decltype(identity)>,
+                                                                OwnedItemQuery>) {
+                                return OwnedIdentity(payload.assembly->identity) ==
+                                       identity.identity;
                             } else {
                                 return OwnedIdentity(payload.assembly->identity) == identity;
                             }
                         },
                         *expected);
 
-                    if (!matches) {
+                    if (!matches && !std::holds_alternative<OwnedItemQuery>(*expected)) {
                         return Fail(LiveAppearanceError::AssemblyIdentityMismatch);
                     }
                 }
 
+                return Advance{};
+            });
+        });
+}
+
+Step ResolveItemQuery(Context& context, const PostNativeTask& native)
+{
+    const auto& expected = context.GetRecipe().expected;
+    const auto* query = expected ? std::get_if<OwnedItemQuery>(&*expected) : nullptr;
+    if (!query) {
+        return Advance{};
+    }
+
+    const auto& assembly = context.GetPayload().assembly;
+    if (!assembly) {
+        return PipelineError::InvalidStageResult;
+    }
+
+    const auto mounted = OwnedIdentity(assembly->identity);
+    if (mounted == query->identity) {
+        return Advance{};
+    }
+
+    // Never use a query to cross owner/context boundaries.
+    if (mounted.context != query->identity.context || mounted.owner != query->identity.owner ||
+        mounted.item.tdbid != query->identity.item.tdbid) {
+        return Fail(LiveAppearanceError::AssemblyIdentityMismatch);
+    }
+
+    return context.Await<OwnedItemLookupResult>(
+        MakeOwnedItemLookupRequest(native, query->identity),
+        [mounted, requested = query->identity](Context& resumed, OwnedItemLookupResult result) {
+            return Consume(result, [&](OwnedItemIdentity resolved) -> Step {
+                if (resolved != mounted) {
+                    return Fail(LiveAppearanceError::AssemblyIdentityMismatch);
+                }
+
+                resumed.GetPayload().resolvedQuery = requested;
                 return Advance{};
             });
         });
@@ -265,7 +314,7 @@ Step RecheckComposition(Context& context, const PostNativeTask& native)
 
 Step RecheckAssembly(Context& context, const PostNativeTask& native)
 {
-    if (!IncludesLogical(context.GetRecipe())) {
+    if (!IncludesLogical(context.GetRecipe()) && !context.GetPayload().resolvedQuery) {
         return Advance{};
     }
 
@@ -339,7 +388,8 @@ ResolvedLiveAppearance Finalize(LiveAppearancePayload&& payload)
     }
 
     return {std::move(*payload.assembly), std::move(payload.composition), std::move(payload.groups),
-            std::move(payload.logical),   std::move(payload.records),     std::move(scopes)};
+            std::move(payload.logical),   std::move(payload.records),     std::move(scopes),
+            payload.resolvedQuery};
 }
 
 } // namespace
@@ -349,9 +399,10 @@ MakeLiveAppearanceResolutionPipeline(const NativeFlightRegistry::RequestFactory&
                                      const PostNativeTask& native)
 {
     std::vector<LiveAppearanceResolutionPipeline::StageType> stages;
-    stages.reserve(7 + appearanceScopes.size());
+    stages.reserve(8 + appearanceScopes.size());
     stages.emplace_back(ValidateRecipe);
     stages.emplace_back([native](Context& context) { return ReadAssembly(context, native); });
+    stages.emplace_back([native](Context& context) { return ResolveItemQuery(context, native); });
     stages.emplace_back([native](Context& context) { return ReadComposition(context, native); });
     stages.emplace_back([native](Context& context) { return ReadRecord(context, native, 0); });
 

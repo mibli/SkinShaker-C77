@@ -12,6 +12,13 @@ namespace IronFixer {
 /** Choose the required knowledge. ObservedOnly never requests records, tables or item data. */
 enum class LiveAppearanceDetail : std::uint8_t { ObservedOnly, LogicalAssociations };
 
+/** A lookup request, not an asserted exact identity. Only the engine's returned ItemID
+ * can authorize a different mounted representation; no fields are ignored.
+ */
+struct OwnedItemQuery {
+    OwnedItemIdentity identity;
+};
+
 /** Read an explicitly selected owner context. A request may guard the exact owned item
  * known from a notification, or the full identity of an already observed assembly.
  * Neither identity is normalized across contexts.
@@ -19,7 +26,7 @@ enum class LiveAppearanceDetail : std::uint8_t { ObservedOnly, LogicalAssociatio
 struct LiveAppearanceRecipe {
     ItemOwnerContext context;
     LiveAppearanceDetail detail = LiveAppearanceDetail::LogicalAssociations;
-    std::optional<std::variant<OwnedItemIdentity, LiveAssemblyIdentity>> expected;
+    std::optional<std::variant<OwnedItemIdentity, LiveAssemblyIdentity, OwnedItemQuery>> expected;
 };
 
 /** One observed provider/name pair, including incomplete or zero stamps. Indices refer to
@@ -73,6 +80,8 @@ struct ResolvedLiveAppearance {
     std::vector<LogicalAppearanceOccurrence> logical;
     std::vector<LogicalRecordEvidence> records;
     std::vector<FactoryCatalogueScope> catalogueScopes;
+    // Provenance of an engine-resolved query that differed from the mounted identity.
+    std::optional<OwnedItemIdentity> resolvedQuery;
 };
 
 /** Operation-local knowledge retained on failure or cancellation. Complete table rows are
@@ -85,6 +94,7 @@ struct LiveAppearancePayload {
     std::vector<LogicalAppearanceOccurrence> logical;
     std::vector<LogicalRecordEvidence> records;
     std::vector<FactoryCatalogue> factories;
+    std::optional<OwnedItemIdentity> resolvedQuery;
 };
 
 enum class LiveAppearanceError : std::uint8_t {
@@ -108,6 +118,8 @@ using LiveAppearanceResolutionPipeline = Pipeline<LiveAppearanceRecipe, LiveAppe
  * Missing record/alias associations remain evidence rather than inferred variants. Failed
  * native/table work or changed identity/membership terminates with the owned partial payload.
  * An expected identity is checked on the first LA read, before IC or table requests.
+ * An explicit OwnedItemQuery may resolve via transaction data on mismatch, then requires
+ * exact equality with the observed mounted identity; subsequent reads remain exact.
  * No .app extraction, catalogue of definitions, entity spawn, mutation or persistent cache;
  * exact observed keys may be passed separately to authored resolution when needed.
  * Host must continue pumping registered CSV flights through terminal retirement.

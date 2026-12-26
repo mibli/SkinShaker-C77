@@ -95,7 +95,8 @@ ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::Request
                                              std::shared_ptr<spdlog::logger> logger)
     : logger(std::move(logger)),
       livePipeline(MakeLiveAppearanceResolutionPipeline(factory, native)),
-      authoredPipeline(MakeAppearanceResolutionPipeline(factory, native))
+      authoredPipeline(MakeAppearanceResolutionPipeline(factory, native)),
+      reconciliationPipeline(MakeAppearanceReconciliationPipeline(factory, native))
 {
 }
 
@@ -106,11 +107,13 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
 
     for (const auto context : {TargetContext::World, TargetContext::Preview}) {
         auto& current = live[static_cast<std::size_t>(context)];
+        auto& selection = selections[static_cast<std::size_t>(context)];
         const auto demand = context == TargetContext::World ? session : previewDemand;
         const auto target = lifecycle.Target(context);
 
         if (!lifecycle.SessionReady() || !demand || !target ||
             (!target->visual && !target->seeded)) {
+            selection.reset();
             current.reset();
             continue;
         }
@@ -122,6 +125,7 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
             continue;
         }
 
+        selection.reset();
         current.reset();
         current.emplace(*target, *demand, RequestStamp{++nextRequestId, lifecycle.Epoch()});
         SubmitLive(context, *current, host);
@@ -158,7 +162,7 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
     request.operation = host.Submit(
         livePipeline,
         LiveAppearanceRecipe{NativeContext(context), LiveAppearanceDetail::LogicalAssociations,
-                             expected},
+                             OwnedItemQuery{expected}},
         {},
         [sink = logger, publication = request.publication, target, relevance, id, expected,
          path](LiveAppearanceResolutionPipeline::Outcome outcome) noexcept {
@@ -172,8 +176,21 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
 
                 if (auto* resolved = std::get_if<ResolvedLiveAppearance>(&outcome)) {
                     if (!MatchesIdentity(resolved->assembly.identity, expected)) {
-                        LogIdentityMismatch(*sink, id, path, target, resolved->assembly.identity);
-                        return;
+                        if (!resolved->resolvedQuery || *resolved->resolvedQuery != expected) {
+                            LogIdentityMismatch(*sink, id, path, target,
+                                                resolved->assembly.identity);
+                            return;
+                        }
+
+                        sink->debug("Live identity resolved through transaction; request={}; "
+                                    "context={}; requestedStructure={}; mountedStructure={}; "
+                                    "record={}; seed={}; counter={}; flags={}",
+                                    id, path, expected.item.structure,
+                                    resolved->assembly.identity.item.structure,
+                                    resolved->assembly.identity.item.tdbid.value,
+                                    resolved->assembly.identity.item.rngSeed,
+                                    resolved->assembly.identity.item.uniqueCounter,
+                                    resolved->assembly.identity.item.flags);
                     }
 
                     // No desired finish has been selected yet. An empty target list means
@@ -227,10 +244,11 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
                                std::get_if<LiveAppearanceResolutionPipeline::Failed>(&outcome)) {
                     // The LR recipe rejects a foreign owner/item before any composition
                     // or catalogue work. The initial rejected snapshot is retained in partial.
-                    if (failure->partial.assembly &&
+                    if (failure->partial.assembly && !failure->partial.resolvedQuery &&
                         !MatchesIdentity(failure->partial.assembly->identity, expected)) {
                         LogIdentityMismatch(*sink, id, path, target,
                                             failure->partial.assembly->identity);
+                        LogFailure(*sink, "Identity lookup", id, target.item.record, *failure);
                         return;
                     }
 
@@ -317,6 +335,10 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close() noexcept
 {
+    for (auto& selection : selections) {
+        selection.reset();
+    }
+
     for (auto& request : live) {
         request.reset();
     }
@@ -334,6 +356,154 @@ ResolutionCoordinator::Live(TargetContext context) const noexcept
 std::shared_ptr<const ResolvedAppearanceCatalogue> ResolutionCoordinator::Catalogue() const noexcept
 {
     return catalogue ? catalogue->Result() : nullptr;
+}
+
+void ResolutionCoordinator::Inspect(TargetContext context) const
+{
+    const auto& slot = live[static_cast<std::size_t>(context)];
+    const auto* request = slot ? &*slot : nullptr;
+    const auto result = request ? request->Result() : nullptr;
+    if (!request || !result) {
+        logger->info("Selection inspect unavailable; context={}", ContextName(context));
+        return;
+    }
+
+    logger->info("Selection inspect; context={}; observation={}; weapon={}; groups={}",
+                 ContextName(context), request->stamp.id,
+                 result->observed.assembly.identity.weapon.hash, result->observed.groups.size());
+    for (std::size_t index = 0; index < result->observed.groups.size(); ++index) {
+        const auto& group = result->observed.groups[index];
+        if (group.ExactKey()) {
+            const auto* name = group.definition.ToString();
+            logger->info("Selection group; observation={}; index={}; provider={}; definition={}; "
+                         "definitionHash={}; components={}; candidates={}",
+                         request->stamp.id, index, group.provider.hash, name ? name : "",
+                         group.definition.hash, group.componentIndices.size(),
+                         group.logicalCandidates.size());
+        }
+    }
+}
+
+bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observationId,
+                                   std::size_t groupIndex, RED4ext::CName definition,
+                                   ExecutionHost& host)
+{
+    const auto index = static_cast<std::size_t>(context);
+    const auto& slot = live[index];
+    const auto* current = slot ? &*slot : nullptr;
+    const auto snapshot = current ? current->Result() : nullptr;
+    if (!current || !snapshot || current->stamp.id != observationId ||
+        groupIndex >= snapshot->observed.groups.size() || definition.IsNone()) {
+        logger->info("Selection rejected; context={}; observation={}; group={}; "
+                     "reason=stale-or-invalid",
+                     ContextName(context), observationId, groupIndex);
+        return false;
+    }
+
+    const auto key = snapshot->observed.groups[groupIndex].ExactKey();
+    if (!key) {
+        logger->info("Selection rejected; observation={}; group={}; reason=incomplete-stamp",
+                     observationId, groupIndex);
+        return false;
+    }
+
+    auto& selection = selections[index];
+    selection.reset();
+    selection.emplace(current->target, current->relevance.get_token(),
+                      RequestStamp{++nextRequestId, current->stamp.epoch});
+
+    const auto id = selection->stamp.id;
+    const auto relevance = selection->relevance.get_token();
+    const auto targetToken = selection->target.token;
+    const auto demand = selection->demand;
+    const auto path = ContextName(context);
+
+    // Keep the exact immutable observation alive without copying it or holding the coordinator.
+    auto observation = std::shared_ptr<const ResolvedLiveAppearance>(snapshot, &snapshot->observed);
+    const AppearanceDefinitionKey desired{key->provider, definition};
+    const auto record = snapshot->observed.assembly.identity.item.tdbid.value;
+    logger->info("Selection request; request={}; observation={}; context={}; provider={}; "
+                 "current={}; desired={}",
+                 id, observationId, path, key->provider.hash, key->definition.hash,
+                 definition.hash);
+    selection->operation = host.Submit(
+        reconciliationPipeline,
+        AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}}}}, {},
+        [sink = logger, publication = selection->publication, relevance, targetToken, demand, id,
+         observationId, path, record](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
+            try {
+                if (relevance.stop_requested() || targetToken.stop_requested() ||
+                    demand.stop_requested()) {
+                    sink->info("Selection discarded; request={}; observation={}; reason=superseded",
+                               id, observationId);
+                    return;
+                }
+
+                if (auto* resolved = std::get_if<ResolvedAppearanceReconciliation>(&outcome)) {
+                    auto result = std::make_shared<const ResolvedAppearanceReconciliation>(
+                        std::move(*resolved));
+                    if (relevance.stop_requested() || targetToken.stop_requested() ||
+                        demand.stop_requested()) {
+                        sink->info(
+                            "Selection discarded; request={}; observation={}; reason=superseded",
+                            id, observationId);
+                        return;
+                    }
+
+                    publication->result.store(result);
+                    for (const auto& group : result->comparison.comparisons) {
+                        const auto materials =
+                            std::ranges::count_if(group.pairs, [](const auto& pair) {
+                                return pair.difference == ComponentDifference::MeshAppearanceOnly;
+                            });
+                        const auto structural =
+                            std::ranges::count_if(group.pairs, [](const auto& pair) {
+                                return pair.difference == ComponentDifference::OtherFields;
+                            });
+                        sink->info("Selection comparison; request={}; status={}; pairs={}; "
+                                   "materialOnly={}; otherFields={}; unmatchedCurrent={}; "
+                                   "unmatchedDesired={}; ambiguousCurrent={}; ambiguousDesired={}",
+                                   id, static_cast<unsigned>(group.status), group.pairs.size(),
+                                   materials, structural, group.unmatchedCurrent.size(),
+                                   group.unmatchedDesired.size(), group.ambiguousCurrent.size(),
+                                   group.ambiguousDesired.size());
+                    }
+
+                    sink->info("Selection resolved; request={}; observation={}; context={}; "
+                               "preserved={}; groups={}; neededDefinitions={}; workerThread={}",
+                               id, observationId, path, result->comparison.preservedCurrent.size(),
+                               result->comparison.comparisons.size(),
+                               result->comparison.neededDefinitions.size(), GetCurrentThreadId());
+                } else if (const auto* failure =
+                               std::get_if<AppearanceReconciliationPipeline::Failed>(&outcome)) {
+                    LogFailure(*sink, "Selection", id, record, *failure);
+                } else {
+                    sink->info("Selection cancelled; request={}; observation={}", id,
+                               observationId);
+                }
+            } catch (...) {
+                publication->result.store(nullptr);
+                try {
+                    sink->error("Selection delivery failed; request={}", id);
+                } catch (...) {
+                    return;
+                }
+            }
+        });
+    selection->Link();
+    if (!selection->operation) {
+        logger->info("Selection admission rejected; request={}", id);
+        return false;
+    }
+
+    return true;
+}
+
+std::shared_ptr<const ResolvedAppearanceReconciliation>
+ResolutionCoordinator::Reconciliation(TargetContext context) const noexcept
+{
+    const auto& selection = selections[static_cast<std::size_t>(context)];
+    return selection ? selection->Result() : nullptr;
 }
 
 } // namespace SkinShaker

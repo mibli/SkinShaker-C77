@@ -117,6 +117,30 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                     state.resolution.Synchronize(state.lifecycle, state.execution);
                 }
 
+                // [Temporary] Optional explicit CET command, consumed only after lifecycle ingress.
+                if (auto command = state.notifications.TakeSelectionCommand()) {
+                    if (command->context != 1 && command->context != 2) {
+                        state.resolutionLogger->info("Selection command rejected; invalid context");
+                    } else {
+                        const auto context = command->context == 1
+                                                 ? SkinShaker::TargetContext::World
+                                                 : SkinShaker::TargetContext::Preview;
+                        if (command->inspect) {
+                            state.resolution.Inspect(context);
+                        } else if (command->group >= 0) {
+                            RED4ext::CName definition;
+                            definition.hash = command->definition;
+                            static_cast<void>(
+                                state.resolution.Select(context, command->observation,
+                                                        static_cast<std::size_t>(command->group),
+                                                        definition, state.execution));
+                        } else {
+                            state.resolutionLogger->info(
+                                "Selection command rejected; invalid group");
+                        }
+                    }
+                }
+
                 static_cast<void>(state.native.Pump(1));
             }
 
@@ -223,7 +247,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info("SkinShaker native initialized; execution host running; "
-                                     "event-driven composition and reconciliation enabled.");
+                                     "event-driven appearance selection (read-only) enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

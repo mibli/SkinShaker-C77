@@ -1,7 +1,10 @@
 #pragma once
 
 #include <ironfixer/AppearanceComparison.hpp>
+#include <ironfixer/AppearancePackage.hpp>
+
 #include <ironfixer/LiveAppearanceResolution.hpp>
+#include <memory>
 
 #include <span>
 
@@ -42,5 +45,41 @@ struct AppearanceReconciliation {
 [[nodiscard]] AppearanceReconciliation
 ReconcileAppearance(const ResolvedLiveAppearance& current,
                     std::span<const AppearanceGroupTarget> targets);
+
+/** Explicit target intent against one immutable observation. No implicit variant choice. */
+struct AppearanceReconciliationRecipe {
+    std::shared_ptr<const ResolvedLiveAppearance> observation;
+    std::vector<AppearanceGroupTarget> targets;
+};
+
+/** Owns both inputs for the reported comparison indices. */
+struct ResolvedAppearanceReconciliation {
+    std::shared_ptr<const ResolvedLiveAppearance> observation;
+    std::vector<AppearanceGroupTarget> targets;
+    AppearanceReconciliation comparison;
+};
+
+struct AppearanceReconciliationPayload {
+    std::shared_ptr<const ResolvedLiveAppearance> observation;
+    std::vector<AppearanceGroupTarget> targets;
+    std::optional<AppearanceReconciliation> comparison;
+};
+
+enum class ReconciliationRecipeError : std::uint8_t { MissingObservation, UnexpectedPackage };
+
+using AppearanceReconciliationFailure =
+    std::variant<ReconciliationRecipeError, AppearancePackageError, ResourceReadError,
+                 NativeRequestError>;
+using AppearanceReconciliationPipeline =
+    Pipeline<AppearanceReconciliationRecipe, AppearanceReconciliationPayload,
+             ResolvedAppearanceReconciliation, AppearanceReconciliationFailure>;
+
+/** [ConsumerThread] Compare explicit targets, resolve only missing exact keys identified
+ * by RC, then compare again. The caller retains relevance and supplies the verified context
+ * and flight lifetime protection. No selection policy, application, cache or native mutation.
+ */
+[[nodiscard]] AppearanceReconciliationPipeline
+MakeAppearanceReconciliationPipeline(const NativeFlightRegistry::RequestFactory& factory,
+                                     const PostNativeTask& native);
 
 } // namespace IronFixer

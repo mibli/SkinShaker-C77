@@ -317,6 +317,56 @@ InstalledCompositionRead ReadComposition(const OwnedItemIdentity& identity,
     return result;
 }
 
+OwnedItemLookupRead ReadOwnedItemIdentity(const OwnedItemIdentity& query,
+                                          const LifecycleToken& token)
+{
+    if (!query.owner || !query.item.tdbid.IsValid()) {
+        return Fail(InstalledCompositionError::InvalidItemIdentity);
+    }
+
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return Fail(InstalledCompositionError::EngineUnavailable);
+    }
+
+    auto lookup = ReadAttachedOwner(*rtti, query.context, token);
+    if (const auto* failure = std::get_if<OwnerAccessFailure>(&lookup)) {
+        return OwnerFailure(*failure);
+    }
+
+    auto& owner = std::get<NativeOwnerAccess>(lookup);
+    if (owner.ownerID != query.owner) {
+        return Fail(InstalledCompositionError::OwnerMismatch);
+    }
+
+    if (token.stop_requested()) {
+        return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    auto dataRead = ReadTransactionData(*rtti, owner, query.item);
+    if (const auto* failure = std::get_if<InstalledCompositionFailure>(&dataRead)) {
+        return *failure;
+    }
+
+    const auto& data = std::get<ScriptHandle>(dataRead);
+    auto identity = ReadDataID(*rtti, *data);
+    if (const auto* failure = std::get_if<InstalledCompositionFailure>(&identity)) {
+        return *failure;
+    }
+
+    if (token.stop_requested()) {
+        return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    const auto* entity = CheckedEntity(owner.owner, rtti->GetClass(RED4ext::ent::Entity::NAME));
+    if (!entity || entity->entityID != query.owner ||
+        entity->status != RED4ext::EntityStatus::Attached) {
+        return Fail(InstalledCompositionError::ChangedDuringRead);
+    }
+
+    return OwnedItemIdentity{query.context, query.owner, std::get<RED4ext::ItemID>(identity)};
+}
+
 } // namespace
 
 InstalledCompositionRequest MakeInstalledCompositionRequest(PostNativeTask native,
@@ -324,6 +374,13 @@ InstalledCompositionRequest MakeInstalledCompositionRequest(PostNativeTask nativ
 {
     return MakeNativeRequest(std::move(native), [identity](const LifecycleToken& token) {
         return ReadComposition(identity, token);
+    });
+}
+
+OwnedItemLookupRequest MakeOwnedItemLookupRequest(PostNativeTask native, OwnedItemIdentity query)
+{
+    return MakeNativeRequest(std::move(native), [query](const LifecycleToken& token) {
+        return ReadOwnedItemIdentity(query, token);
     });
 }
 

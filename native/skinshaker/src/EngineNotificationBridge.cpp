@@ -34,6 +34,8 @@ struct Ingress {
     std::atomic_bool pending{false};
     std::atomic<IngressFailure> failure{IngressFailure::None};
     std::atomic_bool accepting{true};
+    std::optional<AppearanceSelectionCommand> selectionCommand;
+    std::atomic_bool selectionPending{false};
 };
 
 Ingress& Queue()
@@ -85,6 +87,43 @@ void Notify(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*, const RED
     Push(event);
 }
 
+// [Temporary] Native console entry points perform no engine reads or selection work.
+void PushSelection(AppearanceSelectionCommand command)
+{
+    auto& queue = Queue();
+    std::lock_guard lock(queue.mutex);
+    if (!queue.accepting.load() || queue.failure.load() != IngressFailure::None) {
+        return;
+    }
+
+    queue.selectionCommand = command;
+    queue.selectionPending.store(true);
+}
+
+void InspectSelection(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                      const RED4ext::rtti::IType*)
+{
+    AppearanceSelectionCommand command;
+    RED4ext::GetParameter(frame, &command.context);
+    ++frame->code;
+    PushSelection(command);
+}
+
+void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                      const RED4ext::rtti::IType*)
+{
+    AppearanceSelectionCommand command;
+    command.inspect = false;
+    RED4ext::CName name;
+    RED4ext::GetParameter(frame, &command.context);
+    RED4ext::GetParameter(frame, &command.observation);
+    RED4ext::GetParameter(frame, &command.group);
+    RED4ext::GetParameter(frame, &name);
+    ++frame->code;
+    command.definition = name.hash;
+    PushSelection(command);
+}
+
 void RegisterTypes()
 {
 }
@@ -104,6 +143,23 @@ void PostRegisterTypes()
     function->AddParam("gameItemID", "item");
     function->AddParam("gameItemID", "part");
     rtti->RegisterFunction(function);
+
+    auto* inspect = RED4ext::CGlobalFunction::Create(
+        "SkinShakerInspectAppearance", "SkinShakerInspectAppearance", &InspectSelection);
+    inspect->flags.isNative = true;
+    inspect->flags.isStatic = true;
+    inspect->AddParam("Int32", "context");
+    rtti->RegisterFunction(inspect);
+
+    auto* select = RED4ext::CGlobalFunction::Create(
+        "SkinShakerSelectAppearance", "SkinShakerSelectAppearance", &SelectAppearance);
+    select->flags.isNative = true;
+    select->flags.isStatic = true;
+    select->AddParam("Int32", "context");
+    select->AddParam("Uint64", "observation");
+    select->AddParam("Int32", "group");
+    select->AddParam("CName", "definition");
+    rtti->RegisterFunction(select);
 }
 
 ItemIdentifier CopyItem(const RED4ext::ItemID& item)
@@ -327,6 +383,22 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
     }
 
     return !queue.pending.load();
+}
+
+std::optional<AppearanceSelectionCommand> EngineNotificationBridge::TakeSelectionCommand()
+{
+    auto& queue = Queue();
+    if (!queue.accepting.load() || !queue.selectionPending.load()) {
+        return std::nullopt;
+    }
+
+    std::unique_lock lock(queue.mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !queue.accepting.load()) {
+        return std::nullopt;
+    }
+
+    queue.selectionPending.store(false);
+    return std::exchange(queue.selectionCommand, std::nullopt);
 }
 
 void EngineNotificationBridge::Close(LifecycleCoordinator& coordinator) noexcept

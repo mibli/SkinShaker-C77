@@ -69,4 +69,16 @@ using InstalledCompositionRequest =
 [[nodiscard]] InstalledCompositionRequest
 MakeInstalledCompositionRequest(PostNativeTask native, OwnedItemIdentity identity);
 
+using OwnedItemLookupRead = std::variant<OwnedItemIdentity, InstalledCompositionFailure>;
+using OwnedItemLookupResult = NativeResult<OwnedItemLookupRead>;
+using OwnedItemLookupRequest =
+    std::function<bool(const LifecycleToken&, std::function<void(OwnedItemLookupResult)>)>;
+
+/** [WorkerThread] Resolve an owner-scoped item query through GetItemData/GetID.
+ * Returns the authoritative returned identity without asserting equality to the query.
+ * The caller must validate the returned identity against its intended observation.
+ */
+[[nodiscard]] OwnedItemLookupRequest MakeOwnedItemLookupRequest(PostNativeTask native,
+                                                                OwnedItemIdentity query);
+
 } // namespace IronFixer

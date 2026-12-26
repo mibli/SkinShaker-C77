@@ -95,6 +95,14 @@ On worker completion, the coordinator publishes one immutable `ResolvedTargetApp
 
 [Associated resolution stress run](ai/weapon-appearance-evidence.md#native-associated-resolution) confirmed 112 terminal outcomes, 29 superseded deliveries, 38 preserve-only baselines, and drained ordinary exit. Four strict identity mismatches localized to notified vs mounted structure. Part-edit notifications can occur without preview slot rebuild events; no forced refresh or polling is planned.
 
+## Explicit selection and identity lookup
+
+A notified ItemID is an owner-scoped query when explicitly requested. Exact equality with the first mounted LA is the fast path. On mismatch within the same owner/context/record, resolve the query via checked transaction GetItemData/GetID; accept only if the returned full identity exactly equals the mounted item. Preserve query provenance and recheck the full assembly; no structure/flags normalization. A failed lookup or disagreement remains a discard.
+
+An explicit selected provider group and desired definition are bound to an immutable current observation/request ID. RC first compares the selected keys and identifies missing descriptors; a sequential pipeline obtains only those exact packages, then recomputes comparison. Results own the observation and target descriptor inputs; all work is read-only and selection relevance is subordinate to the live request. No inferred mapping from root definition to attachments or forced preview invalidation. The temporary RTTI console commands inspect the current snapshot and select one explicit group, enqueueing values only; remove the diagnostic bridge when a real consumer is connected.
+
+[Identity/selection run](ai/weapon-appearance-evidence.md#native-explicit-selection) confirmed the authoritative Liberty lookup, all 23 live and 14 catalogue outcomes, and CET command ingress. All 17 selection calls rejected stale/invalid input; no positive explicit comparison yet. Replace manual observation IDs with equipment-slot queries for the next consumer iteration.
+
 ## Proposed operation flow
 
 ```mermaid
