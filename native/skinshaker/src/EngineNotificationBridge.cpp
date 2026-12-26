@@ -155,6 +155,26 @@ void SetAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, voi
     ReadAppearanceCommand(frame, AppearanceCommandKind::SetIntent);
 }
 
+// [Temporary] Explicit synthetic visibility target, not a persisted appearance selection.
+void ProbeVisibility(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                     const RED4ext::rtti::IType*)
+{
+    AppearanceSelectionCommand command;
+    command.kind = AppearanceCommandKind::ProbeVisibility;
+    RED4ext::TweakDBID part;
+    RED4ext::CName mode;
+    RED4ext::CName component;
+    RED4ext::GetParameter(frame, &command.slot);
+    RED4ext::GetParameter(frame, &part);
+    RED4ext::GetParameter(frame, &mode);
+    RED4ext::GetParameter(frame, &component);
+    ++frame->code;
+    command.partSlot = part.value;
+    command.definition = mode.hash;
+    command.component = component.hash;
+    PushSelection(std::move(command));
+}
+
 void ClearAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                            const RED4ext::rtti::IType*)
 {
@@ -242,6 +262,16 @@ void PostRegisterTypes()
     setIntent->AddParam("TweakDBID", "partSlot");
     setIntent->AddParam("CName", "definition");
     rtti->RegisterFunction(setIntent);
+
+    auto* visibility = RED4ext::CGlobalFunction::Create(
+        "SkinShakerProbeWeaponVisibility", "SkinShakerProbeWeaponVisibility", &ProbeVisibility);
+    visibility->flags.isNative = true;
+    visibility->flags.isStatic = true;
+    visibility->AddParam("Int32", "slot");
+    visibility->AddParam("TweakDBID", "partSlot");
+    visibility->AddParam("CName", "mode");
+    visibility->AddParam("CName", "component");
+    rtti->RegisterFunction(visibility);
 
     auto* clearIntent =
         RED4ext::CGlobalFunction::Create("SkinShakerClearWeaponAppearance",

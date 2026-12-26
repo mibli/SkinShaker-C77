@@ -6,9 +6,9 @@
 
 #include <ironfixer/AppearanceReconciliation.hpp>
 #include <ironfixer/AppearanceResolution.hpp>
+#include <ironfixer/ComponentApplication.hpp>
 #include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
-#include <ironfixer/MaterialApplication.hpp>
 
 #include <array>
 #include <atomic>
@@ -76,7 +76,8 @@ class ResolutionCoordinator {
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                         const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false,
-                        bool automatic = false);
+                        bool automatic = false, bool visibilityProbe = false,
+                        RED4ext::CName probeComponent = {});
 
     /** [VerifiedEngineContext] Cancel session intent and restore only matching live assemblies.
      * Detached baselines are retained until their exact assembly is observed or session ends. */
@@ -192,14 +193,14 @@ class ResolutionCoordinator {
     // Restoration is independent of cosmetic command relevance once a write was attempted.
     struct MaterialState {
         struct Retained {
-            IronFixer::MaterialBatch batch;
+            IronFixer::ComponentBatch batch;
             std::stop_token session;
             std::uint64_t request;
         };
 
         std::optional<Retained> active;
 
-        void Apply(IronFixer::MaterialBatch batch, std::int32_t slot,
+        void Apply(IronFixer::ComponentBatch batch, std::int32_t slot,
                    const std::stop_token& relevance, const std::stop_token& session,
                    spdlog::logger& logger, AppearanceQueryReply& reply, std::uint64_t request);
         void Restore(const std::stop_token& session, spdlog::logger& logger,
@@ -209,6 +210,10 @@ class ResolutionCoordinator {
 
     // One session-only user choice; restoration belongs to the exact mutated assembly,
     // not to the choice or observation. Detached baselines are bounded, never evicted silently.
+    // [Temporary] Synthetic desired descriptor variants for independently exercising the
+    // normal component comparison/application path on the chosen installed mesh group.
+    enum class VisibilityProbe : std::uint8_t { None, ChunkMask, Disable };
+
     struct AppearanceIntent {
         IronFixer::OwnedItemIdentity item;
         IronFixer::InstalledPart part;
@@ -216,17 +221,19 @@ class ResolutionCoordinator {
         std::int32_t slot;
         std::uint64_t id;
         std::stop_token session;
+        VisibilityProbe visibility = VisibilityProbe::None;
+        RED4ext::CName probeComponent;
     };
 
     struct IntentBatch {
-        IronFixer::MaterialBatch batch;
+        IronFixer::ComponentBatch batch;
         std::uint64_t intent;
         std::stop_token session;
         IronFixer::AssemblyLifetime lifetime;
     };
 
     void ReconcileIntent(TargetContext context, ExecutionHost& host);
-    void ApplyIntentBatch(IronFixer::MaterialBatch batch, std::uint64_t intentId,
+    void ApplyIntentBatch(IronFixer::ComponentBatch batch, std::uint64_t intentId,
                           const std::stop_token& relevance);
     void RetireExpiredIntentBatches();
     void ExpireIntent(bool closing);

@@ -113,9 +113,14 @@ TEST_F(AppearanceReconciliationTest, MaterialOnlyDifferenceRequiresEqualOtherCap
 
     values[0].mesh = Mesh{5, 42, 6};
     target.components = values;
+    const auto combined = CompareOne();
+    EXPECT_EQ(combined.comparisons[0].pairs[0].difference, Difference::OtherFields);
+
+    values[0].mesh = Mesh{5, 6, 6};
+    target.components = values;
     const auto mask = CompareOne();
     ASSERT_EQ(mask.comparisons[0].pairs.size(), 2U);
-    EXPECT_EQ(mask.comparisons[0].pairs[0].difference, Difference::OtherFields);
+    EXPECT_EQ(mask.comparisons[0].pairs[0].difference, Difference::ChunkMaskOnly);
 
     values[0].mesh = Mesh{5, 42, 7};
     Placement moved{};
@@ -132,10 +137,11 @@ TEST_F(AppearanceReconciliationTest, MaterialOnlyDifferenceRequiresEqualOtherCap
     EXPECT_EQ(skinning.comparisons[0].pairs[0].difference, Difference::OtherFields);
 
     values[0].skinning = components[0].descriptor.skinning;
+    values[0].mesh = components[0].descriptor.mesh;
     values[0].enabled = false;
     target.components = values;
     const auto enabled = CompareOne();
-    EXPECT_EQ(enabled.comparisons[0].pairs[0].difference, Difference::OtherFields);
+    EXPECT_EQ(enabled.comparisons[0].pairs[0].difference, Difference::EnabledOnly);
 }
 
 TEST_F(AppearanceReconciliationTest, DistinguishesAbsentDescriptorsFromExplicitEmpty)

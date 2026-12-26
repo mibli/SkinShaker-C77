@@ -76,7 +76,7 @@ const char* ContextLabel(ItemOwnerContext context)
 }
 
 void LogWrite(spdlog::logger& logger, const char* action, std::uint64_t id,
-              const LiveAssemblyIdentity& identity, const MaterialWriteResult& result)
+              const LiveAssemblyIdentity& identity, const ComponentWriteResult& result)
 {
     logger.info("Intent {}; intent={}; context={}; weapon={}; status={}; attempted={}; "
                 "refreshed={}; assemblyError={}; nativeThread={}",
@@ -173,9 +173,9 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
     });
     // Clearing or changing the choice never authorizes writing to another assembly.
     if (found != intentBatches.end() && (!intent || found->intent != intent->id)) {
-        const auto restored = RestoreMaterialBatch(found->batch, found->session, &found->lifetime);
+        const auto restored = RestoreComponentBatch(found->batch, found->session, &found->lifetime);
         LogWrite(*logger, "restore", found->intent, identity, restored);
-        if (restored.status == MaterialWriteStatus::Verified) {
+        if (restored.status == ComponentWriteStatus::Verified) {
             intentBatches.erase(found);
             logger->debug("Intent batch released; total={}", intentBatches.size());
         }
@@ -226,23 +226,23 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
     }
 
     if (found != intentBatches.end()) {
-        const auto held = VerifyMaterialBatch(found->batch, false, relevance, &found->lifetime);
+        const auto held = VerifyComponentBatch(found->batch, false, relevance, &found->lifetime);
         LogWrite(*logger, "held-verification", choice.id, identity, held);
-        if (held.status != MaterialWriteStatus::Verified) {
+        if (held.status != ComponentWriteStatus::Verified) {
             const auto original =
-                VerifyMaterialBatch(found->batch, true, relevance, &found->lifetime);
-            if (original.status == MaterialWriteStatus::Verified) {
+                VerifyComponentBatch(found->batch, true, relevance, &found->lifetime);
+            if (original.status == ComponentWriteStatus::Verified) {
                 // The exact same assembly reverted to the verified original. Reapply the same
                 // batch.
                 const auto reapplied =
-                    ApplyMaterialBatch(found->batch, relevance, &found->lifetime);
+                    ApplyComponentBatch(found->batch, relevance, &found->lifetime);
                 LogWrite(*logger, "reapply", choice.id, identity, reapplied);
-                if (reapplied.status != MaterialWriteStatus::Verified ||
+                if (reapplied.status != ComponentWriteStatus::Verified ||
                     relevance.stop_requested()) {
                     const auto rollback =
-                        RestoreMaterialBatch(found->batch, found->session, &found->lifetime);
+                        RestoreComponentBatch(found->batch, found->session, &found->lifetime);
                     LogWrite(*logger, "rollback", choice.id, identity, rollback);
-                    if (rollback.status == MaterialWriteStatus::Verified) {
+                    if (rollback.status == ComponentWriteStatus::Verified) {
                         intentBatches.erase(found);
                     }
                 }
@@ -270,6 +270,36 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
         const auto root = UniqueGroup(observed, {}, false);
         if (root && root->provider != key->provider) {
             targets.push_back({*root, {root->provider, choice.desired.definition}, {}});
+        }
+    }
+
+    if (choice.visibility != VisibilityProbe::None) {
+        // [Temporary] Derive a synthetic desired group from owned observation values, not from
+        // hashes or live writes. Only already-enabled mesh occurrences are considered. The
+        // root copy is peer evidence only and cannot authorize unrelated writes.
+        for (auto& target : targets) {
+            const auto group = std::ranges::find_if(observed.groups, [&](const auto& candidate) {
+                return candidate.ExactKey() == target.current;
+            });
+            if (group == observed.groups.end()) {
+                return;
+            }
+
+            target.desired = target.current;
+            auto& components = target.components.emplace();
+            for (const auto ordinal : group->componentIndices) {
+                auto descriptor = observed.assembly.components[ordinal].descriptor;
+                if (descriptor.name == choice.probeComponent && descriptor.mesh &&
+                    descriptor.enabled && descriptor.mesh->chunkMask != 0) {
+                    if (choice.visibility == VisibilityProbe::ChunkMask) {
+                        descriptor.mesh->chunkMask = 0;
+                    } else {
+                        descriptor.enabled = false;
+                    }
+                }
+
+                components.push_back(std::move(descriptor));
+            }
         }
     }
 
@@ -306,21 +336,28 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
                     const auto other =
                         std::ranges::count(compared.pairs, ComponentDifference::OtherFields,
                                            &ComponentCorrespondence::difference);
+                    const auto masks =
+                        std::ranges::count(compared.pairs, ComponentDifference::ChunkMaskOnly,
+                                           &ComponentCorrespondence::difference);
+                    const auto enabled =
+                        std::ranges::count(compared.pairs, ComponentDifference::EnabledOnly,
+                                           &ComponentCorrespondence::difference);
                     sink->debug(
                         "Intent comparison; intent={}; request={}; group={}; status={}; pairs={}; "
-                        "materialOnly={}; otherFields={}; unmatched={}/{}; ambiguous={}/{}",
+                        "materialOnly={}; maskOnly={}; enabledOnly={}; otherFields={}; "
+                        "unmatched={}/{}; ambiguous={}/{}",
                         intentId, id, group, static_cast<unsigned>(compared.status),
-                        compared.pairs.size(), material, other, compared.unmatchedCurrent.size(),
-                        compared.unmatchedDesired.size(), compared.ambiguousCurrent.size(),
-                        compared.ambiguousDesired.size());
+                        compared.pairs.size(), material, masks, enabled, other,
+                        compared.unmatchedCurrent.size(), compared.unmatchedDesired.size(),
+                        compared.ambiguousCurrent.size(), compared.ambiguousDesired.size());
                 }
 
-                auto plan = PlanMaterialBatch(*resolved, peers);
-                auto* batch = std::get_if<MaterialBatch>(&plan);
+                auto plan = PlanComponentBatch(*resolved, peers);
+                auto* batch = std::get_if<ComponentBatch>(&plan);
                 if (!batch) {
                     sink->info("Intent plan not admitted; intent={}; request={}; status={}",
                                intentId, id,
-                               static_cast<unsigned>(std::get<MaterialPlanStatus>(plan)));
+                               static_cast<unsigned>(std::get<ComponentPlanStatus>(plan)));
                     return;
                 }
 
@@ -354,7 +391,7 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
     }
 }
 
-void ResolutionCoordinator::ApplyIntentBatch(MaterialBatch batch, std::uint64_t intentId,
+void ResolutionCoordinator::ApplyIntentBatch(ComponentBatch batch, std::uint64_t intentId,
                                              const std::stop_token& relevance)
 {
     if (!intent || intent->id != intentId || relevance.stop_requested() ||
@@ -381,11 +418,33 @@ void ResolutionCoordinator::ApplyIntentBatch(MaterialBatch batch, std::uint64_t 
     }
 
     const auto identity = batch.baseline.identity;
+    for (const auto& change : batch.changes) {
+        const auto& original = batch.baseline.components[change.occurrence].descriptor;
+        if (const auto* mask = std::get_if<std::uint64_t>(&change.desired)) {
+            if (!original.mesh) {
+                logger->warn("Intent component mask rejected; reason=missing-mesh-descriptor");
+                return;
+            }
+
+            logger->debug(
+                "Intent component mask; intent={}; weapon={}; occurrence={}; provider={}; "
+                "name={}; original={}; desired={}",
+                intentId, identity.weapon.hash, change.occurrence, original.appearancePath.hash,
+                original.name.hash, original.mesh->chunkMask, *mask);
+        } else if (const auto* enabled = std::get_if<bool>(&change.desired)) {
+            logger->debug(
+                "Intent component toggle; intent={}; weapon={}; occurrence={}; provider={}; "
+                "name={}; original={}; desired={}",
+                intentId, identity.weapon.hash, change.occurrence, original.appearancePath.hash,
+                original.name.hash, original.enabled, *enabled);
+        }
+    }
+
     auto& retained =
         intentBatches.emplace_back(IntentBatch{std::move(batch), intentId, intent->session, {}});
-    const auto result = ApplyMaterialBatch(retained.batch, relevance, &retained.lifetime);
+    const auto result = ApplyComponentBatch(retained.batch, relevance, &retained.lifetime);
     LogWrite(*logger, "apply", intentId, identity, result);
-    if (result.status == MaterialWriteStatus::Verified && !relevance.stop_requested()) {
+    if (result.status == ComponentWriteStatus::Verified && !relevance.stop_requested()) {
         logger->debug("Intent batch retained; intent={}; weapon={}; total={}; lifetime={}",
                       intentId, identity.weapon.hash, intentBatches.size(),
                       static_cast<unsigned>(retained.lifetime.Status()));
@@ -394,9 +453,9 @@ void ResolutionCoordinator::ApplyIntentBatch(MaterialBatch batch, std::uint64_t 
 
     if (result.attempted != 0) {
         const auto restored =
-            RestoreMaterialBatch(retained.batch, retained.session, &retained.lifetime);
+            RestoreComponentBatch(retained.batch, retained.session, &retained.lifetime);
         LogWrite(*logger, "rollback", intentId, identity, restored);
-        if (restored.status != MaterialWriteStatus::Verified) {
+        if (restored.status != ComponentWriteStatus::Verified) {
             return;
         }
     }

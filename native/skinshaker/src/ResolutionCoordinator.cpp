@@ -230,7 +230,7 @@ std::string DescribeEquipment(const EquippedWeaponAppearance& query,
 }
 
 void LogMaterialResult(spdlog::logger& logger, const char* action,
-                       const MaterialWriteResult& result, std::uint64_t request)
+                       const ComponentWriteResult& result, std::uint64_t request)
 {
     logger.info("Material {}; request={}; status={}; attempted={}; refreshed={}; assemblyError={}; "
                 "nativeThread={}",
@@ -239,7 +239,7 @@ void LogMaterialResult(spdlog::logger& logger, const char* action,
                 GetCurrentThreadId());
 }
 
-std::string MaterialResultText(const char* action, const MaterialWriteResult& result)
+std::string MaterialResultText(const char* action, const ComponentWriteResult& result)
 {
     std::ostringstream display;
     display << action << "; status=" << ErrorCode(result.status)
@@ -270,7 +270,7 @@ void ResolutionCoordinator::MaterialState::DiscardExpired(spdlog::logger& logger
     }
 }
 
-void ResolutionCoordinator::MaterialState::Apply(MaterialBatch batch, std::int32_t slot,
+void ResolutionCoordinator::MaterialState::Apply(ComponentBatch batch, std::int32_t slot,
                                                  const std::stop_token& relevance,
                                                  const std::stop_token& session,
                                                  spdlog::logger& logger,
@@ -308,18 +308,18 @@ void ResolutionCoordinator::MaterialState::Apply(MaterialBatch batch, std::int32
     auto& retained = active.emplace(Retained{std::move(batch), session, request});
     logger.info("Material batch admitted; request={}; slot={}; changes={}; weapon={}", request,
                 slot, retained.batch.changes.size(), retained.batch.baseline.identity.weapon.hash);
-    const auto applied = ApplyMaterialBatch(retained.batch, relevance);
-    const bool success = applied.status == MaterialWriteStatus::Verified &&
+    const auto applied = ApplyComponentBatch(retained.batch, relevance);
+    const bool success = applied.status == ComponentWriteStatus::Verified &&
                          !relevance.stop_requested() && !reply.Token().stop_requested() &&
                          !session.stop_requested();
-    std::optional<MaterialWriteResult> rollback;
+    std::optional<ComponentWriteResult> rollback;
     if (!success) {
         // A cancelled cosmetic request does not cancel cleanup of an attempted write.
         if (applied.attempted != 0) {
-            rollback = RestoreMaterialBatch(retained.batch, session);
+            rollback = RestoreComponentBatch(retained.batch, session);
         }
 
-        if (!rollback || rollback->status == MaterialWriteStatus::Verified) {
+        if (!rollback || rollback->status == ComponentWriteStatus::Verified) {
             active.reset();
         }
     }
@@ -332,7 +332,7 @@ void ResolutionCoordinator::MaterialState::Apply(MaterialBatch batch, std::int32
     auto text = MaterialResultText(
         success ? "Material applied and verified" : "Material apply not completed", applied);
     if (rollback) {
-        text += "\n" + MaterialResultText(rollback->status == MaterialWriteStatus::Verified
+        text += "\n" + MaterialResultText(rollback->status == ComponentWriteStatus::Verified
                                               ? "Rollback verified"
                                               : "Rollback unverified",
                                           *rollback);
@@ -379,9 +379,9 @@ void ResolutionCoordinator::MaterialState::Restore(const std::stop_token& sessio
     logger.info("Material restore admitted; request={}; weapon={}; changes={}; nativeThread={}",
                 request, retained.batch.baseline.identity.weapon.hash,
                 retained.batch.changes.size(), GetCurrentThreadId());
-    const auto held = VerifyMaterialBatch(retained.batch, false, session);
-    const auto restored = RestoreMaterialBatch(retained.batch, session);
-    if (restored.status == MaterialWriteStatus::Verified) {
+    const auto held = VerifyComponentBatch(retained.batch, false, session);
+    const auto restored = RestoreComponentBatch(retained.batch, session);
+    if (restored.status == ComponentWriteStatus::Verified) {
         active.reset();
     }
 
@@ -394,7 +394,7 @@ void ResolutionCoordinator::MaterialState::Restore(const std::stop_token& sessio
     }
 
     reply.Publish(MaterialResultText("Held verification", held) + "\n" +
-                  MaterialResultText(restored.status == MaterialWriteStatus::Verified
+                  MaterialResultText(restored.status == ComponentWriteStatus::Verified
                                          ? "Original materials restored and verified"
                                          : "Restoration unverified; original batch retained",
                                      restored));
@@ -840,7 +840,8 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
                                            const LifecycleCoordinator& lifecycle,
                                            ExecutionHost& host,
                                            const std::shared_ptr<AppearanceQueryReply>& reply,
-                                           bool apply, bool automatic)
+                                           bool apply, bool automatic, bool visibilityProbe,
+                                           RED4ext::CName probeComponent)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -934,21 +935,56 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
     }
 
     if (automatic) {
+        auto visibility = VisibilityProbe::None;
+        if (visibilityProbe) {
+            if (definition == RED4ext::CName("mask")) {
+                visibility = VisibilityProbe::ChunkMask;
+            } else if (definition == RED4ext::CName("disable")) {
+                visibility = VisibilityProbe::Disable;
+            } else {
+                reject("Visibility probe requires CName mask or disable.");
+                return;
+            }
+        }
+
         const auto key = observed.groups[*groupIndex].ExactKey();
         if (!partIndex || !key) {
             reject("Intent requires one uniquely associated installed part.");
             return;
         }
 
+        if (visibilityProbe) {
+            const auto& group = observed.groups[*groupIndex];
+            const auto eligible = std::ranges::count_if(group.componentIndices, [&](auto ordinal) {
+                const auto& descriptor = observed.assembly.components[ordinal].descriptor;
+                return descriptor.name == probeComponent && descriptor.enabled && descriptor.mesh &&
+                       descriptor.mesh->chunkMask != 0;
+            });
+            if (probeComponent.IsNone() || eligible != 1) {
+                reject("Visibility probe requires one enabled mesh with that component name.");
+                return;
+            }
+        }
+
         const auto id = ++nextRequestId;
-        intent.emplace(AppearanceIntent{
-            *item, parts[*partIndex], {key->provider, definition}, slot, id, *session});
+        intent.emplace(
+            AppearanceIntent{*item,
+                             parts[*partIndex],
+                             {key->provider, visibilityProbe ? key->definition : definition},
+                             slot,
+                             id,
+                             *session,
+                             visibility,
+                             probeComponent});
         logger->info("Intent set; intent={}; slot={}; record={}; seed={}; partSlot={}; "
-                     "provider={}; definition={}",
+                     "provider={}; definition={}; visibilityProbe={}; component={}",
                      id, slot, item->item.tdbid.value, item->item.rngSeed, partSlot.value,
-                     key->provider.hash, definition.hash);
+                     key->provider.hash, definition.hash, static_cast<unsigned>(visibility),
+                     probeComponent.hash);
         reply->Publish(
-            "Session appearance intent set; world and preview reconcile on observation.");
+            visibilityProbe
+                ? "[Temporary] Visibility probe set; clear intent to restore."
+                : "Session appearance intent set; world and preview reconcile on observation.");
         ReconcileIntent(TargetContext::World, host);
         ReconcileIntent(TargetContext::Preview, host);
         return;
@@ -1043,26 +1079,40 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                             std::ranges::count_if(group.pairs, [](const auto& pair) {
                                 return pair.difference == ComponentDifference::OtherFields;
                             });
+                        const auto masks =
+                            std::ranges::count(group.pairs, ComponentDifference::ChunkMaskOnly,
+                                               &ComponentCorrespondence::difference);
+                        const auto toggles =
+                            std::ranges::count(group.pairs, ComponentDifference::EnabledOnly,
+                                               &ComponentCorrespondence::difference);
                         display << "Status=" << static_cast<unsigned>(group.status)
                                 << "; pairs=" << group.pairs.size()
-                                << "; material-only=" << materials
-                                << "; other fields=" << structural
+                                << "; material-only=" << materials << "; mask-only=" << masks
+                                << "; enabled-only=" << toggles << "; other fields=" << structural
                                 << "; unmatched current/desired=" << group.unmatchedCurrent.size()
                                 << "/" << group.unmatchedDesired.size()
                                 << "; ambiguous current/desired=" << group.ambiguousCurrent.size()
                                 << "/" << group.ambiguousDesired.size() << "\n";
                         sink->info("Selection comparison; request={}; status={}; pairs={}; "
-                                   "materialOnly={}; otherFields={}; unmatchedCurrent={}; "
+                                   "materialOnly={}; maskOnly={}; enabledOnly={}; otherFields={}; "
+                                   "unmatchedCurrent={}; "
                                    "unmatchedDesired={}; ambiguousCurrent={}; ambiguousDesired={}",
                                    id, static_cast<unsigned>(group.status), group.pairs.size(),
-                                   materials, structural, group.unmatchedCurrent.size(),
-                                   group.unmatchedDesired.size(), group.ambiguousCurrent.size(),
-                                   group.ambiguousDesired.size());
+                                   materials, masks, toggles, structural,
+                                   group.unmatchedCurrent.size(), group.unmatchedDesired.size(),
+                                   group.ambiguousCurrent.size(), group.ambiguousDesired.size());
                     }
 
                     if (apply) {
-                        auto plan = PlanMaterialBatch(*result);
-                        if (auto* batch = std::get_if<MaterialBatch>(&plan)) {
+                        auto plan = PlanComponentBatch(*result);
+                        if (auto* batch = std::get_if<ComponentBatch>(&plan)) {
+                            if (!std::ranges::all_of(batch->changes, [](const auto& change) {
+                                    return std::holds_alternative<RED4ext::CName>(change.desired);
+                                })) {
+                                reply->Publish("Use the session intent for component changes.");
+                                return;
+                            }
+
                             // Worker plans from immutable values. Only the verified context can
                             // acquire the exact assembly, retain its restoration batch and write.
                             // Observation demand gates admission, never the retained batch
@@ -1089,13 +1139,13 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 reply->Publish("Apply native admission rejected.");
                             }
                         } else {
-                            const auto status = std::get<MaterialPlanStatus>(plan);
+                            const auto status = std::get<ComponentPlanStatus>(plan);
                             sink->info("Material plan not admitted; request={}; status={}", id,
                                        ErrorCode(status));
-                            reply->Publish(status == MaterialPlanStatus::NoChanges
-                                               ? "No material changes required."
+                            reply->Publish(status == ComponentPlanStatus::NoChanges
+                                               ? "No component changes required."
                                                : "Apply rejected: comparison is not a supported "
-                                                 "material-only batch.");
+                                                 "component batch.");
                         }
                     } else {
                         reply->Publish(display.str());

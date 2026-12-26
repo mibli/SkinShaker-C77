@@ -33,19 +33,29 @@ inline ComponentDifference CompareValues(const auto& left, const auto& right)
 {
     // Candidate pairing already established type, name and mesh presence/path. The exact
     // requested group keys represent provenance, not a field to rewrite in live components.
-    if (left.enabled != right.enabled || left.placement != right.placement ||
-        left.skinning != right.skinning || left.mesh.has_value() != right.mesh.has_value()) {
+    if (left.placement != right.placement || left.skinning != right.skinning ||
+        left.mesh.has_value() != right.mesh.has_value()) {
         return ComponentDifference::OtherFields;
     }
 
-    if (left.mesh && right.mesh) {
-        if (left.mesh->chunkMask != right.mesh->chunkMask) {
-            return ComponentDifference::OtherFields;
-        }
+    const bool enabled = left.enabled != right.enabled;
+    const bool mask = left.mesh && right.mesh && left.mesh->chunkMask != right.mesh->chunkMask;
+    const bool appearance =
+        left.mesh && right.mesh && left.mesh->appearance != right.mesh->appearance;
+    if (static_cast<int>(enabled) + static_cast<int>(mask) + static_cast<int>(appearance) > 1) {
+        return ComponentDifference::OtherFields;
+    }
 
-        if (left.mesh->appearance != right.mesh->appearance) {
-            return ComponentDifference::MeshAppearanceOnly;
-        }
+    if (enabled) {
+        return left.mesh ? ComponentDifference::EnabledOnly : ComponentDifference::OtherFields;
+    }
+
+    if (mask) {
+        return ComponentDifference::ChunkMaskOnly;
+    }
+
+    if (appearance) {
+        return ComponentDifference::MeshAppearanceOnly;
     }
 
     return ComponentDifference::EqualValues;

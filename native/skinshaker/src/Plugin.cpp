@@ -129,11 +129,16 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;
+                        RED4ext::CName component;
+                        component.hash = command->component;
                         state.resolution.SelectEquipped(
                             command->slot, RED4ext::TweakDBID(command->partSlot), definition,
                             state.lifecycle, state.execution, command->reply,
                             command->kind == SkinShaker::AppearanceCommandKind::Apply,
-                            command->kind == SkinShaker::AppearanceCommandKind::SetIntent);
+                            command->kind == SkinShaker::AppearanceCommandKind::SetIntent ||
+                                command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
+                            command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
+                            component);
                     }
                 }
 

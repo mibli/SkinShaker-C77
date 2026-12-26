@@ -36,8 +36,8 @@ struct AppearanceReconciliation {
 /** [WorkerThread] Compare owned live and requested descriptor values, without engine access.
  * Only unique type/name/mesh-path candidates in an explicitly selected same-provider group
  * are paired. Repeated candidates are never assigned by order, CRUID or first match.
- * Placement, bindings, enabled state and chunk mask must agree to classify a difference
- * as meshAppearance-only. Other differences and unmatched/ambiguous occurrences are evidence,
+ * Placement and bindings must agree to classify a single mesh appearance, chunk mask or
+ * enabled-state difference. Other differences and unmatched/ambiguous occurrences are evidence,
  * not executable operations. Missing desired descriptors yield deduplicated exact keys for
  * an optional later resolution step; this function never requests native resources.
  * Keep the input model and targets unchanged while using the result's indices.

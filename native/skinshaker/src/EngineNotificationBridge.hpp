@@ -15,7 +15,8 @@ enum class AppearanceCommandKind : std::uint8_t {
     Apply,
     Restore,
     SetIntent,
-    ClearIntent
+    ClearIntent,
+    ProbeVisibility
 };
 
 /** [Temporary] Explicit diagnostic command from RTTI. Carries only value inputs. */
@@ -24,6 +25,7 @@ struct AppearanceSelectionCommand {
     std::int32_t slot = 0;
     std::uint64_t partSlot = 0;
     std::uint64_t definition = 0;
+    std::uint64_t component = 0;
     std::shared_ptr<AppearanceQueryReply> reply;
 };
 

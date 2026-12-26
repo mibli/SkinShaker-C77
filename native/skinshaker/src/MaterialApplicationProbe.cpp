@@ -12,7 +12,7 @@ namespace {
 
 using namespace IronFixer;
 using Clock = std::chrono::steady_clock;
-using Status = MaterialWriteStatus;
+using Status = ComponentWriteStatus;
 using Difference = ComponentDifference;
 constexpr auto observationWindow = std::chrono::minutes(8);
 constexpr auto observationInterval = std::chrono::milliseconds(500);
@@ -171,9 +171,9 @@ bool SafeComparison(const AppearanceGroupComparison& comparison)
 // [Temporary] Consumer intent: select only the three explicitly chosen internal slots,
 // and their independently matched root-provider peers in preview. Scope remains outside
 // the request. This is diagnostic intent, not a universal part-ownership rule.
-std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
-                                        const ResolvedLiveAppearance& target,
-                                        const ResolvedLiveAppearance& donor)
+std::optional<ComponentBatch> BuildBatch(spdlog::logger& logger,
+                                         const ResolvedLiveAppearance& target,
+                                         const ResolvedLiveAppearance& donor)
 {
     constexpr std::array selectedSlots{"AttachmentSlots.Barrel", "AttachmentSlots.Magazine",
                                        "AttachmentSlots.MagazineEmpty"};
@@ -226,7 +226,7 @@ std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
         return {};
     }
 
-    MaterialBatch batch{target.assembly, {}};
+    ComponentBatch batch{target.assembly, {}};
     std::array<std::size_t, selectedSlots.size()> slotChanges{};
     std::size_t selectedChanges = 0;
     for (std::size_t group = 0; group < selectedSlots.size(); ++group) {
@@ -316,7 +316,7 @@ std::optional<MaterialBatch> BuildBatch(spdlog::logger& logger,
                     "mesh={}; original={}; desired={}",
                     change.occurrence, component.appearancePath.hash, component.name.hash,
                     component.mesh->mesh.hash, component.mesh->appearance.hash,
-                    change.desired.hash);
+                    std::get<RED4ext::CName>(change.desired).hash);
     }
 
     return batch;
@@ -342,7 +342,7 @@ struct LifecycleObservation {
     bool operator==(const LifecycleObservation&) const = default;
 };
 
-LifecycleObservation CompareLifecycle(const MaterialBatch& reference,
+LifecycleObservation CompareLifecycle(const ComponentBatch& reference,
                                       const LiveAssemblySnapshot& observed)
 {
     LifecycleObservation result;
@@ -381,7 +381,7 @@ LifecycleObservation CompareLifecycle(const MaterialBatch& reference,
         const auto appearance = matched->descriptor.mesh->appearance;
         if (appearance == original.descriptor.mesh->appearance) {
             ++result.original;
-        } else if (appearance == change.desired) {
+        } else if (appearance == std::get<RED4ext::CName>(change.desired)) {
             ++result.desired;
         } else {
             ++result.other;
@@ -411,7 +411,7 @@ LifecycleObservation CompareLifecycle(const MaterialBatch& reference,
         }
 
         const auto selected =
-            std::ranges::find(reference.changes, index, &MaterialChange::occurrence);
+            std::ranges::find(reference.changes, index, &ComponentChange::occurrence);
         if (selected == reference.changes.end()) {
             result.sameOrderedLayout = expected.descriptor == actual.descriptor;
         } else if (expected.descriptor.mesh && actual.descriptor.mesh) {
@@ -496,7 +496,7 @@ const char* StatusName(Status status)
 }
 
 void ReportWrite(spdlog::logger& logger, const char* action, Phase phase,
-                 const MaterialWriteResult& result)
+                 const ComponentWriteResult& result)
 {
     logger.info("[Temporary] [MD] {}; case={}; status={}; code={}; attempted={}; refreshed={}; "
                 "assemblyError={}; nativeThread={}",
@@ -530,13 +530,13 @@ struct MaterialApplicationProbe::State {
     std::size_t worldTargetSamples = 0;
     std::size_t worldTargetDesiredSamples = 0;
     std::size_t monitorContext = 0;
-    std::array<std::optional<MaterialBatch>, 2> references;
+    std::array<std::optional<ComponentBatch>, 2> references;
     std::array<LifecycleSamples, 2> observations;
     bool restoreUnverified = false;
     std::optional<LiveAssemblySnapshot> sample;
     std::array<std::optional<ResolvedLiveAppearance>, 2> donors;
     std::optional<RED4ext::ItemID> targetItem;
-    std::optional<MaterialBatch> plan;
+    std::optional<ComponentBatch> plan;
     std::optional<LiveAssemblyError> waiting;
 
     LiveAppearanceRecipe NextRecipe() const
@@ -830,7 +830,7 @@ void MaterialApplicationProbe::BeginBatch()
     owner.restoreUnverified = true;
     writePhase = WritePhase::Restore;
     nextAction = Clock::now();
-    const auto rejected = [&](const char* label, const MaterialWriteResult& result,
+    const auto rejected = [&](const char* label, const ComponentWriteResult& result,
                               Status expected) {
         const bool passed = result.status == expected && result.attempted == 0;
         if (!passed) {
@@ -847,7 +847,7 @@ void MaterialApplicationProbe::BeginBatch()
     // Negative control: cancellation cannot reach the first write.
     std::stop_source cancelled;
     cancelled.request_stop();
-    if (!rejected("cancelled control", ApplyMaterialBatch(batch, cancelled.get_token()),
+    if (!rejected("cancelled control", ApplyComponentBatch(batch, cancelled.get_token()),
                   Status::Cancelled)) {
         return;
     }
@@ -855,7 +855,7 @@ void MaterialApplicationProbe::BeginBatch()
     // Negative control: an observed donor identity cannot authorize a target write.
     auto stale = batch;
     stale.baseline.identity = donor->assembly.identity;
-    if (!rejected("stale identity control", ApplyMaterialBatch(stale, lifetime.get_token()),
+    if (!rejected("stale identity control", ApplyComponentBatch(stale, lifetime.get_token()),
                   Status::ObservationChanged)) {
         return;
     }
@@ -863,13 +863,13 @@ void MaterialApplicationProbe::BeginBatch()
     // Negative control: dropping one independently matched root peer is invalid.
     auto incomplete = batch;
     incomplete.changes.pop_back();
-    if (!rejected("incomplete peer control", ApplyMaterialBatch(incomplete, lifetime.get_token()),
+    if (!rejected("incomplete peer control", ApplyComponentBatch(incomplete, lifetime.get_token()),
                   Status::InvalidBatch)) {
         return;
     }
 
     const auto started = Clock::now();
-    const auto applied = ApplyMaterialBatch(batch, lifetime.get_token());
+    const auto applied = ApplyComponentBatch(batch, lifetime.get_token());
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started);
     if (applied.status != Status::Verified || applied.attempted != batch.changes.size() ||
@@ -903,7 +903,7 @@ void MaterialApplicationProbe::AdvanceBatch()
     const auto token = lifetime.get_token();
     switch (writePhase) {
     case WritePhase::CheckApplied: {
-        const auto checked = VerifyMaterialBatch(*active, false, token);
+        const auto checked = VerifyComponentBatch(*active, false, token);
         ReportWrite(*owner.logger, "delayed applied verification", owner.phase, checked);
         if (checked.status != Status::Verified) {
             owner.failed = true;
@@ -922,7 +922,7 @@ void MaterialApplicationProbe::AdvanceBatch()
     case WritePhase::Monitor:
         break;
     case WritePhase::Restore: {
-        const auto restored = RestoreMaterialBatch(*active, token);
+        const auto restored = RestoreComponentBatch(*active, token);
         ReportWrite(*owner.logger, "restore", owner.phase, restored);
         if (restored.status != Status::Verified) {
             if (restored.attempted != 0 || (restored.status != Status::ObservationChanged &&
@@ -940,7 +940,7 @@ void MaterialApplicationProbe::AdvanceBatch()
         break;
     }
     case WritePhase::CheckRestored: {
-        const auto checked = VerifyMaterialBatch(*active, true, token);
+        const auto checked = VerifyComponentBatch(*active, true, token);
         ReportWrite(*owner.logger, "delayed restored verification", owner.phase, checked);
         owner.restoreUnverified = checked.status != Status::Verified;
         active.reset();

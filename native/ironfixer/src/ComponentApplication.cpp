@@ -1,4 +1,4 @@
-#include <ironfixer/MaterialApplication.hpp>
+#include <ironfixer/ComponentApplication.hpp>
 
 #include <ironfixer/AppearanceReconciliation.hpp>
 
@@ -61,7 +61,7 @@ struct Detail::AssemblyLifetimeAccess {
 
 namespace {
 
-using Status = MaterialWriteStatus;
+using Status = ComponentWriteStatus;
 using Detail::NativeLiveAssembly;
 using Detail::NativeLiveAssemblyRead;
 using RED4ext::ent::Entity;
@@ -75,13 +75,64 @@ bool SameMeshKey(const ComponentDescriptor& left, const ComponentDescriptor& rig
            left.mesh->mesh == right.mesh->mesh;
 }
 
-const MaterialChange* FindChange(const MaterialBatch& batch, std::size_t occurrence)
+const ComponentChange* FindChange(const ComponentBatch& batch, std::size_t occurrence)
 {
-    const auto found = std::ranges::find(batch.changes, occurrence, &MaterialChange::occurrence);
+    const auto found = std::ranges::find(batch.changes, occurrence, &ComponentChange::occurrence);
     return found == batch.changes.end() ? nullptr : &*found;
 }
 
-bool ValidBatch(const MaterialBatch& batch)
+ComponentValue ReadValue(const ComponentDescriptor& descriptor, const ComponentValue& kind)
+{
+    if (!descriptor.mesh) {
+        throw std::logic_error("Component batch has no mesh descriptor");
+    }
+
+    if (std::holds_alternative<RED4ext::CName>(kind)) {
+        return descriptor.mesh->appearance;
+    }
+
+    if (std::holds_alternative<std::uint64_t>(kind)) {
+        return descriptor.mesh->chunkMask;
+    }
+
+    return descriptor.enabled;
+}
+
+void SetValue(ComponentDescriptor& descriptor, const ComponentValue& value)
+{
+    if (!descriptor.mesh) {
+        throw std::logic_error("Component batch has no mesh descriptor");
+    }
+
+    if (const auto* appearance = std::get_if<RED4ext::CName>(&value)) {
+        descriptor.mesh->appearance = *appearance;
+    } else if (const auto* mask = std::get_if<std::uint64_t>(&value)) {
+        descriptor.mesh->chunkMask = *mask;
+    } else {
+        descriptor.enabled = std::get<bool>(value);
+    }
+}
+
+std::optional<ComponentValue> DesiredValue(const ComponentDescriptor& descriptor,
+                                           ComponentDifference difference)
+{
+    if (!descriptor.mesh) {
+        return {};
+    }
+
+    switch (difference) {
+    case ComponentDifference::MeshAppearanceOnly:
+        return descriptor.mesh->appearance;
+    case ComponentDifference::ChunkMaskOnly:
+        return descriptor.mesh->chunkMask;
+    case ComponentDifference::EnabledOnly:
+        return descriptor.enabled;
+    default:
+        return {};
+    }
+}
+
+bool ValidBatch(const ComponentBatch& batch)
 {
     if (batch.changes.empty() || batch.changes.size() > batch.baseline.components.size() ||
         batch.baseline.components.size() > 256) {
@@ -89,8 +140,8 @@ bool ValidBatch(const MaterialBatch& batch)
     }
 
     for (const auto& change : batch.changes) {
-        if (change.occurrence >= batch.baseline.components.size() || change.desired.IsNone() ||
-            std::ranges::count(batch.changes, change.occurrence, &MaterialChange::occurrence) !=
+        if (change.occurrence >= batch.baseline.components.size() ||
+            std::ranges::count(batch.changes, change.occurrence, &ComponentChange::occurrence) !=
                 1) {
             return false;
         }
@@ -102,7 +153,9 @@ bool ValidBatch(const MaterialBatch& batch)
             descriptor.name.IsNone() || descriptor.appearancePath.IsEmpty() ||
             descriptor.appearanceName.IsNone() || !descriptor.enabled || !descriptor.mesh ||
             descriptor.mesh->mesh.IsEmpty() || descriptor.mesh->appearance.IsNone() ||
-            descriptor.mesh->appearance == change.desired) {
+            ReadValue(descriptor, change.desired) == change.desired ||
+            (std::holds_alternative<RED4ext::CName>(change.desired) &&
+             std::get<RED4ext::CName>(change.desired).IsNone())) {
             return false;
         }
 
@@ -135,22 +188,22 @@ bool SameObservation(const LiveAssemblySnapshot& expected, const LiveAssemblySna
                               });
 }
 
-std::optional<LiveAssemblySnapshot> DesiredSnapshot(const MaterialBatch& batch)
+std::optional<LiveAssemblySnapshot> DesiredSnapshot(const ComponentBatch& batch)
 {
     auto expected = batch.baseline;
     for (const auto& change : batch.changes) {
-        auto& mesh = expected.components[change.occurrence].descriptor.mesh;
-        if (!mesh) {
+        auto& descriptor = expected.components[change.occurrence].descriptor;
+        if (!descriptor.mesh) {
             return {};
         }
 
-        mesh->appearance = change.desired;
+        SetValue(descriptor, change.desired);
     }
 
     return expected;
 }
 
-bool IsRestorable(const MaterialBatch& batch, const LiveAssemblySnapshot& actual)
+bool IsRestorable(const ComponentBatch& batch, const LiveAssemblySnapshot& actual)
 {
     if (actual.components.size() != batch.baseline.components.size()) {
         return false;
@@ -158,14 +211,18 @@ bool IsRestorable(const MaterialBatch& batch, const LiveAssemblySnapshot& actual
 
     auto expected = batch.baseline;
     for (const auto& change : batch.changes) {
-        const auto& observed = actual.components[change.occurrence].descriptor.mesh;
-        auto& original = expected.components[change.occurrence].descriptor.mesh;
-        if (!observed || !original ||
-            (observed->appearance != original->appearance &&
-             observed->appearance != change.desired)) {
+        const auto& observed = actual.components[change.occurrence].descriptor;
+        auto& original = expected.components[change.occurrence].descriptor;
+        if (!observed.mesh || !original.mesh) {
             return false;
         }
-        original->appearance = observed->appearance;
+
+        const auto value = ReadValue(observed, change.desired);
+        if (value != ReadValue(original, change.desired) && value != change.desired) {
+            return false;
+        }
+
+        SetValue(original, value);
     }
 
     return SameObservation(expected, actual);
@@ -174,12 +231,17 @@ bool IsRestorable(const MaterialBatch& batch, const LiveAssemblySnapshot& actual
 struct RefreshAccess {
     RED4ext::Handle<IComponent> component;
     RED4ext::CName* appearance;
+    std::uint64_t* chunkMask;
     RED4ext::CBaseFunction* method;
     RED4ext::rtti::IType* boolean;
 };
 
-std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live, std::size_t index)
+std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
+                                              const ComponentChange& change)
 {
+    const auto index = change.occurrence;
+    const bool toggle = std::holds_alternative<bool>(change.desired);
+    const bool mask = std::holds_alternative<std::uint64_t>(change.desired);
     auto* rtti = RED4ext::CRTTISystem::Get();
     if (!rtti) {
         return {};
@@ -198,7 +260,7 @@ std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live, std::siz
     auto handle = weapon->components[static_cast<std::uint32_t>(index)];
     auto* component = handle.GetPtr();
     const auto* type = component ? component->GetType() : nullptr;
-    if (!type || component->owner != weapon || !component->isEnabled) {
+    if (!type || component->owner != weapon || (!toggle && !component->isEnabled)) {
         return {};
     }
 
@@ -211,28 +273,37 @@ std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live, std::siz
     }
 
     RED4ext::CName* appearance = nullptr;
+    std::uint64_t* chunkMask = nullptr;
     if (type->IsA(reader.mesh) && type->GetSize() >= sizeof(MeshComponent)) {
         appearance = &static_cast<MeshComponent&>(*component).meshAppearance;
+        chunkMask = &static_cast<MeshComponent&>(*component).chunkMask;
     } else if (type->IsA(reader.skinned) && type->GetSize() >= sizeof(SkinnedMeshComponent)) {
         appearance = &static_cast<SkinnedMeshComponent&>(*component).meshAppearance;
+        chunkMask = &static_cast<SkinnedMeshComponent&>(*component).chunkMask;
     }
 
-    // The existing Codeware dependency exposes this method (E09, E32, E36).
-    // No SDK offsets/function pointers from Codeware are imported.
-    auto* method = type->GetFunction("LoadAppearance");
+    // Codeware refresh methods and engine Toggle are validated at runtime. Never write isEnabled.
+    auto* method = type->GetFunction(toggle ? "Toggle"
+                                     : mask ? "RefreshAppearance"
+                                            : "LoadAppearance");
     auto* boolean = rtti->GetType("Bool");
-    if (!appearance || !method || method->flags.isStatic || method->params.Size() != 1 ||
-        !method->params[0] || method->params[0]->flags.isOut || !boolean ||
-        boolean->GetSize() != sizeof(bool) || method->params[0]->type != boolean ||
-        !method->returnType || method->returnType->type != boolean) {
+    if (!appearance || !chunkMask || !method || method->flags.isStatic || !boolean ||
+        boolean->GetSize() != sizeof(bool) || method->params.Size() != (mask ? 0U : 1U)) {
         return {};
     }
 
-    return RefreshAccess{std::move(handle), appearance, method, boolean};
+    if ((!mask && (!method->params[0] || method->params[0]->flags.isOut ||
+                   method->params[0]->type != boolean)) ||
+        (toggle ? method->returnType != nullptr
+                : (!method->returnType || method->returnType->type != boolean))) {
+        return {};
+    }
+
+    return RefreshAccess{std::move(handle), appearance, chunkMask, method, boolean};
 }
 
-bool ReadObservation(const MaterialBatch& batch, const LifecycleToken& token,
-                     NativeLiveAssemblyRead& read, MaterialWriteResult& result)
+bool ReadObservation(const ComponentBatch& batch, const LifecycleToken& token,
+                     NativeLiveAssemblyRead& read, ComponentWriteResult& result)
 {
     read = Detail::ReadNativeLiveAssembly(batch.baseline.identity.context, token);
     if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
@@ -246,11 +317,11 @@ bool ReadObservation(const MaterialBatch& batch, const LifecycleToken& token,
     return true;
 }
 
-MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken& token,
-                               bool restore, AssemblyLifetime* capture,
-                               const AssemblyLifetime* lifetime)
+ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToken& token,
+                                bool restore, AssemblyLifetime* capture,
+                                const AssemblyLifetime* lifetime)
 {
-    MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
+    ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
         if (!ValidBatch(batch)) {
             return result;
@@ -275,7 +346,7 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
 
         // Preflight all methods and live owners before the first side effect.
         for (const auto& change : batch.changes) {
-            if (!GetRefreshAccess(initial, change.occurrence)) {
+            if (!GetRefreshAccess(initial, change)) {
                 result.status = Status::RefreshUnavailable;
                 return result;
             }
@@ -297,41 +368,51 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
             }
 
             auto& current = std::get<NativeLiveAssembly>(read);
-            auto& mesh = expected.components[change.occurrence].descriptor.mesh;
-            const auto& original = batch.baseline.components[change.occurrence].descriptor.mesh;
-            if (!mesh || !original) {
+            auto& descriptor = expected.components[change.occurrence].descriptor;
+            const auto& original = batch.baseline.components[change.occurrence].descriptor;
+            if (!descriptor.mesh || !original.mesh) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
 
-            auto& appearance = mesh->appearance;
-            const auto desired = restore ? original->appearance : change.desired;
-            if (appearance == desired) {
+            const auto desired = restore ? ReadValue(original, change.desired) : change.desired;
+            if (ReadValue(descriptor, change.desired) == desired) {
                 continue;
             }
 
-            const auto access = GetRefreshAccess(current, change.occurrence);
+            const auto access = GetRefreshAccess(current, change);
             if (!access || token.stop_requested()) {
                 result.status =
                     token.stop_requested() ? Status::Cancelled : Status::ObservationChanged;
                 return result;
             }
 
-            // Prepare arguments before mutation. The retained owner/item are native-local.
-            bool force = true;
-            bool loaded = false;
+            // Prepare arguments before mutation; invoke only the method appropriate to the field.
+            const bool toggle = std::holds_alternative<bool>(desired);
+            const bool mask = std::holds_alternative<std::uint64_t>(desired);
+            bool argument = toggle ? std::get<bool>(desired) : true;
+            bool methodResult = false;
             RED4ext::StackArgs_t args;
-            args.emplace_back(access->boolean, &force);
+            if (!mask) {
+                args.emplace_back(access->boolean, &argument);
+            }
+
             ++result.attempted;
-            *access->appearance = desired;
-            if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method, &loaded,
-                                          args) ||
-                !loaded) {
+            if (mask) {
+                *access->chunkMask = std::get<std::uint64_t>(desired);
+            } else if (!toggle) {
+                *access->appearance = std::get<RED4ext::CName>(desired);
+            }
+
+            if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method,
+                                          toggle ? nullptr : &methodResult, args) ||
+                (!toggle && !methodResult)) {
                 result.status = Status::RefreshFailed;
                 return result;
             }
+
             ++result.refreshed;
-            appearance = desired;
+            SetValue(descriptor, desired);
 
             // Reacquire the slot and compare every captured field after each refresh; never
             // use the old component pointer across refresh or a later callback.
@@ -357,15 +438,15 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
 
 } // namespace
 
-MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
-                               bool previewPeerEvidence)
+ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
+                                 bool previewPeerEvidence)
 {
     const auto& comparison = resolved.comparison;
     const std::size_t groups = previewPeerEvidence ? 2 : 1;
     if (!resolved.observation || resolved.targets.size() != groups ||
         comparison.comparisons.size() != groups || !comparison.neededDefinitions.empty() ||
         comparison.identity != resolved.observation->assembly.identity) {
-        return MaterialPlanStatus::UnsupportedComparison;
+        return ComponentPlanStatus::UnsupportedComparison;
     }
 
     if (previewPeerEvidence &&
@@ -373,7 +454,7 @@ MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
          resolved.targets[0].current.provider == resolved.targets[1].current.provider ||
          !resolved.targets[1].components ||
          comparison.comparisons[1].status != ReconciliationGroupStatus::Compared)) {
-        return MaterialPlanStatus::UnsupportedComparison;
+        return ComponentPlanStatus::UnsupportedComparison;
     }
 
     const auto& target = resolved.targets.front();
@@ -381,35 +462,39 @@ MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
     if (!target.components || group.status != ReconciliationGroupStatus::Compared ||
         !group.unmatchedCurrent.empty() || !group.unmatchedDesired.empty() ||
         !group.ambiguousCurrent.empty() || !group.ambiguousDesired.empty()) {
-        return MaterialPlanStatus::UnsupportedComparison;
+        return ComponentPlanStatus::UnsupportedComparison;
     }
 
-    MaterialBatch batch{resolved.observation->assembly, {}};
+    ComponentBatch batch{resolved.observation->assembly, {}};
     for (const auto& pair : group.pairs) {
         if (pair.difference == ComponentDifference::EqualValues) {
             continue;
         }
 
-        if (pair.difference != ComponentDifference::MeshAppearanceOnly ||
-            pair.currentIndex >= batch.baseline.components.size() ||
+        if (pair.currentIndex >= batch.baseline.components.size() ||
             pair.desiredIndex >= target.components->size()) {
-            return MaterialPlanStatus::UnsupportedComparison;
+            return ComponentPlanStatus::UnsupportedComparison;
         }
 
         const auto& current = batch.baseline.components[pair.currentIndex].descriptor;
         const auto& desired = (*target.components)[pair.desiredIndex];
-        if (!SameMeshKey(current, desired) || !desired.mesh) {
-            return MaterialPlanStatus::InvalidBatch;
+        const auto value = DesiredValue(desired, pair.difference);
+        if (!value) {
+            return ComponentPlanStatus::UnsupportedComparison;
         }
 
-        batch.changes.push_back({pair.currentIndex, desired.mesh->appearance});
+        if (!SameMeshKey(current, desired)) {
+            return ComponentPlanStatus::InvalidBatch;
+        }
+
+        batch.changes.push_back({pair.currentIndex, *value});
 
         if (previewPeerEvidence) {
             // The second group is evidence only. Never apply its unrelated differences.
             const auto& witnesses = comparison.comparisons[1].pairs;
             const auto& witnessComponents = resolved.targets[1].components;
             if (!witnessComponents) {
-                return MaterialPlanStatus::UnsupportedComparison;
+                return ComponentPlanStatus::UnsupportedComparison;
             }
             for (std::size_t index = 0; index < batch.baseline.components.size(); ++index) {
                 const auto& other = batch.baseline.components[index].descriptor;
@@ -419,51 +504,50 @@ MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
 
                 const auto match =
                     std::ranges::find(witnesses, index, &ComponentCorrespondence::currentIndex);
-                if (match == witnesses.end() ||
-                    match->difference != ComponentDifference::MeshAppearanceOnly ||
+                if (match == witnesses.end() || match->difference != pair.difference ||
                     match->desiredIndex >= witnessComponents->size()) {
-                    return MaterialPlanStatus::UnsupportedComparison;
+                    return ComponentPlanStatus::UnsupportedComparison;
                 }
 
                 const auto& witness = (*witnessComponents)[match->desiredIndex];
-                if (!witness.mesh || witness.mesh->appearance != desired.mesh->appearance ||
-                    !SameMeshKey(other, witness)) {
-                    return MaterialPlanStatus::UnsupportedComparison;
+                const auto peerValue = DesiredValue(witness, match->difference);
+                if (!peerValue || *peerValue != *value || !SameMeshKey(other, witness)) {
+                    return ComponentPlanStatus::UnsupportedComparison;
                 }
 
-                batch.changes.push_back({index, witness.mesh->appearance});
+                batch.changes.push_back({index, *peerValue});
             }
         }
     }
 
     if (batch.changes.empty()) {
-        return MaterialPlanStatus::NoChanges;
+        return ComponentPlanStatus::NoChanges;
     }
 
     if (!ValidBatch(batch)) {
-        return MaterialPlanStatus::InvalidBatch;
+        return ComponentPlanStatus::InvalidBatch;
     }
 
     return batch;
 }
 
-MaterialWriteResult ApplyMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token,
-                                       AssemblyLifetime* lifetime)
+ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
+                                         AssemblyLifetime* lifetime)
 {
     return WriteBatch(batch, token, false, lifetime, lifetime);
 }
 
-MaterialWriteResult RestoreMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token,
-                                         const AssemblyLifetime* lifetime)
+ComponentWriteResult RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
+                                           const AssemblyLifetime* lifetime)
 {
     return WriteBatch(batch, token, true, nullptr, lifetime);
 }
 
-MaterialWriteResult VerifyMaterialBatch(const MaterialBatch& batch, bool restored,
-                                        const LifecycleToken& token,
-                                        const AssemblyLifetime* lifetime)
+ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool restored,
+                                          const LifecycleToken& token,
+                                          const AssemblyLifetime* lifetime)
 {
-    MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
+    ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
         if (!ValidBatch(batch)) {
             return result;

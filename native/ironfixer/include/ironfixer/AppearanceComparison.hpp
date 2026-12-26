@@ -20,7 +20,13 @@ enum class ReconciliationGroupStatus : std::uint8_t {
 };
 
 /** Differences in captured fields, excluding source stamps. Not a compatibility guarantee. */
-enum class ComponentDifference : std::uint8_t { EqualValues, MeshAppearanceOnly, OtherFields };
+enum class ComponentDifference : std::uint8_t {
+    EqualValues,
+    MeshAppearanceOnly,
+    OtherFields,
+    ChunkMaskOnly,
+    EnabledOnly
+};
 
 /** One unique candidate on both sides within an explicitly selected provider group.
  * Current index addresses the input assembly; desired index addresses the target's list.

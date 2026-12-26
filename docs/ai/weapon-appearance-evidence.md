@@ -552,6 +552,10 @@ First clear (19:21:47.645) had five retained batches, immediately restored world
 
 Inventory-set intent 155 used world observation 152 captured before restoration, reported 11 pairs/zero material differences and no plan at 19:44:21, while preview applied four changes. Fresh world observation 158 after re-equip at 19:44:35 found two material differences and applied both. User observed deferred world update; stale post-mutation observation is the likely cause; defer systematic invalidation to composition/reconciliation, not a UI-specific workaround.
 
+<a id="native-component-visibility"></a>
+
+**Component-level visibility, 2026-12-26 (`Pasted text(20261226-190806).txt`, two user screenshots).** Military Grad Barrel body component `w_rifle_sniper__techtronika_grad__base1_015286` (14459576220199942195). Separate synthetic targets: chunkMask 18446744073709551615 → 0 with Codeware RefreshAppearance; enabled true → false via Toggle. Each intent applied one world occurrence and two independently matched preview occurrences, then two occurrences in a recreated preview (5/5 changes each). Each clear restored world (one) and current preview (two); prior preview weak witness expired (two occurrences), all six batches accounted for (4 restored/2 retired). All comparison pairs complete (11 selected/20 root witness), zero unrelated field differences, unmatched or ambiguous occurrences. No rollback, warning or error; peak retained two, zero at shutdown, drained. User confirmed visually independent suppression/restoration in both paths; screenshots show remaining components floating after body suppression. This validates existing enabled mesh suppression and restoration, not arbitrary initially disabled component activation, or mixed changes on one occurrence. Authored multi-property target and resource replacement still unverified.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

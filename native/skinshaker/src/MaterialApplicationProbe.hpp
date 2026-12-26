@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ironfixer/MaterialApplication.hpp>
+#include <ironfixer/ComponentApplication.hpp>
 #include <ironfixer/NativeFlightRegistry.hpp>
 
 #include <chrono>
@@ -43,7 +43,7 @@ class MaterialApplicationProbe {
     std::shared_ptr<State> state;
     std::optional<IronFixer::OperationHandle> operation;
     std::stop_source lifetime;
-    std::optional<IronFixer::MaterialBatch> active;
+    std::optional<IronFixer::ComponentBatch> active;
     WritePhase writePhase = WritePhase::CheckApplied;
     std::chrono::steady_clock::time_point deadline{};
     std::chrono::steady_clock::time_point nextPoll{};
