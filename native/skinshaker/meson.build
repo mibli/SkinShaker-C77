@@ -52,12 +52,15 @@ if build_plugin
   install_data(fmt_license, install_dir: 'red4ext/plugins/SkinShaker/licenses')
 
   alias_target('native', plugin)
-  package_script = source_root / 'tools/package-native.sh'
   native_package = custom_target('native-package',
     input: [plugin] + red4ext_license + spdlog_license + fmt_license,
     output: 'SkinShaker-native.zip',
-    command: [bash, package_script, '@OUTPUT@', '@INPUT@'],
-    depend_files: package_script,
+    command: [bash, archive_script, '-t', '@OUTPUT@',
+      '-a', '@INPUT0@:red4ext/plugins/SkinShaker/SkinShaker.dll+0644',
+      '-a', '@INPUT1@:red4ext/plugins/SkinShaker/licenses/RED4ext.SDK-LICENSE.md+0644',
+      '-a', '@INPUT2@:red4ext/plugins/SkinShaker/licenses/spdlog-LICENSE.txt+0644',
+      '-a', '@INPUT3@:red4ext/plugins/SkinShaker/licenses/fmt.license.rst+0644'],
+    depend_files: archive_script,
     build_by_default: false)
   custom_target('runtime', input: native_package, output: 'SkinShaker.zip',
     command: [find_program('cp', native: true), '@INPUT@', '@OUTPUT@'],

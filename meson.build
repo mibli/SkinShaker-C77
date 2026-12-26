@@ -22,6 +22,14 @@ bash = find_program('bash', native: true)
 fs = import('fs')
 source_root = meson.project_source_root()
 build_root = meson.project_build_root()
+archive_script = source_root / 'tools/archive.sh'
+
+version_file = vcs_tag(
+  input: 'tools/version.txt.in',
+  output: 'version.txt',
+  command: [bash, source_root / 'tools/git-version.sh', source_root],
+  fallback: 'dev-unknown')
+alias_target('version', version_file)
 
 if build_plugin
   sdk = subproject('red4ext-sdk')

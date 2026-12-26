@@ -76,6 +76,19 @@ meson compile -C build/meson-host dependency-cache
 Use a writable output on the host. The game-cache-only container mount is
 not sufficient to generate the dependency bundle.
 
+## Development version
+
+```sh
+bash tools/git-version.sh
+meson compile -C build/meson-host version
+cat build/meson-host/version.txt
+```
+
+The version uses the HEAD commit's committer date and the number of commits
+on that date along its first-parent history (`dYYYY.MM.DD.N`). Meson refreshes
+the version file at build time, with `dev-unknown` as a fallback without Git
+history. Use a full clone for the correct daily count.
+
 ## Packages
 
 ```sh
@@ -89,6 +102,19 @@ The DLL-only archives are in `build/meson-windows/native/skinshaker/`.
 Like the current Make runtime target, they contain the native plugin and its
 licenses, not the legacy Lua/REDscript runtime. Packs are written under
 `build/meson-host/packs/`. SSS and SSM require `game_dir` and WolvenKit;
-they regenerate when explicitly requested. SSM remains experimental
-(the existing Make target is marked broken). No install step or package
-target modifies the game installation.
+their `generate-sss` and `generate-ssm` targets stage resources in the build
+directory before packaging. They regenerate when explicitly requested.
+SSM remains experimental. No install step or package target modifies the
+game installation.
+
+The ZIP targets share the same archive assembler (the runtime target copies the native archive). For example:
+
+```sh
+bash tools/archive.sh -t dist/example.zip \
+  -a 'path/to/file:red4ext/plugins/Example/file+0644' \
+  -a 'path/to/directory:.'
+```
+
+Each `-a` maps a source to a relative archive path, optionally setting an
+octal permission mode on a file. Directories contribute their contents and
+preserve permissions. Each invocation recreates the archive from scratch.
