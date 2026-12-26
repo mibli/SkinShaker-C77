@@ -55,3 +55,9 @@ install(FILES "${red4ext_sdk_SOURCE_DIR}/LICENSE.md"
 install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/core/EngineNotifications.reds"
     DESTINATION r6/scripts/skinshaker/core
 )
+
+install(FILES
+    "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/dependencies/Codeware.reds"
+    "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/dependencies/TweakXL.reds"
+    DESTINATION r6/scripts/skinshaker/dependencies
+)
