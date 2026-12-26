@@ -47,8 +47,9 @@ class ResolutionCoordinator {
      */
     void Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host);
 
-    /** [SerializedContextOwner] Cancel work and discard current results; no wait for retirement. */
-    void Close() noexcept;
+    /** [SerializedContextOwner] Cancel work and discard current results; no wait for retirement.
+     * nativeAccess must only be true on the verified engine context. */
+    void Close(bool nativeAccess) noexcept;
 
     /** [VerifiedEngineContext] Current owned live/installed evidence and preserve-only baseline,
      * if delivered and relevant. A later explicit cosmetic selection supplies desired targets.
@@ -221,11 +222,13 @@ class ResolutionCoordinator {
         IronFixer::MaterialBatch batch;
         std::uint64_t intent;
         std::stop_token session;
+        IronFixer::AssemblyLifetime lifetime;
     };
 
     void ReconcileIntent(TargetContext context, ExecutionHost& host);
     void ApplyIntentBatch(IronFixer::MaterialBatch batch, std::uint64_t intentId,
                           const std::stop_token& relevance);
+    void RetireExpiredIntentBatches();
     void ExpireIntent(bool closing);
 
     // Resolve the observation ID entirely inside the consumer.

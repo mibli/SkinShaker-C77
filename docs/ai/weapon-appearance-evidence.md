@@ -546,6 +546,12 @@ Corrected run (`Pasted text(20261226-180042).txt`, CET screenshot): three verifi
 
 First clear (19:21:47.645) had five retained batches, immediately restored world (two writes), then restored returning preview 10116776 on reopen (four writes); three older preview baselines remained. Second intent applied successfully in both contexts despite those detached baselines. Actual Session/End expired intent and discarded five unverified baselines (three older previews plus active world/preview); no claim of destruction or restoration. Ordinary shutdown drained. This validates event-driven authored peer coordination and deferred exact restoration. The experimental 12-entry bound may eventually block long sessions unless obsolete assemblies are authoritatively retired; distinguish detached/retained from expired weak object lifetime, not merely a different mounted entity.
 
+<a id="native-assembly-lifetime"></a>
+
+**Authoritative weak assembly lifetime, 2026-12-26 (`Pasted text(20261226-184611).txt`).** Two Military Grad Barrel → neon1 intents. 33 successful applications (3 world/30 preview, 126 refreshes), 9 successful zero-write held verifications (7 world/2 preview), 30 weak-expired retirements (1 world/29 preview), 3 verified restorations (2 world/1 preview, 8 refreshes). All 33 baselines accounted for; maximum retained 2 of 12, zero at shutdown, no rejection, rollback, warning or abandoned weak backing. Replaced preview objects and one world object ceased to be promotable; surviving world and preview objects verified without writes. Retirement is SDK weak-handle expiry evidence, not proof of exact destructor timing. Context drained on normal shutdown.
+
+Inventory-set intent 155 used world observation 152 captured before restoration, reported 11 pairs/zero material differences and no plan at 19:44:21, while preview applied four changes. Fresh world observation 158 after re-equip at 19:44:35 found two material differences and applied both. User observed deferred world update; stale post-mutation observation is the likely cause; defer systematic invalidation to composition/reconciliation, not a UI-specific workaround.
+
 ## E03 — Enumerate named appearances, not compiled content
 
 Loaded the whole Grad `.app` with the above resource reference. Iterating `resource.appearances` and `appearance.visualTags.tags` gave:

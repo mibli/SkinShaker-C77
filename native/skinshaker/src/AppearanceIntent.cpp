@@ -87,6 +87,27 @@ void LogWrite(spdlog::logger& logger, const char* action, std::uint64_t id,
 }
 } // namespace
 
+void ResolutionCoordinator::RetireExpiredIntentBatches()
+{
+    const auto before = intentBatches.size();
+    std::erase_if(intentBatches, [&](const IntentBatch& held) {
+        if (held.lifetime.Status() != AssemblyLifetimeStatus::Expired) {
+            return false;
+        }
+
+        const auto& identity = held.batch.baseline.identity;
+        logger->info("Intent lifetime retired; intent={}; context={}; weapon={}; "
+                     "reason=weak-expired; restoration not performed",
+                     held.intent, ContextLabel(identity.context), identity.weapon.hash);
+        return true;
+    });
+
+    if (before != intentBatches.size()) {
+        logger->debug("Intent lifetime sweep; retired={}; retained={}",
+                      before - intentBatches.size(), intentBatches.size());
+    }
+}
+
 void ResolutionCoordinator::ExpireIntent(bool closing)
 {
     if (intent && (closing || intent->session.stop_requested())) {
@@ -131,6 +152,7 @@ void ResolutionCoordinator::ClearIntent(ExecutionHost& host,
 
 void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost& host)
 {
+    RetireExpiredIntentBatches();
     ExpireIntent(false);
     if (!intent && intentBatches.empty()) {
         return;
@@ -151,7 +173,7 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
     });
     // Clearing or changing the choice never authorizes writing to another assembly.
     if (found != intentBatches.end() && (!intent || found->intent != intent->id)) {
-        const auto restored = RestoreMaterialBatch(found->batch, found->session);
+        const auto restored = RestoreMaterialBatch(found->batch, found->session, &found->lifetime);
         LogWrite(*logger, "restore", found->intent, identity, restored);
         if (restored.status == MaterialWriteStatus::Verified) {
             intentBatches.erase(found);
@@ -204,16 +226,26 @@ void ResolutionCoordinator::ReconcileIntent(TargetContext context, ExecutionHost
     }
 
     if (found != intentBatches.end()) {
-        const auto held = VerifyMaterialBatch(found->batch, false, relevance);
+        const auto held = VerifyMaterialBatch(found->batch, false, relevance, &found->lifetime);
         LogWrite(*logger, "held-verification", choice.id, identity, held);
         if (held.status != MaterialWriteStatus::Verified) {
-            const auto original = VerifyMaterialBatch(found->batch, true, relevance);
+            const auto original =
+                VerifyMaterialBatch(found->batch, true, relevance, &found->lifetime);
             if (original.status == MaterialWriteStatus::Verified) {
                 // The exact same assembly reverted to the verified original. Reapply the same
                 // batch.
-                auto batch = found->batch;
-                intentBatches.erase(found);
-                ApplyIntentBatch(std::move(batch), choice.id, relevance);
+                const auto reapplied =
+                    ApplyMaterialBatch(found->batch, relevance, &found->lifetime);
+                LogWrite(*logger, "reapply", choice.id, identity, reapplied);
+                if (reapplied.status != MaterialWriteStatus::Verified ||
+                    relevance.stop_requested()) {
+                    const auto rollback =
+                        RestoreMaterialBatch(found->batch, found->session, &found->lifetime);
+                    LogWrite(*logger, "rollback", choice.id, identity, rollback);
+                    if (rollback.status == MaterialWriteStatus::Verified) {
+                        intentBatches.erase(found);
+                    }
+                }
             } else {
                 LogWrite(*logger, "original-verification", choice.id, identity, original);
             }
@@ -332,29 +364,37 @@ void ResolutionCoordinator::ApplyIntentBatch(MaterialBatch batch, std::uint64_t 
 
     // Keep only actual attempted restoration baselines. Do not silently evict detached
     // assemblies or block unrelated assemblies merely because an older one is retained.
+    RetireExpiredIntentBatches();
     constexpr std::size_t maxRetained = 12;
-    if (intentBatches.size() >= maxRetained ||
-        std::ranges::any_of(intentBatches, [&](const IntentBatch& held) {
+    if (intentBatches.size() >= maxRetained) {
+        logger->warn("Intent apply rejected; intent={}; reason=restoration-capacity; retained={}",
+                     intentId, intentBatches.size());
+        return;
+    }
+
+    if (std::ranges::any_of(intentBatches, [&](const IntentBatch& held) {
             return held.batch.baseline.identity == batch.baseline.identity;
         })) {
-        logger->warn("Intent apply rejected; intent={}; reason=restoration-capacity-or-duplicate",
-                     intentId);
+        logger->warn("Intent apply rejected; intent={}; reason=duplicate-assembly; weapon={}",
+                     intentId, batch.baseline.identity.weapon.hash);
         return;
     }
 
     const auto identity = batch.baseline.identity;
     auto& retained =
-        intentBatches.emplace_back(IntentBatch{std::move(batch), intentId, intent->session});
-    const auto result = ApplyMaterialBatch(retained.batch, relevance);
+        intentBatches.emplace_back(IntentBatch{std::move(batch), intentId, intent->session, {}});
+    const auto result = ApplyMaterialBatch(retained.batch, relevance, &retained.lifetime);
     LogWrite(*logger, "apply", intentId, identity, result);
     if (result.status == MaterialWriteStatus::Verified && !relevance.stop_requested()) {
-        logger->debug("Intent batch retained; intent={}; weapon={}; total={}", intentId,
-                      identity.weapon.hash, intentBatches.size());
+        logger->debug("Intent batch retained; intent={}; weapon={}; total={}; lifetime={}",
+                      intentId, identity.weapon.hash, intentBatches.size(),
+                      static_cast<unsigned>(retained.lifetime.Status()));
         return;
     }
 
     if (result.attempted != 0) {
-        const auto restored = RestoreMaterialBatch(retained.batch, retained.session);
+        const auto restored =
+            RestoreMaterialBatch(retained.batch, retained.session, &retained.lifetime);
         LogWrite(*logger, "rollback", intentId, identity, restored);
         if (restored.status != MaterialWriteStatus::Verified) {
             return;

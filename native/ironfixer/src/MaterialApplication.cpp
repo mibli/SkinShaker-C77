@@ -8,6 +8,57 @@
 #include <algorithm>
 
 namespace IronFixer {
+
+struct AssemblyLifetime::Backing {
+    Detail::ScriptWeakHandle item;
+};
+
+AssemblyLifetime::AssemblyLifetime() noexcept = default;
+AssemblyLifetime::~AssemblyLifetime() = default;
+AssemblyLifetime::AssemblyLifetime(AssemblyLifetime&&) noexcept = default;
+AssemblyLifetime& AssemblyLifetime::operator=(AssemblyLifetime&&) noexcept = default;
+
+AssemblyLifetimeStatus AssemblyLifetime::Status() const noexcept
+{
+    if (!backing) {
+        return AssemblyLifetimeStatus::Untracked;
+    }
+
+    return backing->item.Expired() ? AssemblyLifetimeStatus::Expired
+                                   : AssemblyLifetimeStatus::Alive;
+}
+
+bool AssemblyLifetime::Abandon() noexcept
+{
+    return backing.release() != nullptr;
+}
+
+struct Detail::AssemblyLifetimeAccess {
+    static bool Matches(const AssemblyLifetime* lifetime, const ScriptHandle& item)
+    {
+        if (!lifetime) {
+            return true;
+        }
+
+        if (!lifetime->backing) {
+            return false;
+        }
+
+        const auto retained = lifetime->backing->item.Lock();
+        return retained && retained.GetPtr() == item.GetPtr();
+    }
+
+    static bool Bind(AssemblyLifetime& lifetime, const ScriptHandle& item)
+    {
+        if (!lifetime.backing) {
+            lifetime.backing = std::make_unique<AssemblyLifetime::Backing>(
+                AssemblyLifetime::Backing{ScriptWeakHandle(item)});
+        }
+
+        return Matches(&lifetime, item);
+    }
+};
+
 namespace {
 
 using Status = MaterialWriteStatus;
@@ -196,7 +247,8 @@ bool ReadObservation(const MaterialBatch& batch, const LifecycleToken& token,
 }
 
 MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken& token,
-                               bool restore)
+                               bool restore, AssemblyLifetime* capture,
+                               const AssemblyLifetime* lifetime)
 {
     MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
@@ -227,6 +279,14 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
                 result.status = Status::RefreshUnavailable;
                 return result;
             }
+        }
+
+        // Capture the exact checked item while its native-local strong handle is still alive.
+        // Never bind a new witness during restoration or when a previously bound item differs.
+        if ((capture && !Detail::AssemblyLifetimeAccess::Bind(*capture, initial.item)) ||
+            !Detail::AssemblyLifetimeAccess::Matches(lifetime, initial.item)) {
+            result.status = Status::ObservationChanged;
+            return result;
         }
 
         auto expected = initial.snapshot;
@@ -279,7 +339,9 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
                 return result;
             }
 
-            if (!SameObservation(expected, std::get<NativeLiveAssembly>(read).snapshot)) {
+            const auto& refreshed = std::get<NativeLiveAssembly>(read);
+            if (!Detail::AssemblyLifetimeAccess::Matches(lifetime, refreshed.item) ||
+                !SameObservation(expected, refreshed.snapshot)) {
                 result.status = Status::VerificationFailed;
                 return result;
             }
@@ -385,18 +447,21 @@ MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
     return batch;
 }
 
-MaterialWriteResult ApplyMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token)
+MaterialWriteResult ApplyMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token,
+                                       AssemblyLifetime* lifetime)
 {
-    return WriteBatch(batch, token, false);
+    return WriteBatch(batch, token, false, lifetime, lifetime);
 }
 
-MaterialWriteResult RestoreMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token)
+MaterialWriteResult RestoreMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token,
+                                         const AssemblyLifetime* lifetime)
 {
-    return WriteBatch(batch, token, true);
+    return WriteBatch(batch, token, true, nullptr, lifetime);
 }
 
 MaterialWriteResult VerifyMaterialBatch(const MaterialBatch& batch, bool restored,
-                                        const LifecycleToken& token)
+                                        const LifecycleToken& token,
+                                        const AssemblyLifetime* lifetime)
 {
     MaterialWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
@@ -411,6 +476,12 @@ MaterialWriteResult VerifyMaterialBatch(const MaterialBatch& batch, bool restore
 
         NativeLiveAssemblyRead read{LiveAssemblyFailure{}};
         if (!ReadObservation(batch, token, read, result)) {
+            return result;
+        }
+
+        if (!Detail::AssemblyLifetimeAccess::Matches(lifetime,
+                                                     std::get<NativeLiveAssembly>(read).item)) {
+            result.status = Status::ObservationChanged;
             return result;
         }
 

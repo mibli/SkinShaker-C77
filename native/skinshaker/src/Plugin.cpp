@@ -166,7 +166,8 @@ bool OnRunningExit(RED4ext::CGameApplication*)
 {
     if (pluginState) {
         pluginState->notifications.Close(pluginState->lifecycle);
-        pluginState->resolution.Close();
+        pluginState->resolution.Close(pluginState->native.Pump(0).status ==
+                                      IronFixer::NativePumpStatus::Active);
         pluginState->flights->CloseAdmission();
         pluginState->native.Close();
         pluginState->lifecycleLogger->info(
@@ -216,7 +217,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
 
             if (state) {
                 state->notifications.Close(state->lifecycle);
-                state->resolution.Close();
+                state->resolution.Close(state->native.Pump(0).status ==
+                                        IronFixer::NativePumpStatus::Active);
                 state->execution.RequestShutdown();
                 state->flights->CloseAdmission();
                 state->native.Close();

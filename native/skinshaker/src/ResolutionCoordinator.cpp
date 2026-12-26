@@ -419,6 +419,7 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     material->DiscardExpired(*logger);
+    RetireExpiredIntentBatches();
     ExpireIntent(false);
     const auto session = lifecycle.SessionToken();
     const auto previewDemand = lifecycle.PreviewDemandToken();
@@ -673,9 +674,28 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
     }
 }
 
-void ResolutionCoordinator::Close() noexcept
+void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    // Do not decrement SDK weak references once the verified engine context is unavailable.
+    std::size_t abandoned = 0;
+    if (!nativeAccess) {
+        for (auto& held : intentBatches) {
+            if (held.lifetime.Abandon()) {
+                ++abandoned;
+            }
+        }
+    }
+
     try {
+        if (nativeAccess) {
+            RetireExpiredIntentBatches();
+        }
+
+        if (abandoned != 0) {
+            logger->warn("Intent lifetime backing retained until process exit; count={}",
+                         abandoned);
+        }
+
         ExpireIntent(true);
     } catch (...) {
         // Cancellation and owned-state release remain mandatory even if logging fails.
