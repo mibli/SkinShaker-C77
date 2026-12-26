@@ -1,4 +1,7 @@
+#include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/InstalledCompositionDiscovery.hpp>
+
+#include <RED4ext/Scripting/Natives/Generated/game/data/EquipmentArea.hpp>
 
 #include "NativeItemAccess.hpp"
 
@@ -367,6 +370,208 @@ OwnedItemLookupRead ReadOwnedItemIdentity(const OwnedItemIdentity& query,
     return OwnedItemIdentity{query.context, query.owner, std::get<RED4ext::ItemID>(identity)};
 }
 
+// CClass::GetFunction only compares short names. Select the observed public
+// overload by its full reflected name, preserving normal class inheritance.
+RED4ext::CClassFunction* FindMethodByFullName(const RED4ext::CClass* type, RED4ext::CName name)
+{
+    for (auto* current = type; current; current = current->parent) {
+        for (auto* function : current->funcs) {
+            if (function && function->fullName == name) {
+                return function;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+RED4ext::CClass* ResolveScriptClass(RED4ext::CRTTISystem& rtti, const char* name)
+{
+    auto* direct = rtti.GetClass(name);
+    return direct ? direct : rtti.GetClassByScriptName(name);
+}
+
+// The observed script system exposes a checked instance method for player data.
+DataRead ReadPlayerEquipmentData(RED4ext::CRTTISystem& rtti, NativeOwnerAccess& access,
+                                 RED4ext::IScriptable& system)
+{
+    constexpr auto getter = "GetPlayerData";
+    const auto* dataClass = ResolveScriptClass(rtti, "EquipmentSystemPlayerData");
+    auto* systemType = system.GetType();
+    auto* function = systemType ? systemType->GetFunction(getter) : nullptr;
+
+    if (!systemType || !dataClass || !function) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    if (function->flags.isStatic || function->params.Size() != 1 || !function->params[0] ||
+        function->params[0]->flags.isOut || !function->returnType) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    auto* param = function->params[0]->type;
+    const auto* ownerClass = HandleInnerClass(param);
+    const auto* actual = access.owner->GetType();
+    const auto* returnClass = HandleInnerClass(function->returnType->type);
+    if (!ownerClass || !actual || !actual->IsA(ownerClass)) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    if (!returnClass || !returnClass->IsA(dataClass)) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    ScriptWeakHandle weak(access.owner);
+    RED4ext::StackArgs_t args;
+    if (param->GetType() == ERTTIType::WeakHandle) {
+        args.emplace_back(param, &weak);
+    } else {
+        args.emplace_back(param, &access.owner);
+    }
+
+    auto result = InvokeHandle(system, *function, args);
+    if (!result) {
+        return Fail(InstalledCompositionError::InvocationFailed, getter);
+    }
+
+    auto& data = *result;
+    const auto* type = data ? data->GetType() : nullptr;
+
+    if (!type || !type->IsA(dataClass)) {
+        return Fail(InstalledCompositionError::SystemUnavailable, getter);
+    }
+
+    return std::move(data);
+}
+
+DataRead ReadEquipmentData(RED4ext::CRTTISystem& rtti, NativeOwnerAccess& access)
+{
+    constexpr auto getter = "Get";
+    auto container = RegisteredSystem(rtti, "gameIScriptableSystemsContainer");
+    if (!container) {
+        container = RegisteredSystem(rtti, "gameScriptableSystemsContainer");
+    }
+
+    const auto* expected = ResolveScriptClass(rtti, "EquipmentSystem");
+    auto* actual = container ? container->GetType() : nullptr;
+    auto* function = actual ? actual->GetFunction(getter) : nullptr;
+
+    if (!container || !expected) {
+        return Fail(InstalledCompositionError::SystemUnavailable, getter);
+    }
+
+    auto* nameType = rtti.GetType("CName");
+    RED4ext::CName systemName("EquipmentSystem");
+    if (!function || function->flags.isStatic || function->params.Size() != 1 ||
+        !function->params[0] || function->params[0]->flags.isOut || !nameType ||
+        nameType->GetSize() != sizeof(systemName) || function->params[0]->type != nameType ||
+        !function->returnType) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    // Get returns a base scriptable system handle; check the actual object below.
+    const auto* returnClass = HandleInnerClass(function->returnType->type);
+    if (!returnClass || (!expected->IsA(returnClass) && !returnClass->IsA(expected))) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    RED4ext::StackArgs_t args{{nameType, &systemName}};
+    auto system = InvokeHandle(*container, *function, args);
+    if (!system) {
+        return Fail(InstalledCompositionError::InvocationFailed, getter);
+    }
+
+    const auto& handle = *system;
+    auto* type = handle ? handle->GetType() : nullptr;
+
+    if (!type || !type->IsA(expected)) {
+        return Fail(InstalledCompositionError::SystemUnavailable, getter);
+    }
+
+    return ReadPlayerEquipmentData(rtti, access, *handle);
+}
+
+IdentityRead ReadEquipmentItem(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& data,
+                               std::int32_t index)
+{
+    constexpr auto getter = "GetItemInEquipSlot";
+    constexpr auto fullName = "GetItemInEquipSlot;gamedataEquipmentAreaInt32";
+    auto* function = FindMethodByFullName(data.GetType(), fullName);
+    auto* enumType = rtti.GetType("gamedataEquipmentArea");
+    auto* indexType = rtti.GetType("Int32");
+    const auto* itemType = rtti.GetType("gameItemID");
+    auto area = RED4ext::game::data::EquipmentArea::Weapon;
+
+    if (!function || function->flags.isStatic || function->params.Size() != 2 ||
+        !function->params[0] || !function->params[1] || function->params[0]->flags.isOut ||
+        function->params[1]->flags.isOut || !enumType || enumType->GetSize() != sizeof(area) ||
+        enumType->GetType() != ERTTIType::Enum || !indexType ||
+        indexType->GetSize() != sizeof(index) || !itemType ||
+        itemType->GetSize() != sizeof(RED4ext::ItemID) || function->params[0]->type != enumType ||
+        function->params[1]->type != indexType || !function->returnType ||
+        function->returnType->type != itemType) {
+        return Fail(InstalledCompositionError::SignatureMismatch, getter);
+    }
+
+    RED4ext::ItemID item{};
+    RED4ext::StackArgs_t args{{enumType, &area}, {indexType, &index}};
+    if (!RED4ext::ExecuteFunction(&data, function, &item, args)) {
+        return Fail(InstalledCompositionError::InvocationFailed, getter);
+    }
+
+    return item;
+}
+
+EquippedWeaponRead ReadEquipmentSlot(RED4ext::CRTTISystem& rtti, NativeOwnerAccess& owner,
+                                     RED4ext::IScriptable& data, std::int32_t index,
+                                     const LifecycleToken& token)
+{
+    if (token.stop_requested()) {
+        return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    auto rawRead = ReadEquipmentItem(rtti, data, index);
+    if (const auto* failure = std::get_if<InstalledCompositionFailure>(&rawRead)) {
+        return *failure;
+    }
+
+    const auto raw = std::get<RED4ext::ItemID>(rawRead);
+
+    EquippedWeaponSlot slot{index, owner.ownerID, {}};
+    if (raw.tdbid.IsValid()) {
+        auto transaction = ReadTransactionData(rtti, owner, raw);
+        if (const auto* failure = std::get_if<InstalledCompositionFailure>(&transaction)) {
+            return *failure;
+        }
+
+        auto canonical = ReadDataID(rtti, *std::get<ScriptHandle>(transaction));
+        if (const auto* failure = std::get_if<InstalledCompositionFailure>(&canonical)) {
+            return *failure;
+        }
+
+        const auto id = std::get<RED4ext::ItemID>(canonical);
+        if (id.tdbid != raw.tdbid) {
+            return Fail(InstalledCompositionError::ReturnedIdentityMismatch, "GetID", {}, id);
+        }
+
+        slot.item = OwnedItemIdentity{ItemOwnerContext::World, owner.ownerID, id};
+    }
+
+    if (token.stop_requested()) {
+        return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    const auto checked = ReadEquipmentItem(rtti, data, index);
+    const auto* actual = std::get_if<RED4ext::ItemID>(&checked);
+    const auto* entity = CheckedEntity(owner.owner, rtti.GetClass(RED4ext::ent::Entity::NAME));
+    if (!actual || !ExactItemIDEqual(*actual, raw) || !entity || entity->entityID != slot.owner ||
+        entity->status != RED4ext::EntityStatus::Attached) {
+        return Fail(InstalledCompositionError::ChangedDuringRead, "GetItemInEquipSlot");
+    }
+
+    return slot;
+}
+
 } // namespace
 
 InstalledCompositionRequest MakeInstalledCompositionRequest(PostNativeTask native,
@@ -381,6 +586,43 @@ OwnedItemLookupRequest MakeOwnedItemLookupRequest(PostNativeTask native, OwnedIt
 {
     return MakeNativeRequest(std::move(native), [query](const LifecycleToken& token) {
         return ReadOwnedItemIdentity(query, token);
+    });
+}
+
+EquippedWeaponRead ReadEquippedWeapon(std::int32_t index, const LifecycleToken& token)
+{
+    // The consumer exposes the three ordinary weapon equipment slots only.
+    if (index < 0 || index >= 3) {
+        return Fail(InstalledCompositionError::InvalidEquipmentSlot);
+    }
+
+    if (token.stop_requested()) {
+        return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return Fail(InstalledCompositionError::EngineUnavailable);
+    }
+
+    auto lookup = ReadAttachedOwner(*rtti, ItemOwnerContext::World, token);
+    if (const auto* failure = std::get_if<OwnerAccessFailure>(&lookup)) {
+        return OwnerFailure(*failure);
+    }
+
+    auto& owner = std::get<NativeOwnerAccess>(lookup);
+    auto equipment = ReadEquipmentData(*rtti, owner);
+    if (const auto* failure = std::get_if<InstalledCompositionFailure>(&equipment)) {
+        return *failure;
+    }
+
+    return ReadEquipmentSlot(*rtti, owner, *std::get<ScriptHandle>(equipment), index, token);
+}
+
+EquippedWeaponRequest MakeEquippedWeaponRequest(PostNativeTask native, std::int32_t index)
+{
+    return MakeNativeRequest(std::move(native), [index](const LifecycleToken& token) {
+        return ReadEquippedWeapon(index, token);
     });
 }
 

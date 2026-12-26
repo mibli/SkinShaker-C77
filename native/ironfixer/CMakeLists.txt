@@ -47,6 +47,9 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/NativeItemAccess.hpp
         src/NativeItemAccess.cpp
         include/ironfixer/InstalledCompositionDiscovery.hpp
+        include/ironfixer/LogicalAppearanceEvidence.hpp
+        include/ironfixer/EquippedWeaponDiscovery.hpp
+        src/EquippedWeaponDiscovery.cpp
         src/InstalledCompositionDiscovery.cpp
         include/ironfixer/LiveAssemblyDiscovery.hpp
         src/NativeLiveAssemblyAccess.hpp

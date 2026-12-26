@@ -3,6 +3,7 @@
 #include <spdlog/logger.h>
 
 #include <algorithm>
+#include <sstream>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -88,12 +89,153 @@ void LogFailure(spdlog::logger& logger, const char* path, std::uint64_t id, std:
         failure.reason);
 }
 
+template <class Failure> std::string DescribeFailure(const char* label, const Failure& failure)
+{
+    std::ostringstream display;
+    display << label << " failed; stage=" << failure.stageIndex;
+    std::visit(
+        [&display](const auto& error) {
+            using Error = std::decay_t<decltype(error)>;
+            if constexpr (std::is_same_v<Error, PipelineError>) {
+                display << "; pipelineError=" << ErrorCode(error);
+            } else {
+                display << "; domain=" << error.index();
+                std::visit(
+                    [&display](const auto& value) {
+                        display << "; code=" << ErrorCode(value);
+                        if constexpr (requires { value.method; }) {
+                            display << "; methodHash=" << value.method.hash;
+                        }
+                    },
+                    error);
+            }
+        },
+        failure.reason);
+    return display.str();
+}
+
+std::string DisplayName(RED4ext::CName name)
+{
+    const auto* text = name.ToString();
+    return text && *text ? std::string(text) : std::to_string(name.hash);
+}
+
+void DescribeRecord(std::ostringstream& display, const EquippedWeaponAppearance& query,
+                    RED4ext::TweakDBID recordID)
+{
+    const auto found = std::ranges::find(query.records, recordID, &LogicalRecordEvidence::recordID);
+    if (found == query.records.end()) {
+        display << "record unavailable";
+        return;
+    }
+
+    const auto& alias = found->alias;
+    if (!alias) {
+        display << "record unavailable";
+        return;
+    }
+
+    if (alias->status != FactoryLookupStatus::Unique) {
+        display << "provider lookup status=" << static_cast<unsigned>(alias->status);
+        return;
+    }
+
+    const auto& row = alias->matches.front().row;
+    display << row.aliasText << " | ";
+    const auto provider =
+        std::ranges::find(query.providers, row.resource, &EquippedProviderCatalogue::provider);
+    const auto* catalogue = provider == query.providers.end()
+                                ? nullptr
+                                : std::get_if<AppearanceCatalogue>(&provider->read);
+    if (!catalogue) {
+        display << "catalogue unavailable";
+        return;
+    }
+
+    display << "candidates: ";
+    constexpr std::size_t displayLimit = 64;
+    const auto count = std::min(displayLimit, catalogue->definitions.size());
+    for (std::size_t index = 0; index < count; ++index) {
+        if (index != 0) {
+            display << ", ";
+        }
+
+        display << DisplayName(catalogue->definitions[index].name);
+    }
+
+    if (count < catalogue->definitions.size()) {
+        display << " (+" << catalogue->definitions.size() - count << " more)";
+    }
+}
+
+std::string DescribeEquipment(const EquippedWeaponAppearance& query,
+                              const std::shared_ptr<const ResolvedTargetAppearance>& live)
+{
+    std::ostringstream display;
+    display << "Weapon slot " << query.slot.index + 1 << ": ";
+    const auto& identity = query.slot.item;
+    if (!identity) {
+        display << "empty";
+        return display.str();
+    }
+
+    const auto& item = identity->item;
+    display << "record=" << item.tdbid.value << ", seed=" << item.rngSeed
+            << ", counter=" << item.uniqueCounter
+            << ", structure=" << static_cast<unsigned>(item.structure)
+            << ", flags=" << static_cast<unsigned>(item.flags) << "\nRoot: ";
+    DescribeRecord(display, query, item.tdbid);
+
+    if (query.composition) {
+        for (const auto& part : query.composition->parts) {
+            display << "\nPart slot=" << part.slot.value << ", record=" << part.item.tdbid.value
+                    << ", seed=" << part.item.rngSeed << ", counter=" << part.item.uniqueCounter
+                    << " | ";
+            DescribeRecord(display, query, part.item.tdbid);
+        }
+    }
+
+    const InstalledComposition* liveComposition = nullptr;
+    if (live) {
+        const auto& observedComposition = live->observed.composition;
+        if (observedComposition) {
+            liveComposition = &*observedComposition;
+        }
+    }
+    const auto& composition = query.composition;
+    if (live && liveComposition && MatchesIdentity(live->observed.assembly.identity, *identity) &&
+        composition &&
+        std::is_permutation(composition->parts.begin(), composition->parts.end(),
+                            liveComposition->parts.begin(), liveComposition->parts.end())) {
+        display << "\nObserved world groups (snapshot):";
+        for (const auto& group : live->observed.groups) {
+            if (group.ExactKey() && group.logicalCandidates.size() == 1) {
+                const auto& logical = live->observed.logical[group.logicalCandidates.front()];
+                display << "\n  partSlot=";
+                const auto partIndex = logical.partIndex;
+                if (partIndex) {
+                    display << liveComposition->parts[*partIndex].slot.value;
+                } else {
+                    display << "root";
+                }
+
+                display << " | " << DisplayName(group.definition);
+            }
+        }
+    } else {
+        display << "\nNo matching world observation; authored candidates only.";
+    }
+
+    return display.str();
+}
+
 } // namespace
 
 ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::RequestFactory& factory,
                                              const PostNativeTask& native,
                                              std::shared_ptr<spdlog::logger> logger)
-    : logger(std::move(logger)),
+    : logger(std::move(logger)), native(native),
+      equipmentPipeline(MakeEquippedWeaponAppearancePipeline(factory, native)),
       livePipeline(MakeLiveAppearanceResolutionPipeline(factory, native)),
       authoredPipeline(MakeAppearanceResolutionPipeline(factory, native)),
       reconciliationPipeline(MakeAppearanceReconciliationPipeline(factory, native))
@@ -335,6 +477,8 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close() noexcept
 {
+    equipment.reset();
+
     for (auto& selection : selections) {
         selection.reset();
     }
@@ -358,35 +502,190 @@ std::shared_ptr<const ResolvedAppearanceCatalogue> ResolutionCoordinator::Catalo
     return catalogue ? catalogue->Result() : nullptr;
 }
 
-void ResolutionCoordinator::Inspect(TargetContext context) const
+void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoordinator& lifecycle,
+                                          ExecutionHost& host,
+                                          const std::shared_ptr<AppearanceQueryReply>& reply)
 {
-    const auto& slot = live[static_cast<std::size_t>(context)];
-    const auto* request = slot ? &*slot : nullptr;
-    const auto result = request ? request->Result() : nullptr;
-    if (!request || !result) {
-        logger->info("Selection inspect unavailable; context={}", ContextName(context));
+    const auto session = lifecycle.SessionToken();
+    if (!session || !lifecycle.SessionReady() || slot < 1 || slot > 3) {
+        reply->Publish("Query rejected: enter gameplay and choose weapon slot 1, 2 or 3.");
         return;
     }
 
-    logger->info("Selection inspect; context={}; observation={}; weapon={}; groups={}",
-                 ContextName(context), request->stamp.id,
-                 result->observed.assembly.identity.weapon.hash, result->observed.groups.size());
-    for (std::size_t index = 0; index < result->observed.groups.size(); ++index) {
-        const auto& group = result->observed.groups[index];
-        if (group.ExactKey()) {
-            const auto* name = group.definition.ToString();
-            logger->info("Selection group; observation={}; index={}; provider={}; definition={}; "
-                         "definitionHash={}; components={}; candidates={}",
-                         request->stamp.id, index, group.provider.hash, name ? name : "",
-                         group.definition.hash, group.componentIndices.size(),
-                         group.logicalCandidates.size());
-        }
+    equipment.reset();
+    equipment.emplace(reply);
+    const auto& world = live[static_cast<std::size_t>(TargetContext::World)];
+    const auto observation = world ? world->Result() : nullptr;
+    const auto observationToken = world ? world->relevance.get_token() : std::stop_token{};
+    const auto id = ++nextRequestId;
+    logger->info("Equipment query; request={}; slot={}; epoch={}", id, slot, lifecycle.Epoch());
+    equipment->operation = host.Submit(
+        equipmentPipeline, slot - 1, {},
+        [sink = logger, post = native, reply, session = *session, id, slot, observation,
+         observationToken](EquippedWeaponAppearancePipeline::Outcome outcome) noexcept {
+            try {
+                if (session.stop_requested() || reply->Token().stop_requested()) {
+                    return;
+                }
+
+                if (auto* resolved = std::get_if<EquippedWeaponAppearance>(&outcome)) {
+                    const auto parts =
+                        resolved->composition ? resolved->composition->parts.size() : 0;
+                    const auto record =
+                        resolved->slot.item ? resolved->slot.item->item.tdbid.value : 0;
+                    const auto seed = resolved->slot.item ? resolved->slot.item->item.rngSeed : 0;
+                    const auto item =
+                        resolved->slot.item ? resolved->slot.item->item : RED4ext::ItemID{};
+                    const auto available =
+                        std::ranges::count_if(resolved->providers, [](const auto& provider) {
+                            return std::holds_alternative<AppearanceCatalogue>(provider.read);
+                        });
+                    sink->info("Equipment resolved; request={}; slot={}; record={}; seed={}; "
+                               "counter={}; structure={}; flags={}; parts={}; records={}; "
+                               "providers={}; catalogues={}; workerThread={}",
+                               id, slot, record, seed, item.uniqueCounter, item.structure,
+                               item.flags, parts, resolved->records.size(),
+                               resolved->providers.size(), available, GetCurrentThreadId());
+                    // CName text belongs to the engine. Resolve it only on the verified context;
+                    // publish an owned string to CET, not native objects or a delayed log dump.
+                    auto owned = std::make_shared<EquippedWeaponAppearance>(std::move(*resolved));
+                    if (!post([reply, session, owned, observation,
+                               observationToken](NativeAccess access) noexcept {
+                            try {
+                                if (session.stop_requested() || reply->Token().stop_requested()) {
+                                    return;
+                                }
+
+                                reply->Publish(access == NativeAccess::Available
+                                                   ? DescribeEquipment(
+                                                         *owned, observationToken.stop_requested()
+                                                                     ? nullptr
+                                                                     : observation)
+                                                   : "Native display context unavailable.");
+                            } catch (...) {
+                                reply->Cancel();
+                            }
+                        })) {
+                        reply->Publish("Native display admission rejected.");
+                    }
+                } else if (const auto* failure =
+                               std::get_if<EquippedWeaponAppearancePipeline::Failed>(&outcome)) {
+                    LogFailure(*sink, "Equipment", id, 0, *failure);
+                    reply->Publish(DescribeFailure("Equipment query", *failure));
+                } else {
+                    reply->Publish("Equipment query cancelled.");
+                }
+            } catch (...) {
+                reply->Cancel();
+            }
+        });
+    if (!equipment->operation) {
+        reply->Publish("Equipment query admission rejected.");
+        return;
     }
+
+    equipment->replyStop.emplace(reply->Token(), [request = &*equipment] {
+        if (request->operation) {
+            request->operation->Cancel();
+        }
+    });
+    equipment->sessionStop.emplace(*session, [reply] { reply->Cancel(); });
+}
+
+void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot,
+                                           RED4ext::CName definition,
+                                           const LifecycleCoordinator& lifecycle,
+                                           ExecutionHost& host,
+                                           const std::shared_ptr<AppearanceQueryReply>& reply)
+{
+    const auto reject = [&](std::string reason) {
+        logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
+                     partSlot.value, reason);
+        reply->Publish(std::move(reason));
+    };
+    const auto session = lifecycle.SessionToken();
+    if (!session || !lifecycle.SessionReady() || slot < 1 || slot > 3 || definition.IsNone()) {
+        reject("Selection rejected: invalid slot/definition or gameplay not ready.");
+        return;
+    }
+
+    const auto equipped = ReadEquippedWeapon(slot - 1, *session);
+    const auto* weapon = std::get_if<EquippedWeaponSlot>(&equipped);
+    if (!weapon) {
+        const auto& failed = std::get<InstalledCompositionFailure>(equipped);
+        reject(
+            "Equipment lookup failed; code=" + std::to_string(static_cast<unsigned>(failed.error)) +
+            "; methodHash=" + std::to_string(failed.method.hash));
+        return;
+    }
+
+    const auto& currentSlot = live[static_cast<std::size_t>(TargetContext::World)];
+    const auto* current = currentSlot ? &*currentSlot : nullptr;
+    const auto snapshot = current ? current->Result() : nullptr;
+    const auto& item = weapon->item;
+    if (!current || !snapshot || !item ||
+        !MatchesIdentity(snapshot->observed.assembly.identity, *item)) {
+        reject("Draw the weapon in that slot and wait for its current world resolution.");
+        return;
+    }
+
+    const auto& observed = snapshot->observed;
+    const auto& composition = observed.composition;
+    if (!composition) {
+        reject("Selection rejected: installed composition not observed.");
+        return;
+    }
+
+    const auto& parts = composition->parts;
+    std::optional<std::size_t> partIndex;
+    if (partSlot.IsValid()) {
+        const auto found = std::ranges::find(parts, partSlot, &InstalledPart::slot);
+        if (found == parts.end() ||
+            std::ranges::count(parts, partSlot, &InstalledPart::slot) != 1) {
+            reject("Selection rejected: no unique installed part for that slot.");
+            return;
+        }
+
+        partIndex = static_cast<std::size_t>(found - parts.begin());
+    }
+
+    const auto logical =
+        std::ranges::find(observed.logical, partIndex, &LogicalAppearanceOccurrence::partIndex);
+    if (logical == observed.logical.end()) {
+        reject("Selection rejected: logical occurrence not observed.");
+        return;
+    }
+
+    const auto logicalIndex = static_cast<std::size_t>(logical - observed.logical.begin());
+    std::optional<std::size_t> groupIndex;
+    for (std::size_t index = 0; index < observed.groups.size(); ++index) {
+        const auto& group = observed.groups[index];
+        if (!group.ExactKey() || group.logicalCandidates.size() != 1 ||
+            group.logicalCandidates.front() != logicalIndex) {
+            continue;
+        }
+
+        if (groupIndex) {
+            reject("Selection rejected: multiple observed groups for this part.");
+            return;
+        }
+
+        groupIndex = index;
+    }
+
+    if (!groupIndex) {
+        reject("Selection rejected: no uniquely associated observed provider group.");
+        return;
+    }
+
+    static_cast<void>(
+        Select(TargetContext::World, current->stamp.id, *groupIndex, definition, host, reply));
 }
 
 bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observationId,
                                    std::size_t groupIndex, RED4ext::CName definition,
-                                   ExecutionHost& host)
+                                   ExecutionHost& host,
+                                   const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     const auto index = static_cast<std::size_t>(context);
     const auto& slot = live[index];
@@ -397,6 +696,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
         logger->info("Selection rejected; context={}; observation={}; group={}; "
                      "reason=stale-or-invalid",
                      ContextName(context), observationId, groupIndex);
+        reply->Publish("Selection rejected: live observation changed or invalid request.");
         return false;
     }
 
@@ -404,6 +704,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
     if (!key) {
         logger->info("Selection rejected; observation={}; group={}; reason=incomplete-stamp",
                      observationId, groupIndex);
+        reply->Publish("Selection rejected: incomplete provider stamp.");
         return false;
     }
 
@@ -411,6 +712,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
     selection.reset();
     selection.emplace(current->target, current->relevance.get_token(),
                       RequestStamp{++nextRequestId, current->stamp.epoch});
+    selection->reply = reply;
 
     const auto id = selection->stamp.id;
     const auto relevance = selection->relevance.get_token();
@@ -429,8 +731,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
     selection->operation = host.Submit(
         reconciliationPipeline,
         AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}}}}, {},
-        [sink = logger, publication = selection->publication, relevance, targetToken, demand, id,
-         observationId, path, record](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
+        [sink = logger, publication = selection->publication, reply, relevance, targetToken, demand,
+         id, observationId, path,
+         record](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || targetToken.stop_requested() ||
                     demand.stop_requested()) {
@@ -451,6 +754,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                     }
 
                     publication->result.store(result);
+                    std::ostringstream display;
+                    display << "Read-only comparison complete. Preserved occurrences: "
+                            << result->comparison.preservedCurrent.size() << "\n";
                     for (const auto& group : result->comparison.comparisons) {
                         const auto materials =
                             std::ranges::count_if(group.pairs, [](const auto& pair) {
@@ -460,6 +766,14 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                             std::ranges::count_if(group.pairs, [](const auto& pair) {
                                 return pair.difference == ComponentDifference::OtherFields;
                             });
+                        display << "Status=" << static_cast<unsigned>(group.status)
+                                << "; pairs=" << group.pairs.size()
+                                << "; material-only=" << materials
+                                << "; other fields=" << structural
+                                << "; unmatched current/desired=" << group.unmatchedCurrent.size()
+                                << "/" << group.unmatchedDesired.size()
+                                << "; ambiguous current/desired=" << group.ambiguousCurrent.size()
+                                << "/" << group.ambiguousDesired.size() << "\n";
                         sink->info("Selection comparison; request={}; status={}; pairs={}; "
                                    "materialOnly={}; otherFields={}; unmatchedCurrent={}; "
                                    "unmatchedDesired={}; ambiguousCurrent={}; ambiguousDesired={}",
@@ -469,6 +783,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                    group.ambiguousDesired.size());
                     }
 
+                    reply->Publish(display.str());
                     sink->info("Selection resolved; request={}; observation={}; context={}; "
                                "preserved={}; groups={}; neededDefinitions={}; workerThread={}",
                                id, observationId, path, result->comparison.preservedCurrent.size(),
@@ -477,13 +792,16 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                 } else if (const auto* failure =
                                std::get_if<AppearanceReconciliationPipeline::Failed>(&outcome)) {
                     LogFailure(*sink, "Selection", id, record, *failure);
+                    reply->Publish(DescribeFailure("Selection", *failure));
                 } else {
+                    reply->Publish("Selection cancelled.");
                     sink->info("Selection cancelled; request={}; observation={}", id,
                                observationId);
                 }
             } catch (...) {
                 publication->result.store(nullptr);
                 try {
+                    reply->Publish("Selection delivery failed.");
                     sink->error("Selection delivery failed; request={}", id);
                 } catch (...) {
                     return;
@@ -493,6 +811,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
     selection->Link();
     if (!selection->operation) {
         logger->info("Selection admission rejected; request={}", id);
+        reply->Publish("Selection admission rejected.");
         return false;
     }
 

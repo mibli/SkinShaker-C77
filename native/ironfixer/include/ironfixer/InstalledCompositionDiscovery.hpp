@@ -44,7 +44,8 @@ enum class InstalledCompositionError : std::uint8_t {
     InvalidPart,
     LimitExceeded,
     ChangedDuringRead,
-    Cancelled
+    Cancelled,
+    InvalidEquipmentSlot
 };
 
 struct InstalledCompositionFailure {

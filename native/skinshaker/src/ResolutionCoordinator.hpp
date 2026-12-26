@@ -1,10 +1,12 @@
 #pragma once
 
+#include "AppearanceQueryReply.hpp"
 #include "ExecutionHost.hpp"
 #include "LifecycleCoordinator.hpp"
 
 #include <ironfixer/AppearanceReconciliation.hpp>
 #include <ironfixer/AppearanceResolution.hpp>
+#include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
 
 #include <array>
@@ -56,18 +58,19 @@ class ResolutionCoordinator {
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceCatalogue>
     Catalogue() const noexcept;
 
-    /** [VerifiedEngineContext] Describe exact group keys from the current immutable observation.
-     * Diagnostic presentation only; never enumerates the engine or initiates a load.
+    /** [VerifiedEngineContext] Request one equipment slot's logical composition and authored
+     * candidates. The one-based consumer slot is translated to the native index. No mount needed.
      */
-    void Inspect(TargetContext context) const;
+    void QueryEquipped(std::int32_t slot, const LifecycleCoordinator& lifecycle,
+                       ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
-    /** [VerifiedEngineContext] Select one exact observed group and named definition in its
-     * provider, against the inspected request ID. Reject a stale observation or invalid key.
-     * Replacing intent cancels the previous comparison; no material mutation.
+    /** [VerifiedEngineContext] Explicit world selection by equipment and logical part slot.
+     * Resolve the equipment identity again, require a current matching live observation and
+     * a unique associated provider group. Invalid partSlot denotes the root. Read-only.
      */
-    [[nodiscard]] bool Select(TargetContext context, std::uint64_t observationId,
-                              std::size_t groupIndex, RED4ext::CName definition,
-                              ExecutionHost& host);
+    void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
+                        const LifecycleCoordinator& lifecycle, ExecutionHost& host,
+                        const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
@@ -103,6 +106,10 @@ class ResolutionCoordinator {
         {
             relevance.request_stop();
 
+            if (reply) {
+                reply->Cancel();
+            }
+
             if (operation) {
                 operation->Cancel();
             }
@@ -112,6 +119,10 @@ class ResolutionCoordinator {
         {
             targetStop.emplace(target.token, [this] { Cancel(); });
             demandStop.emplace(demand, [this] { Cancel(); });
+
+            if (reply) {
+                replyStop.emplace(reply->Token(), [this] { Cancel(); });
+            }
         }
 
         [[nodiscard]] bool Matches(const TargetSelection& selection,
@@ -132,6 +143,8 @@ class ResolutionCoordinator {
         std::stop_source relevance;
         std::shared_ptr<Publication<Value>> publication = std::make_shared<Publication<Value>>();
         std::optional<IronFixer::OperationHandle> operation;
+        std::shared_ptr<AppearanceQueryReply> reply;
+        std::optional<std::stop_callback<std::function<void()>>> replyStop;
         std::optional<std::stop_callback<std::function<void()>>> targetStop;
         std::optional<std::stop_callback<std::function<void()>>> demandStop;
     };
@@ -140,10 +153,39 @@ class ResolutionCoordinator {
     using CatalogueRequest = Request<IronFixer::ResolvedAppearanceCatalogue>;
     using SelectionRequest = Request<IronFixer::ResolvedAppearanceReconciliation>;
 
+    struct EquipmentRequest {
+        explicit EquipmentRequest(std::shared_ptr<AppearanceQueryReply> reply)
+            : reply(std::move(reply))
+        {
+        }
+
+        ~EquipmentRequest()
+        {
+            reply->Cancel();
+        }
+
+        EquipmentRequest(const EquipmentRequest&) = delete;
+        EquipmentRequest& operator=(const EquipmentRequest&) = delete;
+
+        std::shared_ptr<AppearanceQueryReply> reply;
+        std::optional<IronFixer::OperationHandle> operation;
+        std::optional<std::stop_callback<std::function<void()>>> sessionStop;
+        std::optional<std::stop_callback<std::function<void()>>> replyStop;
+    };
+
+    // Resolve the observation ID entirely inside the consumer.
+    [[nodiscard]] bool Select(TargetContext context, std::uint64_t observationId,
+                              std::size_t groupIndex, RED4ext::CName definition,
+                              ExecutionHost& host,
+                              const std::shared_ptr<AppearanceQueryReply>& reply);
+
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);
 
     std::shared_ptr<spdlog::logger> logger;
+    IronFixer::PostNativeTask native;
+    IronFixer::EquippedWeaponAppearancePipeline equipmentPipeline;
+    std::optional<EquipmentRequest> equipment;
     IronFixer::LiveAppearanceResolutionPipeline livePipeline;
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;

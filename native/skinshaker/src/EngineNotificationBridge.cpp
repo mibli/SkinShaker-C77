@@ -36,6 +36,7 @@ struct Ingress {
     std::atomic_bool accepting{true};
     std::optional<AppearanceSelectionCommand> selectionCommand;
     std::atomic_bool selectionPending{false};
+    std::atomic<std::shared_ptr<AppearanceQueryReply>> latestReply;
 };
 
 Ingress& Queue()
@@ -91,37 +92,66 @@ void Notify(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*, const RED
 void PushSelection(AppearanceSelectionCommand command)
 {
     auto& queue = Queue();
-    std::lock_guard lock(queue.mutex);
-    if (!queue.accepting.load() || queue.failure.load() != IngressFailure::None) {
-        return;
+    command.reply = std::make_shared<AppearanceQueryReply>();
+    std::shared_ptr<AppearanceQueryReply> previous;
+
+    {
+        std::lock_guard lock(queue.mutex);
+        if (!queue.accepting.load() || queue.failure.load() != IngressFailure::None) {
+            command.reply->Publish("Native notification ingress unavailable.");
+            return;
+        }
+
+        previous = queue.latestReply.exchange(command.reply);
+        queue.selectionCommand = std::move(command);
+        queue.selectionPending.store(true);
     }
 
-    queue.selectionCommand = command;
-    queue.selectionPending.store(true);
+    // Stop callbacks may schedule worker work. Never invoke them under the ingress lock.
+    if (previous) {
+        previous->Cancel();
+    }
 }
 
 void InspectSelection(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                       const RED4ext::rtti::IType*)
 {
     AppearanceSelectionCommand command;
-    RED4ext::GetParameter(frame, &command.context);
+    RED4ext::GetParameter(frame, &command.slot);
     ++frame->code;
-    PushSelection(command);
+    PushSelection(std::move(command));
 }
 
 void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                       const RED4ext::rtti::IType*)
 {
     AppearanceSelectionCommand command;
-    command.inspect = false;
+    command.kind = AppearanceCommandKind::Select;
+    RED4ext::TweakDBID part;
     RED4ext::CName name;
-    RED4ext::GetParameter(frame, &command.context);
-    RED4ext::GetParameter(frame, &command.observation);
-    RED4ext::GetParameter(frame, &command.group);
+    RED4ext::GetParameter(frame, &command.slot);
+    RED4ext::GetParameter(frame, &part);
     RED4ext::GetParameter(frame, &name);
     ++frame->code;
+    command.partSlot = part.value;
     command.definition = name.hash;
-    PushSelection(command);
+    PushSelection(std::move(command));
+}
+
+void ReadSelectionResult(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                         const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+    if (!result) {
+        return;
+    }
+
+    const auto& queue = Queue();
+    const auto reply = queue.latestReply.load();
+    auto text = !queue.accepting.load() ? std::string("Native notification ingress unavailable.")
+                : reply                 ? reply->Read()
+                                        : std::string("No weapon query submitted.");
+    *static_cast<RED4ext::CString*>(result) = RED4ext::CString(text);
 }
 
 void RegisterTypes()
@@ -144,22 +174,28 @@ void PostRegisterTypes()
     function->AddParam("gameItemID", "part");
     rtti->RegisterFunction(function);
 
-    auto* inspect = RED4ext::CGlobalFunction::Create(
-        "SkinShakerInspectAppearance", "SkinShakerInspectAppearance", &InspectSelection);
+    auto* inspect = RED4ext::CGlobalFunction::Create("SkinShakerQueryWeapon",
+                                                     "SkinShakerQueryWeapon", &InspectSelection);
     inspect->flags.isNative = true;
     inspect->flags.isStatic = true;
-    inspect->AddParam("Int32", "context");
+    inspect->AddParam("Int32", "slot");
     rtti->RegisterFunction(inspect);
 
     auto* select = RED4ext::CGlobalFunction::Create(
-        "SkinShakerSelectAppearance", "SkinShakerSelectAppearance", &SelectAppearance);
+        "SkinShakerSelectWeaponAppearance", "SkinShakerSelectWeaponAppearance", &SelectAppearance);
     select->flags.isNative = true;
     select->flags.isStatic = true;
-    select->AddParam("Int32", "context");
-    select->AddParam("Uint64", "observation");
-    select->AddParam("Int32", "group");
+    select->AddParam("Int32", "slot");
+    select->AddParam("TweakDBID", "partSlot");
     select->AddParam("CName", "definition");
     rtti->RegisterFunction(select);
+
+    auto* read = RED4ext::CGlobalFunction::Create("SkinShakerWeaponResult",
+                                                  "SkinShakerWeaponResult", &ReadSelectionResult);
+    read->flags.isNative = true;
+    read->flags.isStatic = true;
+    read->SetReturnType("String");
+    rtti->RegisterFunction(read);
 }
 
 ItemIdentifier CopyItem(const RED4ext::ItemID& item)

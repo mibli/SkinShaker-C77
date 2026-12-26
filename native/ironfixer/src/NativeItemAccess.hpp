@@ -39,6 +39,7 @@ struct NativeOwnerAccess {
 
 using OwnerAccess = std::variant<NativeOwnerAccess, OwnerAccessFailure>;
 
+ScriptHandle RegisteredSystem(RED4ext::CRTTISystem& rtti, const char* name);
 const RED4ext::CClass* HandleInnerClass(const RED4ext::rtti::IType* type);
 RED4ext::CBaseFunction* CheckedHandleGetter(RED4ext::IScriptable& object, RED4ext::CName name,
                                             const RED4ext::CClass& returnBase, std::uint32_t arity);

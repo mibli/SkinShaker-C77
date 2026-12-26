@@ -58,7 +58,7 @@ std::optional<ScriptHandle> InvokeHandle(RED4ext::IScriptable& object,
     return value;
 }
 
-static ScriptHandle RegisteredSystem(RED4ext::CRTTISystem& rtti, const char* name)
+ScriptHandle RegisteredSystem(RED4ext::CRTTISystem& rtti, const char* name)
 {
     auto* engine = RED4ext::CGameEngine::Get();
     auto* instance = engine && engine->framework ? engine->framework->gameInstance : nullptr;

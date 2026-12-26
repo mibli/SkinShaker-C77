@@ -4,6 +4,7 @@
 #include <ironfixer/FactoryDiscovery.hpp>
 #include <ironfixer/InstalledCompositionDiscovery.hpp>
 #include <ironfixer/LiveAssemblyDiscovery.hpp>
+#include <ironfixer/LogicalAppearanceEvidence.hpp>
 #include <ironfixer/Pipeline.hpp>
 #include <ironfixer/RecordDiscovery.hpp>
 
@@ -48,15 +49,6 @@ struct ObservedAppearanceGroup {
 
         return AppearanceDefinitionKey{provider, definition};
     }
-};
-
-/** One read per distinct record in this invocation. Read/lookup outcomes remain separate:
- * an unavailable record, None alias, scoped miss or ambiguous match is not a missing appearance.
- */
-struct LogicalRecordEvidence {
-    RED4ext::TweakDBID recordID;
-    std::optional<RecordReadResult<ItemAppearanceRecord>> read;
-    std::optional<FactoryAliasResolution> alias;
 };
 
 /** One logical item occurrence (root if partIndex is absent; otherwise the installed-list index).

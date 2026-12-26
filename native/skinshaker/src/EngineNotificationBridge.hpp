@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AppearanceQueryReply.hpp"
 #include "LifecycleCoordinator.hpp"
 
 namespace spdlog {
@@ -8,13 +9,15 @@ class logger;
 
 namespace SkinShaker {
 
+enum class AppearanceCommandKind : std::uint8_t { Query, Select };
+
 /** [Temporary] Explicit diagnostic command from RTTI. Carries only value inputs. */
 struct AppearanceSelectionCommand {
-    bool inspect = true;
-    std::int32_t context = 0;
-    std::uint64_t observation = 0;
-    std::int32_t group = 0;
+    AppearanceCommandKind kind = AppearanceCommandKind::Query;
+    std::int32_t slot = 0;
+    std::uint64_t partSlot = 0;
     std::uint64_t definition = 0;
+    std::shared_ptr<AppearanceQueryReply> reply;
 };
 
 /** Native ingress for the scoped REDscript notification service. No worker or engine handles. */
