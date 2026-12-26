@@ -419,18 +419,21 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     material->DiscardExpired(*logger);
+    ExpireIntent(false);
     const auto session = lifecycle.SessionToken();
     const auto previewDemand = lifecycle.PreviewDemandToken();
 
     for (const auto context : {TargetContext::World, TargetContext::Preview}) {
         auto& current = live[static_cast<std::size_t>(context)];
         auto& selection = selections[static_cast<std::size_t>(context)];
+        auto& automatic = intentRequests[static_cast<std::size_t>(context)];
         const auto demand = context == TargetContext::World ? session : previewDemand;
         const auto target = lifecycle.Target(context);
 
         if (!lifecycle.SessionReady() || !demand || !target ||
             (!target->visual && !target->seeded)) {
             selection.reset();
+            automatic.reset();
             current.reset();
             continue;
         }
@@ -443,6 +446,7 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
         }
 
         selection.reset();
+        automatic.reset();
         current.reset();
         current.emplace(*target, *demand, RequestStamp{++nextRequestId, lifecycle.Epoch()});
         SubmitLive(context, *current, host);
@@ -481,8 +485,9 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
         LiveAppearanceRecipe{NativeContext(context), LiveAppearanceDetail::LogicalAssociations,
                              OwnedItemQuery{expected}},
         {},
-        [sink = logger, publication = request.publication, target, relevance, id, expected,
-         path](LiveAppearanceResolutionPipeline::Outcome outcome) noexcept {
+        [sink = logger, publication = request.publication, target, relevance, id, expected, path,
+         context, post = native, coordinator = this,
+         execution = &host](LiveAppearanceResolutionPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || target.token.stop_requested()) {
                     sink->debug(
@@ -557,6 +562,24 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
                                 id, path, result->baseline.preservedCurrent.size(),
                                 result->baseline.comparisons.size(),
                                 result->baseline.neededDefinitions.size(), GetCurrentThreadId());
+                    // Delivery is an event, not an idle observer. Available native tasks run
+                    // before coordinator destruction; Close cancels relevance and native admission.
+                    static_cast<void>(post([coordinator, execution, context, relevance,
+                                            sink](NativeAccess access) noexcept {
+                        if (access != NativeAccess::Available || relevance.stop_requested()) {
+                            return;
+                        }
+
+                        try {
+                            coordinator->ReconcileIntent(context, *execution);
+                        } catch (...) {
+                            try {
+                                sink->error("Intent delivery failed");
+                            } catch (...) {
+                                return;
+                            }
+                        }
+                    }));
                 } else if (const auto* failure =
                                std::get_if<LiveAppearanceResolutionPipeline::Failed>(&outcome)) {
                     // The LR recipe rejects a foreign owner/item before any composition
@@ -652,6 +675,17 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close() noexcept
 {
+    try {
+        ExpireIntent(true);
+    } catch (...) {
+        // Cancellation and owned-state release remain mandatory even if logging fails.
+        intent.reset();
+        intentBatches.clear();
+        for (auto& request : intentRequests) {
+            request.reset();
+        }
+    }
+
     equipment.reset();
 
     for (auto& selection : selections) {
@@ -786,7 +820,7 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
                                            const LifecycleCoordinator& lifecycle,
                                            ExecutionHost& host,
                                            const std::shared_ptr<AppearanceQueryReply>& reply,
-                                           bool apply)
+                                           bool apply, bool automatic)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -800,6 +834,11 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
     }
 
     material->DiscardExpired(*logger);
+    if ((automatic && intent) || (apply && (intent || !intentBatches.empty()))) {
+        reject("Selection rejected: clear automatic intent or finish retained restoration first.");
+        return;
+    }
+
     if (material->active) {
         reject("Selection rejected: restore the outstanding material batch first.");
         return;
@@ -871,6 +910,27 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
 
     if (!groupIndex) {
         reject("Selection rejected: no uniquely associated observed provider group.");
+        return;
+    }
+
+    if (automatic) {
+        const auto key = observed.groups[*groupIndex].ExactKey();
+        if (!partIndex || !key) {
+            reject("Intent requires one uniquely associated installed part.");
+            return;
+        }
+
+        const auto id = ++nextRequestId;
+        intent.emplace(AppearanceIntent{
+            *item, parts[*partIndex], {key->provider, definition}, slot, id, *session});
+        logger->info("Intent set; intent={}; slot={}; record={}; seed={}; partSlot={}; "
+                     "provider={}; definition={}",
+                     id, slot, item->item.tdbid.value, item->item.rngSeed, partSlot.value,
+                     key->provider.hash, definition.hash);
+        reply->Publish(
+            "Session appearance intent set; world and preview reconcile on observation.");
+        ReconcileIntent(TargetContext::World, host);
+        ReconcileIntent(TargetContext::Preview, host);
         return;
     }
 

@@ -149,6 +149,21 @@ void ApplyAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     ReadAppearanceCommand(frame, AppearanceCommandKind::Apply);
 }
 
+void SetAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                         const RED4ext::rtti::IType*)
+{
+    ReadAppearanceCommand(frame, AppearanceCommandKind::SetIntent);
+}
+
+void ClearAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                           const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+    AppearanceSelectionCommand command;
+    command.kind = AppearanceCommandKind::ClearIntent;
+    PushSelection(std::move(command));
+}
+
 void RestoreAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                        const RED4ext::rtti::IType*)
 {
@@ -218,6 +233,22 @@ void PostRegisterTypes()
     apply->AddParam("TweakDBID", "partSlot");
     apply->AddParam("CName", "definition");
     rtti->RegisterFunction(apply);
+
+    auto* setIntent = RED4ext::CGlobalFunction::Create(
+        "SkinShakerSetWeaponAppearance", "SkinShakerSetWeaponAppearance", &SetAppearanceIntent);
+    setIntent->flags.isNative = true;
+    setIntent->flags.isStatic = true;
+    setIntent->AddParam("Int32", "slot");
+    setIntent->AddParam("TweakDBID", "partSlot");
+    setIntent->AddParam("CName", "definition");
+    rtti->RegisterFunction(setIntent);
+
+    auto* clearIntent =
+        RED4ext::CGlobalFunction::Create("SkinShakerClearWeaponAppearance",
+                                         "SkinShakerClearWeaponAppearance", &ClearAppearanceIntent);
+    clearIntent->flags.isNative = true;
+    clearIntent->flags.isStatic = true;
+    rtti->RegisterFunction(clearIntent);
 
     auto* restore =
         RED4ext::CGlobalFunction::Create("SkinShakerRestoreWeaponAppearance",

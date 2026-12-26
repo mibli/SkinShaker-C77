@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace spdlog {
 class logger;
@@ -31,7 +32,7 @@ struct ResolvedTargetAppearance {
 };
 
 /** Consumer-owned resolution work and explicit world material application.
- * No timer, native observer, resource residency cache or persisted appearance intent.
+ * No timer, native observer, resource residency cache or disk-persisted appearance intent.
  */
 class ResolutionCoordinator {
   public:
@@ -68,11 +69,17 @@ class ResolutionCoordinator {
     /** [VerifiedEngineContext] Explicit world selection by equipment and logical part slot.
      * Resolve the equipment identity again, require a current matching live observation and
      * a unique associated provider group. Invalid partSlot denotes the root. Application is
-     * opt-in; only one fully paired material-only world batch may be outstanding.
+     * opt-in; only one explicit world batch may be outstanding. Automatic mode stores one
+     * session-scoped installed-part choice and reconciles each relevant live delivery.
      */
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
-                        const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false);
+                        const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false,
+                        bool automatic = false);
+
+    /** [VerifiedEngineContext] Cancel session intent and restore only matching live assemblies.
+     * Detached baselines are retained until their exact assembly is observed or session ends. */
+    void ClearIntent(ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Restore the session-owned batch only against its exact assembly,
      * independently of the original selection or observation lifetime. */
@@ -199,6 +206,28 @@ class ResolutionCoordinator {
         void DiscardExpired(spdlog::logger& logger);
     };
 
+    // One session-only user choice; restoration belongs to the exact mutated assembly,
+    // not to the choice or observation. Detached baselines are bounded, never evicted silently.
+    struct AppearanceIntent {
+        IronFixer::OwnedItemIdentity item;
+        IronFixer::InstalledPart part;
+        IronFixer::AppearanceDefinitionKey desired;
+        std::int32_t slot;
+        std::uint64_t id;
+        std::stop_token session;
+    };
+
+    struct IntentBatch {
+        IronFixer::MaterialBatch batch;
+        std::uint64_t intent;
+        std::stop_token session;
+    };
+
+    void ReconcileIntent(TargetContext context, ExecutionHost& host);
+    void ApplyIntentBatch(IronFixer::MaterialBatch batch, std::uint64_t intentId,
+                          const std::stop_token& relevance);
+    void ExpireIntent(bool closing);
+
     // Resolve the observation ID entirely inside the consumer.
     [[nodiscard]] bool Select(TargetContext context, std::uint64_t observationId,
                               std::size_t groupIndex, RED4ext::CName definition,
@@ -219,6 +248,9 @@ class ResolutionCoordinator {
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;
+    std::array<std::optional<SelectionRequest>, 2> intentRequests;
+    std::optional<AppearanceIntent> intent;
+    std::vector<IntentBatch> intentBatches;
     std::optional<CatalogueRequest> catalogue;
     std::uint64_t nextRequestId = 0;
 };

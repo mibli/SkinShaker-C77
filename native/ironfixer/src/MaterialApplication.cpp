@@ -295,12 +295,22 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
 
 } // namespace
 
-MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved)
+MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
+                               bool previewPeerEvidence)
 {
     const auto& comparison = resolved.comparison;
-    if (!resolved.observation || resolved.targets.size() != 1 ||
-        comparison.comparisons.size() != 1 || !comparison.neededDefinitions.empty() ||
+    const std::size_t groups = previewPeerEvidence ? 2 : 1;
+    if (!resolved.observation || resolved.targets.size() != groups ||
+        comparison.comparisons.size() != groups || !comparison.neededDefinitions.empty() ||
         comparison.identity != resolved.observation->assembly.identity) {
+        return MaterialPlanStatus::UnsupportedComparison;
+    }
+
+    if (previewPeerEvidence &&
+        (comparison.identity.context != ItemOwnerContext::InventoryPreview ||
+         resolved.targets[0].current.provider == resolved.targets[1].current.provider ||
+         !resolved.targets[1].components ||
+         comparison.comparisons[1].status != ReconciliationGroupStatus::Compared)) {
         return MaterialPlanStatus::UnsupportedComparison;
     }
 
@@ -331,6 +341,37 @@ MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved)
         }
 
         batch.changes.push_back({pair.currentIndex, desired.mesh->appearance});
+
+        if (previewPeerEvidence) {
+            // The second group is evidence only. Never apply its unrelated differences.
+            const auto& witnesses = comparison.comparisons[1].pairs;
+            const auto& witnessComponents = resolved.targets[1].components;
+            if (!witnessComponents) {
+                return MaterialPlanStatus::UnsupportedComparison;
+            }
+            for (std::size_t index = 0; index < batch.baseline.components.size(); ++index) {
+                const auto& other = batch.baseline.components[index].descriptor;
+                if (index == pair.currentIndex || !SameMeshKey(current, other)) {
+                    continue;
+                }
+
+                const auto match =
+                    std::ranges::find(witnesses, index, &ComponentCorrespondence::currentIndex);
+                if (match == witnesses.end() ||
+                    match->difference != ComponentDifference::MeshAppearanceOnly ||
+                    match->desiredIndex >= witnessComponents->size()) {
+                    return MaterialPlanStatus::UnsupportedComparison;
+                }
+
+                const auto& witness = (*witnessComponents)[match->desiredIndex];
+                if (!witness.mesh || witness.mesh->appearance != desired.mesh->appearance ||
+                    !SameMeshKey(other, witness)) {
+                    return MaterialPlanStatus::UnsupportedComparison;
+                }
+
+                batch.changes.push_back({index, witness.mesh->appearance});
+            }
+        }
     }
 
     if (batch.changes.empty()) {

@@ -124,13 +124,16 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                                                        state.execution, command->reply);
                     } else if (command->kind == SkinShaker::AppearanceCommandKind::Restore) {
                         state.resolution.RestoreMaterials(state.lifecycle, command->reply);
+                    } else if (command->kind == SkinShaker::AppearanceCommandKind::ClearIntent) {
+                        state.resolution.ClearIntent(state.execution, command->reply);
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;
                         state.resolution.SelectEquipped(
                             command->slot, RED4ext::TweakDBID(command->partSlot), definition,
                             state.lifecycle, state.execution, command->reply,
-                            command->kind == SkinShaker::AppearanceCommandKind::Apply);
+                            command->kind == SkinShaker::AppearanceCommandKind::Apply,
+                            command->kind == SkinShaker::AppearanceCommandKind::SetIntent);
                     }
                 }
 
@@ -241,7 +244,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info(
             "SkinShaker native initialized; execution host running; "
-            "equipped weapon queries and explicit world material application enabled.");
+            "equipped weapon queries and event-driven world/preview appearance intent enabled.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

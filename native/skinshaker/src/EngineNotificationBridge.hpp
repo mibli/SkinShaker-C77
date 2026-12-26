@@ -9,7 +9,14 @@ class logger;
 
 namespace SkinShaker {
 
-enum class AppearanceCommandKind : std::uint8_t { Query, Select, Apply, Restore };
+enum class AppearanceCommandKind : std::uint8_t {
+    Query,
+    Select,
+    Apply,
+    Restore,
+    SetIntent,
+    ClearIntent
+};
 
 /** [Temporary] Explicit diagnostic command from RTTI. Carries only value inputs. */
 struct AppearanceSelectionCommand {

@@ -27,9 +27,12 @@ using MaterialPlan = std::variant<MaterialBatch, MaterialPlanStatus>;
 
 /** [WorkerThread] Build a value-only batch for one explicitly compared group. Require complete
  * unambiguous pairing and only equal/material-only differences; reject missing, structural or
- * unsupported repeated occurrences. Never infer a peer or request an engine resource.
+ * unsupported repeated occurrences. An optional second preview-only comparison is peer
+ * evidence: match each repeated occurrence independently and require agreement with the
+ * selected group. Never apply unrelated witness differences or request resources here.
  */
-[[nodiscard]] MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved);
+[[nodiscard]] MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved,
+                                             bool previewPeerEvidence = false);
 
 enum class MaterialWriteStatus : std::uint8_t {
     Verified,

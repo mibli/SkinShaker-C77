@@ -27,6 +27,7 @@ add_library(SkinShaker SHARED
     src/ResolutionCoordinator.hpp
     src/AppearanceQueryReply.hpp
     src/ResolutionCoordinator.cpp
+    src/AppearanceIntent.cpp
     src/MaterialApplicationProbe.hpp
     src/MaterialApplicationProbe.cpp
 )
