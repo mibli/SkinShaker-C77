@@ -132,6 +132,9 @@ runtime features.
 
 ### Build on Linux
 
+For the experimental native Meson build, see [Meson development](docs/meson.md).
+The existing CMake/Make workflow remains available while Meson is validated.
+
 Install CMake (3.25+), Ninja, LLVM (clang-cl, lld-link, llvm-lib, llvm-rc,
 llvm-mt, clang-format and clang-tidy), Git, zip and xwin. Use matching LLVM
 tool versions where possible. After reviewing Microsoft's license terms,

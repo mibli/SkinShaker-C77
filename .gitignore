@@ -9,3 +9,8 @@ __pycache__/
 .tools/
 
 .env.mk
+
+/subprojects/red4ext-sdk/
+/subprojects/spdlog/
+/subprojects/googletest/
+/subprojects/packagecache/

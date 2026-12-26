@@ -1,0 +1,5 @@
+[wrap-git]
+directory = spdlog
+url = https://github.com/gabime/spdlog.git
+revision = 79524ddd08a4ec981b7fea76afd08ee05f83755d
+patch_directory = spdlog

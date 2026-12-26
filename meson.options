@@ -1,0 +1,4 @@
+option('build_plugin', type: 'feature', value: 'auto', description: 'Build the Windows RED4ext plugin (auto for Windows targets)')
+option('build_tests', type: 'boolean', value: false, description: 'Build SDK-independent native unit tests')
+option('game_dir', type: 'string', value: '', description: 'Game installation path; required only by resource and dependency-cache generation')
+option('redscript_baseline', type: 'string', value: '', description: 'Precompiled vanilla + Codeware + TweakXL cache (default: .tools/bin/skinshaker-deps-0.5.32.redscripts)')

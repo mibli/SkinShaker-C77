@@ -1,0 +1,5 @@
+[wrap-git]
+directory = red4ext-sdk
+url = https://github.com/WopsS/RED4ext.SDK.git
+revision = f9b8e142ef2c151025190fa0ab8210f3d94429bc
+patch_directory = red4ext-sdk
