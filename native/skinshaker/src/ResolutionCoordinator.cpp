@@ -229,6 +229,24 @@ std::string DescribeEquipment(const EquippedWeaponAppearance& query,
     return display.str();
 }
 
+void LogMaterialResult(spdlog::logger& logger, const char* action,
+                       const MaterialWriteResult& result, std::uint64_t request)
+{
+    logger.info("Material {}; request={}; status={}; attempted={}; refreshed={}; assemblyError={}; "
+                "nativeThread={}",
+                action, request, ErrorCode(result.status), result.attempted, result.refreshed,
+                result.assemblyFailure ? ErrorCode(*result.assemblyFailure) : -1,
+                GetCurrentThreadId());
+}
+
+std::string MaterialResultText(const char* action, const MaterialWriteResult& result)
+{
+    std::ostringstream display;
+    display << action << "; status=" << ErrorCode(result.status)
+            << "; attempted=" << result.attempted << "; refreshed=" << result.refreshed;
+    return display.str();
+}
+
 } // namespace
 
 ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::RequestFactory& factory,
@@ -242,8 +260,165 @@ ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::Request
 {
 }
 
+void ResolutionCoordinator::MaterialState::DiscardExpired(spdlog::logger& logger)
+{
+    if (active && active->session.stop_requested()) {
+        logger.warn("Material restoration unverified; request={}; weapon={}; "
+                    "reason=session-token-expired; batch discarded",
+                    active->request, active->batch.baseline.identity.weapon.hash);
+        active.reset();
+    }
+}
+
+void ResolutionCoordinator::MaterialState::Apply(MaterialBatch batch, std::int32_t slot,
+                                                 const std::stop_token& relevance,
+                                                 const std::stop_token& session,
+                                                 spdlog::logger& logger,
+                                                 AppearanceQueryReply& reply, std::uint64_t request)
+{
+    DiscardExpired(logger);
+    if (active) {
+        logger.info("Material apply rejected; request={}; outstandingRequest={}; "
+                    "reason=outstanding-batch",
+                    request, active->request);
+        reply.Publish("Apply rejected: restore the outstanding material batch first.");
+        return;
+    }
+
+    if (relevance.stop_requested() || reply.Token().stop_requested() || session.stop_requested() ||
+        batch.baseline.identity.context != ItemOwnerContext::World) {
+        logger.info("Material apply rejected; request={}; relevanceStopped={}; "
+                    "commandStopped={}; sessionStopped={}; world={}",
+                    request, relevance.stop_requested(), reply.Token().stop_requested(),
+                    session.stop_requested(),
+                    batch.baseline.identity.context == ItemOwnerContext::World);
+        reply.Publish("Apply cancelled or outside the world context.");
+        return;
+    }
+
+    // Recheck the requested equipment slot in addition to the adapter's full live baseline.
+    const auto equipped = ReadEquippedWeapon(slot - 1, relevance);
+    const auto* weapon = std::get_if<EquippedWeaponSlot>(&equipped);
+    if (!weapon || !weapon->item || !MatchesIdentity(batch.baseline.identity, *weapon->item)) {
+        reply.Publish("Apply rejected: equipment identity changed.");
+        logger.info("Material apply rejected; request={}; reason=equipment-identity", request);
+        return;
+    }
+
+    auto& retained = active.emplace(Retained{std::move(batch), session, request});
+    logger.info("Material batch admitted; request={}; slot={}; changes={}; weapon={}", request,
+                slot, retained.batch.changes.size(), retained.batch.baseline.identity.weapon.hash);
+    const auto applied = ApplyMaterialBatch(retained.batch, relevance);
+    const bool success = applied.status == MaterialWriteStatus::Verified &&
+                         !relevance.stop_requested() && !reply.Token().stop_requested() &&
+                         !session.stop_requested();
+    std::optional<MaterialWriteResult> rollback;
+    if (!success) {
+        // A cancelled cosmetic request does not cancel cleanup of an attempted write.
+        if (applied.attempted != 0) {
+            rollback = RestoreMaterialBatch(retained.batch, session);
+        }
+
+        if (!rollback || rollback->status == MaterialWriteStatus::Verified) {
+            active.reset();
+        }
+    }
+
+    LogMaterialResult(logger, "apply", applied, request);
+    if (rollback) {
+        LogMaterialResult(logger, "rollback", *rollback, request);
+    }
+
+    auto text = MaterialResultText(
+        success ? "Material applied and verified" : "Material apply not completed", applied);
+    if (rollback) {
+        text += "\n" + MaterialResultText(rollback->status == MaterialWriteStatus::Verified
+                                              ? "Rollback verified"
+                                              : "Rollback unverified",
+                                          *rollback);
+    }
+
+    if (active) {
+        logger.debug("Material restoration batch retained; request={}; weapon={}", request,
+                     active->batch.baseline.identity.weapon.hash);
+        text += "\nKeep this weapon drawn; use SkinShakerRestoreWeaponAppearance().";
+    }
+
+    reply.Publish(std::move(text));
+}
+
+void ResolutionCoordinator::MaterialState::Restore(const std::stop_token& session,
+                                                   spdlog::logger& logger,
+                                                   AppearanceQueryReply& reply)
+{
+    DiscardExpired(logger);
+    if (!active) {
+        logger.info("Material restore rejected; reason=no-outstanding-batch");
+        reply.Publish("No outstanding material batch.");
+        return;
+    }
+
+    const auto& retained = *active;
+    const auto request = retained.request;
+    if (retained.session != session) {
+        logger.warn("Material restore rejected; request={}; reason=session-token-mismatch; "
+                    "batch retained",
+                    request);
+        reply.Publish("Restore rejected: session token mismatch; original batch retained.");
+        return;
+    }
+
+    if (session.stop_requested() || reply.Token().stop_requested()) {
+        logger.info("Material restore rejected; request={}; sessionStopped={}; commandStopped={}; "
+                    "batch retained",
+                    request, session.stop_requested(), reply.Token().stop_requested());
+        reply.Publish("Restore cancelled: session or command expired.");
+        return;
+    }
+
+    logger.info("Material restore admitted; request={}; weapon={}; changes={}; nativeThread={}",
+                request, retained.batch.baseline.identity.weapon.hash,
+                retained.batch.changes.size(), GetCurrentThreadId());
+    const auto held = VerifyMaterialBatch(retained.batch, false, session);
+    const auto restored = RestoreMaterialBatch(retained.batch, session);
+    if (restored.status == MaterialWriteStatus::Verified) {
+        active.reset();
+    }
+
+    LogMaterialResult(logger, "held-verification", held, request);
+    LogMaterialResult(logger, "restore", restored, request);
+    if (active) {
+        logger.warn("Material restoration unverified; request={}; batch retained", request);
+    } else {
+        logger.info("Material restoration verified; request={}; batch released", request);
+    }
+
+    reply.Publish(MaterialResultText("Held verification", held) + "\n" +
+                  MaterialResultText(restored.status == MaterialWriteStatus::Verified
+                                         ? "Original materials restored and verified"
+                                         : "Restoration unverified; original batch retained",
+                                     restored));
+}
+
+void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecycle,
+                                             const std::shared_ptr<AppearanceQueryReply>& reply)
+{
+    const auto session = lifecycle.SessionToken();
+    logger->info("Material restore requested; epoch={}; sessionActive={}; ready={}; outstanding={}",
+                 lifecycle.Epoch(), session.has_value(), lifecycle.SessionReady(),
+                 material->active.has_value());
+    if (!session || !lifecycle.SessionReady()) {
+        logger->info("Material restore rejected; reason=gameplay-session-unavailable");
+        reply->Publish("Restore rejected: gameplay session unavailable.");
+        return;
+    }
+
+    material->Restore(*session, *logger, *reply);
+}
+
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
+    material->DiscardExpired(*logger);
     const auto session = lifecycle.SessionToken();
     const auto previewDemand = lifecycle.PreviewDemandToken();
 
@@ -488,6 +663,20 @@ void ResolutionCoordinator::Close() noexcept
     }
 
     catalogue.reset();
+    auto& active = material->active;
+    if (active) {
+        // No engine access from Close or unload. Do not claim restoration on context loss.
+        const auto request = active->request;
+        const auto weapon = active->batch.baseline.identity.weapon.hash;
+        active.reset();
+        try {
+            logger->warn("Material restoration unverified; request={}; weapon={}; "
+                         "reason=context-closed; batch discarded",
+                         request, weapon);
+        } catch (...) {
+            return;
+        }
+    }
 }
 
 std::shared_ptr<const ResolvedTargetAppearance>
@@ -596,7 +785,8 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
                                            RED4ext::CName definition,
                                            const LifecycleCoordinator& lifecycle,
                                            ExecutionHost& host,
-                                           const std::shared_ptr<AppearanceQueryReply>& reply)
+                                           const std::shared_ptr<AppearanceQueryReply>& reply,
+                                           bool apply)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -606,6 +796,12 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
     const auto session = lifecycle.SessionToken();
     if (!session || !lifecycle.SessionReady() || slot < 1 || slot > 3 || definition.IsNone()) {
         reject("Selection rejected: invalid slot/definition or gameplay not ready.");
+        return;
+    }
+
+    material->DiscardExpired(*logger);
+    if (material->active) {
+        reject("Selection rejected: restore the outstanding material batch first.");
         return;
     }
 
@@ -678,14 +874,15 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
         return;
     }
 
-    static_cast<void>(
-        Select(TargetContext::World, current->stamp.id, *groupIndex, definition, host, reply));
+    static_cast<void>(Select(TargetContext::World, current->stamp.id, *groupIndex, definition, host,
+                             *session, reply, apply, slot));
 }
 
 bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observationId,
                                    std::size_t groupIndex, RED4ext::CName definition,
-                                   ExecutionHost& host,
-                                   const std::shared_ptr<AppearanceQueryReply>& reply)
+                                   ExecutionHost& host, const std::stop_token& session,
+                                   const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
+                                   std::int32_t equipmentSlot)
 {
     const auto index = static_cast<std::size_t>(context);
     const auto& slot = live[index];
@@ -732,11 +929,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
         reconciliationPipeline,
         AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}}}}, {},
         [sink = logger, publication = selection->publication, reply, relevance, targetToken, demand,
-         id, observationId, path,
-         record](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
+         session, id, observationId, path, record, apply, equipmentSlot, post = native,
+         material = material](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || targetToken.stop_requested() ||
-                    demand.stop_requested()) {
+                    demand.stop_requested() || session.stop_requested()) {
                     sink->info("Selection discarded; request={}; observation={}; reason=superseded",
                                id, observationId);
                     return;
@@ -746,7 +943,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                     auto result = std::make_shared<const ResolvedAppearanceReconciliation>(
                         std::move(*resolved));
                     if (relevance.stop_requested() || targetToken.stop_requested() ||
-                        demand.stop_requested()) {
+                        demand.stop_requested() || session.stop_requested()) {
                         sink->info(
                             "Selection discarded; request={}; observation={}; reason=superseded",
                             id, observationId);
@@ -783,7 +980,46 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                    group.ambiguousDesired.size());
                     }
 
-                    reply->Publish(display.str());
+                    if (apply) {
+                        auto plan = PlanMaterialBatch(*result);
+                        if (auto* batch = std::get_if<MaterialBatch>(&plan)) {
+                            // Worker plans from immutable values. Only the verified context can
+                            // acquire the exact assembly, retain its restoration batch and write.
+                            // Observation demand gates admission, never the retained batch
+                            // lifetime.
+                            if (!post([batch = std::move(*batch), material, sink, reply, relevance,
+                                       demand, session, id,
+                                       equipmentSlot](NativeAccess access) mutable noexcept {
+                                    try {
+                                        if (access != NativeAccess::Available ||
+                                            relevance.stop_requested() || demand.stop_requested() ||
+                                            session.stop_requested() ||
+                                            reply->Token().stop_requested()) {
+                                            reply->Publish(
+                                                "Apply cancelled or native context unavailable.");
+                                            return;
+                                        }
+
+                                        material->Apply(std::move(batch), equipmentSlot, relevance,
+                                                        session, *sink, *reply, id);
+                                    } catch (...) {
+                                        reply->Cancel();
+                                    }
+                                })) {
+                                reply->Publish("Apply native admission rejected.");
+                            }
+                        } else {
+                            const auto status = std::get<MaterialPlanStatus>(plan);
+                            sink->info("Material plan not admitted; request={}; status={}", id,
+                                       ErrorCode(status));
+                            reply->Publish(status == MaterialPlanStatus::NoChanges
+                                               ? "No material changes required."
+                                               : "Apply rejected: comparison is not a supported "
+                                                 "material-only batch.");
+                        }
+                    } else {
+                        reply->Publish(display.str());
+                    }
                     sink->info("Selection resolved; request={}; observation={}; context={}; "
                                "preserved={}; groups={}; neededDefinitions={}; workerThread={}",
                                id, observationId, path, result->comparison.preservedCurrent.size(),

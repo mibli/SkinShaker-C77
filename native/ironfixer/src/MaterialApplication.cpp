@@ -1,5 +1,7 @@
 #include <ironfixer/MaterialApplication.hpp>
 
+#include <ironfixer/AppearanceReconciliation.hpp>
+
 #include "ComponentDescriptorReader.hpp"
 #include "NativeLiveAssemblyAccess.hpp"
 
@@ -292,6 +294,55 @@ MaterialWriteResult WriteBatch(const MaterialBatch& batch, const LifecycleToken&
 }
 
 } // namespace
+
+MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved)
+{
+    const auto& comparison = resolved.comparison;
+    if (!resolved.observation || resolved.targets.size() != 1 ||
+        comparison.comparisons.size() != 1 || !comparison.neededDefinitions.empty() ||
+        comparison.identity != resolved.observation->assembly.identity) {
+        return MaterialPlanStatus::UnsupportedComparison;
+    }
+
+    const auto& target = resolved.targets.front();
+    const auto& group = comparison.comparisons.front();
+    if (!target.components || group.status != ReconciliationGroupStatus::Compared ||
+        !group.unmatchedCurrent.empty() || !group.unmatchedDesired.empty() ||
+        !group.ambiguousCurrent.empty() || !group.ambiguousDesired.empty()) {
+        return MaterialPlanStatus::UnsupportedComparison;
+    }
+
+    MaterialBatch batch{resolved.observation->assembly, {}};
+    for (const auto& pair : group.pairs) {
+        if (pair.difference == ComponentDifference::EqualValues) {
+            continue;
+        }
+
+        if (pair.difference != ComponentDifference::MeshAppearanceOnly ||
+            pair.currentIndex >= batch.baseline.components.size() ||
+            pair.desiredIndex >= target.components->size()) {
+            return MaterialPlanStatus::UnsupportedComparison;
+        }
+
+        const auto& current = batch.baseline.components[pair.currentIndex].descriptor;
+        const auto& desired = (*target.components)[pair.desiredIndex];
+        if (!SameMeshKey(current, desired) || !desired.mesh) {
+            return MaterialPlanStatus::InvalidBatch;
+        }
+
+        batch.changes.push_back({pair.currentIndex, desired.mesh->appearance});
+    }
+
+    if (batch.changes.empty()) {
+        return MaterialPlanStatus::NoChanges;
+    }
+
+    if (!ValidBatch(batch)) {
+        return MaterialPlanStatus::InvalidBatch;
+    }
+
+    return batch;
+}
 
 MaterialWriteResult ApplyMaterialBatch(const MaterialBatch& batch, const LifecycleToken& token)
 {

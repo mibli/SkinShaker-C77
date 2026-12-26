@@ -85,6 +85,7 @@ TEST(LifecycleCoordinatorTest, ExactReplacementRejectsOldVisualAndUnequip)
 {
     LifecycleCoordinator coordinator;
     ASSERT_TRUE(coordinator.Apply(Event(SessionBegin)));
+    const auto session = Session(coordinator);
     ASSERT_TRUE(coordinator.Apply(Event(OwnerBound)));
     ASSERT_TRUE(coordinator.Apply(Event(SlotEquipped)));
     const auto old = Selected(coordinator, World).token;
@@ -105,6 +106,13 @@ TEST(LifecycleCoordinatorTest, ExactReplacementRejectsOldVisualAndUnequip)
     EXPECT_TRUE(token.stop_requested());
     EXPECT_FALSE(coordinator.Target(World));
     EXPECT_FALSE(coordinator.Apply(Event(SlotVisual, 1, World, 1, 42, neon)));
+    EXPECT_EQ(Session(coordinator), session);
+    EXPECT_FALSE(session.stop_requested());
+
+    EXPECT_TRUE(coordinator.Apply(Event(SlotEquipped, 1, World, 1, 42, neon)));
+    EXPECT_NE(Selected(coordinator, World).token, token);
+    EXPECT_EQ(Session(coordinator), session);
+    EXPECT_FALSE(session.stop_requested());
 }
 
 TEST(LifecycleCoordinatorTest, ReequipSameItemAfterVisualRenewsToken)

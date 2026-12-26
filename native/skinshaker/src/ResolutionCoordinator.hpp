@@ -8,6 +8,7 @@
 #include <ironfixer/AppearanceResolution.hpp>
 #include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
+#include <ironfixer/MaterialApplication.hpp>
 
 #include <array>
 #include <atomic>
@@ -29,8 +30,8 @@ struct ResolvedTargetAppearance {
     IronFixer::AppearanceReconciliation baseline;
 };
 
-/** Consumer-owned, read-only resolution work for the current relevant selections.
- * No timer, native observer, resource residency cache or application policy.
+/** Consumer-owned resolution work and explicit world material application.
+ * No timer, native observer, resource residency cache or persisted appearance intent.
  */
 class ResolutionCoordinator {
   public:
@@ -66,11 +67,17 @@ class ResolutionCoordinator {
 
     /** [VerifiedEngineContext] Explicit world selection by equipment and logical part slot.
      * Resolve the equipment identity again, require a current matching live observation and
-     * a unique associated provider group. Invalid partSlot denotes the root. Read-only.
+     * a unique associated provider group. Invalid partSlot denotes the root. Application is
+     * opt-in; only one fully paired material-only world batch may be outstanding.
      */
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
-                        const std::shared_ptr<AppearanceQueryReply>& reply);
+                        const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false);
+
+    /** [VerifiedEngineContext] Restore the session-owned batch only against its exact assembly,
+     * independently of the original selection or observation lifetime. */
+    void RestoreMaterials(const LifecycleCoordinator& lifecycle,
+                          const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
@@ -173,11 +180,31 @@ class ResolutionCoordinator {
         std::optional<std::stop_callback<std::function<void()>>> replyStop;
     };
 
+    // Verified context only. A posted task retains this value state, not the coordinator.
+    // Restoration is independent of cosmetic command relevance once a write was attempted.
+    struct MaterialState {
+        struct Retained {
+            IronFixer::MaterialBatch batch;
+            std::stop_token session;
+            std::uint64_t request;
+        };
+
+        std::optional<Retained> active;
+
+        void Apply(IronFixer::MaterialBatch batch, std::int32_t slot,
+                   const std::stop_token& relevance, const std::stop_token& session,
+                   spdlog::logger& logger, AppearanceQueryReply& reply, std::uint64_t request);
+        void Restore(const std::stop_token& session, spdlog::logger& logger,
+                     AppearanceQueryReply& reply);
+        void DiscardExpired(spdlog::logger& logger);
+    };
+
     // Resolve the observation ID entirely inside the consumer.
     [[nodiscard]] bool Select(TargetContext context, std::uint64_t observationId,
                               std::size_t groupIndex, RED4ext::CName definition,
-                              ExecutionHost& host,
-                              const std::shared_ptr<AppearanceQueryReply>& reply);
+                              ExecutionHost& host, const std::stop_token& session,
+                              const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
+                              std::int32_t slot);
 
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);
@@ -189,6 +216,7 @@ class ResolutionCoordinator {
     IronFixer::LiveAppearanceResolutionPipeline livePipeline;
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
+    std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;
     std::optional<CatalogueRequest> catalogue;

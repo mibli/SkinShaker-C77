@@ -20,6 +20,17 @@ struct MaterialBatch {
     std::vector<MaterialChange> changes;
 };
 
+struct ResolvedAppearanceReconciliation;
+
+enum class MaterialPlanStatus : std::uint8_t { NoChanges, UnsupportedComparison, InvalidBatch };
+using MaterialPlan = std::variant<MaterialBatch, MaterialPlanStatus>;
+
+/** [WorkerThread] Build a value-only batch for one explicitly compared group. Require complete
+ * unambiguous pairing and only equal/material-only differences; reject missing, structural or
+ * unsupported repeated occurrences. Never infer a peer or request an engine resource.
+ */
+[[nodiscard]] MaterialPlan PlanMaterialBatch(const ResolvedAppearanceReconciliation& resolved);
+
 enum class MaterialWriteStatus : std::uint8_t {
     Verified,
     InvalidBatch,

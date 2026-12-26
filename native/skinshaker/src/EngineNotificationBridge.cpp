@@ -122,11 +122,10 @@ void InspectSelection(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     PushSelection(std::move(command));
 }
 
-void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
-                      const RED4ext::rtti::IType*)
+void ReadAppearanceCommand(RED4ext::CStackFrame* frame, AppearanceCommandKind kind)
 {
     AppearanceSelectionCommand command;
-    command.kind = AppearanceCommandKind::Select;
+    command.kind = kind;
     RED4ext::TweakDBID part;
     RED4ext::CName name;
     RED4ext::GetParameter(frame, &command.slot);
@@ -135,6 +134,27 @@ void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     ++frame->code;
     command.partSlot = part.value;
     command.definition = name.hash;
+    PushSelection(std::move(command));
+}
+
+void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                      const RED4ext::rtti::IType*)
+{
+    ReadAppearanceCommand(frame, AppearanceCommandKind::Select);
+}
+
+void ApplyAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                     const RED4ext::rtti::IType*)
+{
+    ReadAppearanceCommand(frame, AppearanceCommandKind::Apply);
+}
+
+void RestoreAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                       const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+    AppearanceSelectionCommand command;
+    command.kind = AppearanceCommandKind::Restore;
     PushSelection(std::move(command));
 }
 
@@ -189,6 +209,22 @@ void PostRegisterTypes()
     select->AddParam("TweakDBID", "partSlot");
     select->AddParam("CName", "definition");
     rtti->RegisterFunction(select);
+
+    auto* apply = RED4ext::CGlobalFunction::Create(
+        "SkinShakerApplyWeaponAppearance", "SkinShakerApplyWeaponAppearance", &ApplyAppearance);
+    apply->flags.isNative = true;
+    apply->flags.isStatic = true;
+    apply->AddParam("Int32", "slot");
+    apply->AddParam("TweakDBID", "partSlot");
+    apply->AddParam("CName", "definition");
+    rtti->RegisterFunction(apply);
+
+    auto* restore =
+        RED4ext::CGlobalFunction::Create("SkinShakerRestoreWeaponAppearance",
+                                         "SkinShakerRestoreWeaponAppearance", &RestoreAppearance);
+    restore->flags.isNative = true;
+    restore->flags.isStatic = true;
+    rtti->RegisterFunction(restore);
 
     auto* read = RED4ext::CGlobalFunction::Create("SkinShakerWeaponResult",
                                                   "SkinShakerWeaponResult", &ReadSelectionResult);
