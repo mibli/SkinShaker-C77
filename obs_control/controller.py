@@ -7,7 +7,8 @@ from .state import State
 LOG = logging.getLogger("obs-control")
 
 class Controller:
-    def __init__(self, cfg, osd):
+    def __init__(self, cfg, osd, keypad=None):
+        self.keypad = keypad
         self.cfg, self.osd = cfg, osd
         self.obs = None
         self.state = None
@@ -96,6 +97,8 @@ class Controller:
                         if state != self.state:
                             self.state = state
                             LOG.info('scene=%r mic=%s camera=%s live=%s osd=%s', state.scene, state.mic, state.camera, state.live, state.encode())
+                        if self.keypad:
+                            self.keypad.update(state)
                         if self.osd:
                             try:
                                 await self.osd.update(state)
@@ -113,11 +116,26 @@ class Controller:
                 self.obs = None
                 self.state = None
                 self.mic_preferences.clear()
+                if self.keypad:
+                    self.keypad.update(None)
                 if self.osd:
                     await self.osd.stop()
                 await obs.close()
                 LOG.info('OBS offline')
             await asyncio.sleep(2)
+
+    async def toggle_held_stream(self, was_live, still_held):
+        """A hold confirms only the transition intended at press time."""
+        async with self.lock:
+            obs = self.obs
+            if obs is None:
+                return
+            status = await obs.call('GetStreamStatus')
+            if (self.obs is not obs or status['outputActive'] != was_live
+                    or status.get('outputReconnecting') or not still_held()):
+                return
+            await obs.call('StopStream' if was_live else 'StartStream')
+            obs.changed.set()
 
     async def command(self, line):
         parts = line.strip().split(maxsplit=1)

@@ -2,3 +2,5 @@ utils/obsosd/obsosd
 utils/obsctl/obsctl
 /tags*
 __pycache__/
+utils/obskeypad/obskeypad
+utils/obskeypad/test_keypad

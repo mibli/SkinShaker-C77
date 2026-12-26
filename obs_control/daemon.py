@@ -8,13 +8,16 @@ from pathlib import Path
 from .config import load_config
 from .controller import Controller
 from .modules.osd import OSD
+from .modules.keypad import Keypad
 from .modules.terminal import terminal
 from .ipc import socket_client
 
 async def main(args):
     cfg = load_config(args.config)
     osd = OSD(cfg['osd']) if cfg.get('osd', {}).get('enabled', False) and not args.no_osd else None
-    controller = Controller(cfg, osd)
+    pad_cfg = cfg.get('keypad', {})
+    keypad = Keypad(pad_cfg) if pad_cfg.get('enabled') and not args.no_keypad else None
+    controller = Controller(cfg, osd, keypad)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -34,6 +37,10 @@ async def main(args):
         lambda r, w: socket_client(controller, r, w), path=str(sock), limit=4096)
     sock.chmod(0o600)
     tasks = [asyncio.create_task(controller.run()), asyncio.create_task(stop.wait())]
+    if keypad:
+        tasks.append(asyncio.create_task(keypad.lights()))
+        if keypad.commands or keypad.stream_code is not None:
+            tasks.append(asyncio.create_task(keypad.inputs(controller)))
     if args.interactive:
         tasks.append(asyncio.create_task(terminal(controller)))
     try:
@@ -55,4 +62,5 @@ def cli():
     parser.add_argument('--config', default=str(Path.home()/'.config/obs-control/config.toml'))
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--no-osd', action='store_true')
+    parser.add_argument('--no-keypad', action='store_true')
     asyncio.run(main(parser.parse_args()))
