@@ -30,6 +30,14 @@ const char* Label(MeshTrialStatus status)
         return "original appearance submitted; wait then verify";
     case MeshTrialStatus::DeferredAppearanceSubmitted:
         return "original appearance submitted; wait then advance before final verify";
+    case MeshTrialStatus::DonorResourceObserved:
+        return "donor resource and shared original appearance verified; advance to set donor-only "
+               "appearance";
+    case MeshTrialStatus::DonorAppearanceSubmitted:
+        return "donor-only appearance submitted; wait then advance";
+    case MeshTrialStatus::OriginalResourceFallbackObserved:
+        return "original resource and native fallback verified; advance to restore original "
+               "appearance";
     case MeshTrialStatus::DonorCaptured:
         return "donor captured";
     case MeshTrialStatus::ApplySubmitted:
@@ -215,14 +223,15 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
-        : result.resourceFirst ? "RFI"
-        : result.fallback      ? "MFI"
-        : result.bridgeStage   ? "MGB2"
-                               : "MGB";
+        : result.asymmetricStage ? "AAC"
+        : result.resourceFirst   ? "RFI"
+        : result.fallback        ? "MFI"
+        : result.bridgeStage     ? "MGB2"
+                                 : "MGB";
     logger.info("[Temporary] [{}] action={}; status={}; reason={}; weapon={}; original={}; "
                 "desired={}; adapterStatus={}; phase={}; attempted={}; refreshed={}; "
                 "verifiedSteps={}; retained={}; "
-                "outstanding={}; bridgeStage={}; nativeThread={}",
+                "outstanding={}; bridgeStage={}; asymmetricStage={}; nativeThread={}",
                 marker, static_cast<unsigned>(action), static_cast<unsigned>(result.status),
                 Label(result.status), result.weapon.hash, result.original.hash, result.desired.hash,
                 adapter ? static_cast<int>(adapter->status) : -1,
@@ -230,6 +239,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                 adapter ? adapter->refreshed : 0, adapter ? adapter->verifiedSteps.size() : 0,
                 retained, outstanding,
                 result.bridgeStage ? static_cast<int>(*result.bridgeStage) : -1,
+                result.asymmetricStage ? static_cast<int>(*result.asymmetricStage) : -1,
                 GetCurrentThreadId());
     for (const auto& evidence : result.components) {
         const auto* name = evidence.name.ToString();
@@ -273,14 +283,14 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                                    ? std::string("n/a")
                                    : DescribeName(result.components.front().effectiveAppearance);
         reply.Publish(fmt::format(
-            "[{}] {}; adapterStatus={}; phase={}; declared={}; "
-            "effective={}; "
-            "observedResource={}; effectiveResource={}; catalogueHandle={}; observedMask={}; "
-            "outstanding={}",
+            "[{}] {}; adapterStatus={}; phase={}; asymmetricStage={}; declared={}; "
+            "effective={}; declaredInCatalogue={}; catalogueHandle={}; "
+            "observedResource={}; effectiveResource={}; observedMask={}; outstanding={}",
             marker, Label(result.status), adapter ? static_cast<int>(adapter->status) : -1,
-            adapter ? static_cast<int>(adapter->phase) : -1, appearance, effective,
+            adapter ? static_cast<int>(adapter->phase) : -1,
+            result.asymmetricStage ? static_cast<int>(*result.asymmetricStage) : -1, appearance,
+            effective, fallback.declaredInEffectiveCatalogue, fallback.effectiveCatalogueHandle,
             result.observedResource.hash, result.effectiveResource.hash,
-            fallback.effectiveCatalogueHandle,
             result.observedMask ? fmt::format("{}", *result.observedMask) : "n/a", outstanding));
         return;
     }
@@ -341,6 +351,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         step = MeshTrialAction::ApplyResourceFirst;
     } else if (input.action == RED4ext::CName("apply_resource_first_mask")) {
         step = MeshTrialAction::ApplyResourceFirstMask;
+    } else if (input.action == RED4ext::CName("apply_asymmetric")) {
+        step = MeshTrialAction::ApplyAsymmetric;
     } else if (input.action == RED4ext::CName("advance")) {
         step = MeshTrialAction::Advance;
     } else if (input.action == RED4ext::CName("verify")) {
@@ -354,7 +366,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     if (!step || reply->Token().stop_requested()) {
         reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
                        "apply_compatible, apply_fallback, apply_fallback_mask, "
-                       "apply_resource_first, apply_resource_first_mask, advance, verify, restore "
+                       "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
+                       "advance, verify, restore "
                        "or discard.");
         return;
     }
