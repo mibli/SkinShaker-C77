@@ -333,12 +333,78 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
 
 } // namespace
 
+std::optional<IronFixer::MeshTrialLifetimeEvidence>
+ResolutionCoordinator::ReconcileMeshTrialLifetime(const char* source)
+{
+    using namespace IronFixer;
+    const auto evidence = meshTrial.ReconcileAssemblyLifetime();
+    if (!evidence) {
+        return std::nullopt;
+    }
+
+    const bool expired = evidence->status == AssemblyLifetimeStatus::Expired;
+    logger->info("[Temporary] [ALE] lifetime observed; source={}; weapon={}; status={}; phase={}; "
+                 "retained={}; outstanding={}; nativeThread={}",
+                 source, evidence->identity.weapon.hash, static_cast<unsigned>(evidence->status),
+                 static_cast<unsigned>(evidence->phase), meshTrial.Active(),
+                 meshTrial.Outstanding(), GetCurrentThreadId());
+    if (expired) {
+        meshOperation.reset();
+        if (automaticMeshTrial) {
+            auto retired = std::move(*automaticMeshTrial);
+            automaticMeshTrial.reset();
+            logger->info("[Temporary] [ALE] continuation retired; direction={}; advances={}; "
+                         "mutations={}",
+                         retired.restoring ? "restore" : "apply", retired.advances,
+                         retired.mutations);
+            retired.reply->Publish(
+                "[ALE] Original assembly expired; batch retired. Restoration not performed; "
+                "backing released.");
+        }
+
+        logger->info("[Temporary] [ALE] batch retired; reason=weak-expired; weapon={}; "
+                     "phase={}; restorationPerformed=false; attempted=0; retained={}; "
+                     "outstanding={}",
+                     evidence->identity.weapon.hash, static_cast<unsigned>(evidence->phase),
+                     meshTrial.Active(), meshTrial.Outstanding());
+    }
+
+    return evidence;
+}
+
 void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const LifecycleCoordinator& lifecycle,
                                               ExecutionHost& host,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
+    const auto lifetime = ReconcileMeshTrialLifetime("command");
+    if (input.action == RED4ext::CName("lifetime_status")) {
+        if (automaticMeshTrial) {
+            automaticMeshTrial->reply = reply;
+        }
+
+        if (!lifetime) {
+            reply->Publish(fmt::format("[ALE] No tracked common-adapter assembly; "
+                                       "retained={}; outstanding={}. See log.",
+                                       meshTrial.Active(), meshTrial.Outstanding()));
+        } else {
+            const char* status = lifetime->status == AssemblyLifetimeStatus::Expired ? "expired"
+                                 : lifetime->status == AssemblyLifetimeStatus::Alive ? "alive"
+                                                                                     : "untracked";
+            reply->Publish(fmt::format("[ALE] Assembly {}; weapon={}; phase={}; retained={}; "
+                                       "outstanding={}. {}",
+                                       status, lifetime->identity.weapon.hash,
+                                       static_cast<unsigned>(lifetime->phase), meshTrial.Active(),
+                                       meshTrial.Outstanding(),
+                                       lifetime->status == AssemblyLifetimeStatus::Expired
+                                           ? "Batch retired; restoration not performed."
+                                           : "No write."));
+        }
+
+        return;
+    }
+
     if (automaticMeshTrial) {
         auto& progress = *automaticMeshTrial;
         progress.reply = reply;
@@ -449,6 +515,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
                        "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
+                       "lifetime_status, "
                        "advance, verify, restore "
                        "or discard.");
         return;
@@ -680,6 +747,12 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
     using namespace IronFixer;
 
     const bool resumeOpportunity = std::exchange(meshResumeOpportunity, false);
+    if (resumeOpportunity) {
+        // An applied batch may outlive its automatic continuation. Reconcile ownership
+        // before any further progression, including when there is no scheduler state.
+        static_cast<void>(ReconcileMeshTrialLifetime("event"));
+    }
+
     if (!automaticMeshTrial) {
         return;
     }

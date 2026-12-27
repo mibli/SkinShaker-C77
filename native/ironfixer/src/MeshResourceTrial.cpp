@@ -365,6 +365,28 @@ ComponentWriteResult MeshResourceTrial::CheckResume(const LifecycleToken& sessio
     return {WriteStatus::InvalidBatch, 0, 0, {}};
 }
 
+std::optional<MeshTrialLifetimeEvidence> MeshResourceTrial::ReconcileAssemblyLifetime() noexcept
+{
+    if (!backing) {
+        return std::nullopt;
+    }
+
+    const auto& execution = backing->execution;
+    if (!execution.has_value()) {
+        return std::nullopt;
+    }
+
+    const MeshTrialLifetimeEvidence evidence{
+        execution->LifetimeStatus(), execution->Batch().baseline.identity, execution->Phase()};
+    if (evidence.status == AssemblyLifetimeStatus::Expired) {
+        // The exact item can no longer be promoted. There is no live original assembly
+        // to restore; releasing the retained recipe is not a successful restoration.
+        Close(true);
+    }
+
+    return evidence;
+}
+
 bool MeshResourceTrial::SessionExpired() const noexcept
 {
     return backing && backing->session.stop_requested();

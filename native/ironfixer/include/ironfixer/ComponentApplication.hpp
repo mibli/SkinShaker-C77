@@ -224,6 +224,13 @@ class ResourceBatchExecution {
         return phase;
     }
 
+    /** [VerifiedEngineContext] Inspect the original item weak witness independently of
+     * slot/target availability. Expired permits retirement, not a claim of restoration. */
+    [[nodiscard]] AssemblyLifetimeStatus LifetimeStatus() const noexcept
+    {
+        return lifetime.Status();
+    }
+
     /** [VerifiedEngineContext] Whether restoration has been submitted. */
     [[nodiscard]] bool Restoring() const noexcept;
 

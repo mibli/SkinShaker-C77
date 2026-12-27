@@ -421,8 +421,11 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
     meshResumeOpportunity = true;
     if (meshTrial.SessionExpired()) {
         if (automaticMeshTrial) {
-            automaticMeshTrial->reply->Publish("[ABR] Session ended; restoration not verified.");
-            logger->info("[Temporary] [ABR] stopped; reason=session ended; outstanding={}",
+            automaticMeshTrial->reply->Publish(
+                "[ALE] Session ended; restoration not verified. Batch terminated.");
+            logger->info("[Temporary] [ALE] continuation terminated; reason=session ended; "
+                         "advances={}; mutations={}; outstanding={}",
+                         automaticMeshTrial->advances, automaticMeshTrial->mutations,
                          meshTrial.Outstanding());
             automaticMeshTrial.reset();
         }
@@ -430,7 +433,9 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
         meshOperation.reset();
         const bool outstanding = meshTrial.Outstanding();
         meshTrial.Close(true);
-        logger->info("Mesh trial session ended; restorationUnverified={}", outstanding);
+        logger->info("[Temporary] [ALE] session ended; restorationUnverified={}; "
+                     "attempted=0; retained={}; outstanding={}",
+                     outstanding, meshTrial.Active(), meshTrial.Outstanding());
     }
     material->DiscardExpired(*logger);
     RetireExpiredIntentBatches();

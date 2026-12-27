@@ -160,6 +160,13 @@ struct MeshTrialResult {
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
 
+/** [Temporary] Value-only evidence of the common adapter's original assembly lifetime. */
+struct MeshTrialLifetimeEvidence {
+    AssemblyLifetimeStatus status;
+    LiveAssemblyIdentity identity;
+    ComponentBatchPhase phase;
+};
+
 /** [Temporary] Holds a typed observed donor and exact batch only on the native context.
  * The caller explicitly selects one or more donor and target names. The recipe requests
  * donor paths, masks and diagnostic companion visual changes. Staging and phase validation belong
@@ -212,6 +219,11 @@ class MeshResourceTrial {
     /** [VerifiedEngineContext] Read-only exact assembly check before resuming the MRB
      * continuation. Does not advance or release backing, even if restoration is verified. */
     [[nodiscard]] ComponentWriteResult CheckResume(const LifecycleToken& session) const;
+    /** [VerifiedEngineContext] Inspect the common adapter's weak item witness. Only Expired
+     * retires the trial and releases backing, without any component write or restoration claim.
+     * No evidence for a donor-only capture or the isolated compatibility bridge. */
+    [[nodiscard]] std::optional<MeshTrialLifetimeEvidence> ReconcileAssemblyLifetime() noexcept;
+
     [[nodiscard]] bool SessionExpired() const noexcept;
 
     /** [SerializedContextOwner] Release the trial on the native context; otherwise abandon

@@ -298,6 +298,11 @@ class ResolutionCoordinator {
      * Automatic attempts are event-driven and require a delivered current world observation. */
     void ResumeMeshTrial(const LifecycleCoordinator& lifecycle, bool automatic);
 
+    /** [VerifiedEngineContext] Retire a common-adapter trial only on expired native witness.
+     * Cancels obsolete continuation and releases backing; never restores another assembly. */
+    std::optional<IronFixer::MeshTrialLifetimeEvidence>
+    ReconcileMeshTrialLifetime(const char* source);
+
     std::optional<AutomaticMeshTrial> automaticMeshTrial;
     bool meshResumeOpportunity = false;
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
