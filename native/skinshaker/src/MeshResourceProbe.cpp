@@ -355,59 +355,19 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         };
 
         if (input.action == RED4ext::CName("auto_status")) {
-            reply->Publish(fmt::format("[ABL] {} {}; advances={}; mutations={}; outstanding={}",
+            reply->Publish(fmt::format("[ABR] {} {}; advances={}; mutations={}; outstanding={}",
                                        progress.restoring ? "restore" : "apply", stateLabel(),
                                        progress.advances, progress.mutations,
                                        meshTrial.Outstanding()));
         } else if (input.action == RED4ext::CName("resume_auto") &&
                    progress.state != BatchProgressState::Running) {
-            const auto session = lifecycle.SessionToken();
-            const auto target = lifecycle.Target(TargetContext::World);
-            if (!session || *session != progress.session || session->stop_requested() ||
-                !lifecycle.SessionReady() || lifecycle.PreviewOpen() || !target ||
-                !target->visual || target->token.stop_requested() || intent ||
-                !intentBatches.empty() || material->active || reply->Token().stop_requested()) {
-                logger->info(
-                    "[Temporary] [ABL] resume rejected; reason=context unavailable; outstanding={}",
-                    meshTrial.Outstanding());
-                reply->Publish(
-                    "[ABL] Resume rejected: draw the exact original assembly outside inventory.");
-                return;
-            }
-
-            // A new logical target token is not proof of the same assembly. The native
-            // owner's read-only verification checks the exact retained item/component witnesses.
-            const auto check = meshTrial.CheckResume(*session);
-            logger->info(
-                "[Temporary] [ABL] resume check; adapterStatus={}; phase={}; attempted={}; "
-                "mutations={}; outstanding={}; nativeThread={}",
-                static_cast<unsigned>(check.status), static_cast<unsigned>(check.phase),
-                check.attempted, progress.mutations, meshTrial.Outstanding(), GetCurrentThreadId());
-            if ((check.status != ComponentWriteStatus::Pending &&
-                 check.status != ComponentWriteStatus::Verified) ||
-                check.attempted != 0) {
-                reply->Publish(fmt::format("[ABL] Resume rejected: exact assembly not verified; "
-                                           "adapterStatus={}; outstanding={}. No write.",
-                                           static_cast<unsigned>(check.status),
-                                           meshTrial.Outstanding()));
-                return;
-            }
-
-            const auto now = MeshClock::now();
-            progress.target = target->token;
-            progress.next = now + meshObservationInterval;
-            progress.deadline = now + meshProgressDeadline;
-            progress.state = BatchProgressState::Running;
-            logger->info("[Temporary] [ABL] resumed; direction={}; phase={}; mutations={}",
-                         progress.restoring ? "restore" : "apply",
-                         static_cast<unsigned>(check.phase), progress.mutations);
-            reply->Publish("[ABL] Exact assembly admitted; automatic progression resumed.");
+            ResumeMeshTrial(lifecycle, false);
         } else {
             // A new console mailbox supersedes the reply, not the admitted batch.
             logger->info(
-                "[Temporary] [ABL] overlapping command rejected; action={}; state={}; mutations={}",
+                "[Temporary] [ABR] overlapping command rejected; action={}; state={}; mutations={}",
                 input.action.hash, stateLabel(), progress.mutations);
-            reply->Publish(fmt::format("[ABL] Batch {}; command not executed.", stateLabel()));
+            reply->Publish(fmt::format("[ABR] Batch {}; command not executed.", stateLabel()));
         }
 
         return;
@@ -415,7 +375,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
     if (input.action == RED4ext::CName("auto_status") ||
         input.action == RED4ext::CName("resume_auto")) {
-        reply->Publish(fmt::format("[ABL] No active progression; outstanding={}. See log.",
+        reply->Publish(fmt::format("[ABR] No active progression; outstanding={}. See log.",
                                    meshTrial.Outstanding()));
         return;
     }
@@ -440,7 +400,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         (!target || !target->visual || target->token.stop_requested() ||
          (autoRestore && !meshTrial.MultiResource()))) {
         reply->Publish(
-            "[ABL] Draw the intended world weapon; restore requires an outstanding MRB batch.");
+            "[ABR] Draw the intended world weapon; restore requires an outstanding MRB batch.");
         return;
     }
 
@@ -488,7 +448,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_compatible, apply_fallback, apply_fallback_mask, "
                        "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
-                       "restore_auto, auto_status, "
+                       "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
                        "advance, verify, restore "
                        "or discard.");
         return;
@@ -510,22 +470,23 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                     *session, target->token, reply, now + meshObservationInterval,
                     now + meshProgressDeadline, autoRestore, restored, 0, adapter->attempted,
                     holdApply || holdRestore ? BatchProgressState::Held
-                                             : BatchProgressState::Running});
-                logger->info("[Temporary] [ABL] started; direction={}; phase={}; mutations={}; "
+                                             : BatchProgressState::Running,
+                    false, std::nullopt});
+                logger->info("[Temporary] [ABR] started; direction={}; phase={}; mutations={}; "
                              "nativeThread={}",
                              autoRestore ? "restore" : "apply",
                              static_cast<unsigned>(adapter->phase), adapter->attempted,
                              GetCurrentThreadId());
                 if (holdApply || holdRestore) {
-                    logger->info("[Temporary] [ABL] diagnostic hold; direction={}; phase={}; "
+                    logger->info("[Temporary] [ABR] diagnostic hold; direction={}; phase={}; "
                                  "mutations={}; outstanding={}",
                                  autoRestore ? "restore" : "apply",
                                  static_cast<unsigned>(adapter->phase), adapter->attempted,
                                  meshTrial.Outstanding());
-                    reply->Publish(
-                        "[ABL] First submission made; held. Use resume_auto when ready.");
+                    reply->Publish("[ABR] First submission made; held until interruption or "
+                                   "explicit resume_auto.");
                 } else {
-                    reply->Publish(fmt::format("[ABL] {} submitted; automatic progression active.",
+                    reply->Publish(fmt::format("[ABR] {} submitted; automatic progression active.",
                                                autoRestore ? "Restore" : "Apply"));
                 }
             }
@@ -639,10 +600,86 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 }
 
+void ResolutionCoordinator::ResumeMeshTrial(const LifecycleCoordinator& lifecycle, bool automatic)
+{
+    using namespace IronFixer;
+    if (!automaticMeshTrial) {
+        return;
+    }
+
+    auto& progress = *automaticMeshTrial;
+    if (progress.state == BatchProgressState::Running ||
+        (automatic &&
+         (progress.state != BatchProgressState::Suspended || !progress.resumeOnLifecycle))) {
+        return;
+    }
+
+    const auto session = lifecycle.SessionToken();
+    const auto target = lifecycle.Target(TargetContext::World);
+    if (!session || *session != progress.session || session->stop_requested() ||
+        !lifecycle.SessionReady() || lifecycle.PreviewOpen() || !target || !target->visual ||
+        target->token.stop_requested() || intent || !intentBatches.empty() || material->active ||
+        (!automatic && progress.reply->Token().stop_requested())) {
+        if (automatic) {
+            progress.checkedResumeTarget.reset();
+        } else {
+            logger->info(
+                "[Temporary] [ABR] resume rejected; reason=context unavailable; outstanding={}",
+                meshTrial.Outstanding());
+            progress.reply->Publish(
+                "[ABR] Resume rejected: draw the exact original assembly outside inventory.");
+        }
+
+        return;
+    }
+
+    if (automatic) {
+        // A new target can be visual before its native observation is delivered. Wait
+        // for the existing delivery event rather than retrying the assembly read every frame.
+        if (progress.checkedResumeTarget == target->token || !Live(TargetContext::World)) {
+            return;
+        }
+
+        progress.checkedResumeTarget = target->token;
+    }
+
+    // Neither a logical token nor an observed entity ID is proof of the same assembly.
+    // The native owner's read-only verification checks exact retained item/component witnesses.
+    const auto check = meshTrial.CheckResume(*session);
+    logger->info(
+        "[Temporary] [ABR] resume check; source={}; adapterStatus={}; phase={}; attempted={}; "
+        "mutations={}; outstanding={}; nativeThread={}",
+        automatic ? "event" : "explicit", static_cast<unsigned>(check.status),
+        static_cast<unsigned>(check.phase), check.attempted, progress.mutations,
+        meshTrial.Outstanding(), GetCurrentThreadId());
+    if ((check.status != ComponentWriteStatus::Pending &&
+         check.status != ComponentWriteStatus::Verified) ||
+        check.attempted != 0) {
+        progress.reply->Publish(
+            fmt::format("[ABR] Resume rejected: exact assembly not verified; adapterStatus={}; "
+                        "outstanding={}. No write.",
+                        static_cast<unsigned>(check.status), meshTrial.Outstanding()));
+        return;
+    }
+
+    const auto now = MeshClock::now();
+    progress.target = target->token;
+    progress.next = now + meshObservationInterval;
+    progress.deadline = now + meshProgressDeadline;
+    progress.state = BatchProgressState::Running;
+    progress.resumeOnLifecycle = false;
+    progress.checkedResumeTarget.reset();
+    logger->info("[Temporary] [ABR] resumed; source={}; direction={}; phase={}; mutations={}",
+                 automatic ? "event" : "explicit", progress.restoring ? "restore" : "apply",
+                 static_cast<unsigned>(check.phase), progress.mutations);
+    progress.reply->Publish("[ABR] Exact assembly admitted; automatic progression resumed.");
+}
+
 void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecycle)
 {
     using namespace IronFixer;
 
+    const bool resumeOpportunity = std::exchange(meshResumeOpportunity, false);
     if (!automaticMeshTrial) {
         return;
     }
@@ -651,34 +688,45 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
     const auto stop = [&](const char* reason) {
         auto stopped = std::move(*automaticMeshTrial);
         automaticMeshTrial.reset();
-        logger->warn("[Temporary] [ABL] stopped; direction={}; reason={}; advances={}; "
+        logger->warn("[Temporary] [ABR] stopped; direction={}; reason={}; advances={}; "
                      "mutations={}; outstanding={}",
                      stopped.restoring ? "restore" : "apply", reason, stopped.advances,
                      stopped.mutations, meshTrial.Outstanding());
         stopped.reply->Publish(
-            fmt::format("[ABL] Stopped: {}; outstanding={}. No automatic retry; see log.", reason,
+            fmt::format("[ABR] Stopped: {}; outstanding={}. No automatic retry; see log.", reason,
                         meshTrial.Outstanding()));
     };
 
     if (progress.state == BatchProgressState::Suspended) {
+        if (resumeOpportunity) {
+            ResumeMeshTrial(lifecycle, true);
+        }
+
         return;
     }
 
-    const auto suspend = [&](const char* reason) {
+    const auto suspend = [&](const char* reason, bool resumeOnLifecycle) {
         progress.state = BatchProgressState::Suspended;
-        logger->info("[Temporary] [ABL] suspended; direction={}; reason={}; advances={}; "
+        progress.resumeOnLifecycle = resumeOnLifecycle;
+        progress.checkedResumeTarget.reset();
+        logger->info("[Temporary] [ABR] suspended; direction={}; reason={}; advances={}; "
                      "mutations={}; outstanding={}",
                      progress.restoring ? "restore" : "apply", reason, progress.advances,
                      progress.mutations, meshTrial.Outstanding());
-        progress.reply->Publish(fmt::format("[ABL] Suspended: {}; outstanding={}. "
-                                            "Draw the exact original assembly and use resume_auto.",
-                                            reason, meshTrial.Outstanding()));
+        progress.reply->Publish(
+            fmt::format("[ABR] Suspended: {}; outstanding={}. {}", reason, meshTrial.Outstanding(),
+                        resumeOnLifecycle ? "Waiting for the exact world assembly."
+                                          : "Explicit resume_auto required."));
     };
 
     const auto session = lifecycle.SessionToken();
     if (!session || *session != progress.session || progress.session.stop_requested() ||
         progress.target.stop_requested() || !lifecycle.SessionReady() || lifecycle.PreviewOpen()) {
-        suspend("session, target or preview changed");
+        suspend("session, target or preview changed", true);
+        if (resumeOpportunity) {
+            ResumeMeshTrial(lifecycle, true);
+        }
+
         return;
     }
 
@@ -688,7 +736,7 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
 
     const auto now = MeshClock::now();
     if (now >= progress.deadline) {
-        suspend("observation deadline exceeded");
+        suspend("observation deadline exceeded", false);
         return;
     }
 
@@ -712,7 +760,7 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         if (adapter.status != ComponentWriteStatus::Pending || adapter.attempted != 0 ||
             !adapter.verifiedSteps.empty()) {
             logger->info(
-                "[Temporary] [ABL] step; direction={}; advance={}; phase={}; attempted={}; "
+                "[Temporary] [ABR] step; direction={}; advance={}; phase={}; attempted={}; "
                 "mutations={}; verifiedSteps={}; nativeThread={}",
                 progress.restoring ? "restore" : "apply", progress.advances,
                 static_cast<unsigned>(adapter.phase), adapter.attempted, progress.mutations,
@@ -724,7 +772,7 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         if (adapter.status == ComponentWriteStatus::Pending) {
             if (adapter.attempted != 0 || !adapter.verifiedSteps.empty()) {
                 progress.reply->Publish(
-                    fmt::format("[ABL] {} progressing automatically; phase={}; mutations={}.",
+                    fmt::format("[ABR] {} progressing automatically; phase={}; mutations={}.",
                                 progress.restoring ? "Restore" : "Apply",
                                 static_cast<unsigned>(adapter.phase), progress.mutations));
             }
@@ -740,7 +788,7 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         if (progress.restoring && !progress.finalCheck &&
             adapter.phase == ComponentBatchPhase::Restored) {
             progress.finalCheck = true;
-            progress.reply->Publish("[ABL] Original state verified; final release check pending.");
+            progress.reply->Publish("[ABR] Original state verified; final release check pending.");
             return;
         }
 
@@ -757,13 +805,13 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
 
         auto completed = std::move(*automaticMeshTrial);
         automaticMeshTrial.reset();
-        logger->info("[Temporary] [ABL] completed; direction={}; advances={}; mutations={}; "
+        logger->info("[Temporary] [ABR] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
                      completed.restoring ? "restore" : "apply", completed.advances,
                      completed.mutations, adapter.verifiedSteps.size(), meshTrial.Active(),
                      meshTrial.Outstanding());
         completed.reply->Publish(fmt::format(
-            "[ABL] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
+            "[ABR] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
             completed.restoring ? "Restoration" : "Application", completed.mutations,
             adapter.verifiedSteps.size(), meshTrial.Outstanding(),
             completed.restoring ? "Backing released." : "Use restore_auto to restore."));

@@ -100,8 +100,8 @@ class ResolutionCoordinator {
                            ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Advance at most one due automatic mesh trial step after
-     * lifecycle ingress. Idle calls do no engine reads; a stopped continuation retains
-     * exact restoration backing for the session. */
+     * lifecycle ingress. Suspended work is reconsidered only on lifecycle or world
+     * observation delivery; idle calls do no engine reads. */
     void ProgressMeshTrial(const LifecycleCoordinator& lifecycle);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
@@ -276,7 +276,7 @@ class ResolutionCoordinator {
     std::optional<IronFixer::OperationHandle> meshOperation;
 
     // Consumer scheduling and relevance; native recipe/lifetime belong to IronFixer.
-    // Diagnostic hold deliberately inhibits progression until an explicit resume request.
+    // Diagnostic hold inhibits progression until interruption or an explicit resume request.
     enum class BatchProgressState : std::uint8_t { Running, Held, Suspended };
 
     struct AutomaticMeshTrial {
@@ -290,9 +290,16 @@ class ResolutionCoordinator {
         std::size_t advances = 0;
         std::size_t mutations = 0;
         BatchProgressState state = BatchProgressState::Running;
+        bool resumeOnLifecycle = false;
+        std::optional<std::stop_token> checkedResumeTarget;
     };
 
+    /** [VerifiedEngineContext] Read-only exact assembly admission for an existing continuation.
+     * Automatic attempts are event-driven and require a delivered current world observation. */
+    void ResumeMeshTrial(const LifecycleCoordinator& lifecycle, bool automatic);
+
     std::optional<AutomaticMeshTrial> automaticMeshTrial;
+    bool meshResumeOpportunity = false;
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;

@@ -418,10 +418,11 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
+    meshResumeOpportunity = true;
     if (meshTrial.SessionExpired()) {
         if (automaticMeshTrial) {
-            automaticMeshTrial->reply->Publish("[ABL] Session ended; restoration not verified.");
-            logger->info("[Temporary] [ABL] stopped; reason=session ended; outstanding={}",
+            automaticMeshTrial->reply->Publish("[ABR] Session ended; restoration not verified.");
+            logger->info("[Temporary] [ABR] stopped; reason=session ended; outstanding={}",
                          meshTrial.Outstanding());
             automaticMeshTrial.reset();
         }
@@ -585,6 +586,10 @@ void ResolutionCoordinator::SubmitLive(TargetContext context, LiveRequest& reque
                         }
 
                         try {
+                            if (context == TargetContext::World) {
+                                coordinator->meshResumeOpportunity = true;
+                            }
+
                             coordinator->ReconcileIntent(context, *execution);
                         } catch (...) {
                             try {
