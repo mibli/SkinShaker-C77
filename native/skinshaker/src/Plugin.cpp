@@ -176,7 +176,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         RED4ext::CName component;
                         component.hash = command->component;
                         state.resolution.ProbeMeshResource(
-                            {.action = action, .component = component}, state.lifecycle,
+                            {.action = action, .component = component}, state.lifecycle, execution,
                             command->reply);
                     } else {
                         RED4ext::CName definition;
@@ -303,7 +303,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info("SkinShaker initialized, awaiting component validation; MR3 probe available.");
+        state->lifecycleLogger->info(
+            "SkinShaker initialized, awaiting component validation; MRI probe available.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

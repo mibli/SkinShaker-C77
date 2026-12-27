@@ -3,10 +3,6 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <chrono>
-#include <span>
-#include <string>
-#include <string_view>
 
 namespace SkinShaker {
 namespace {
@@ -49,86 +45,52 @@ const char* Label(MeshTrialStatus status)
     case MeshTrialStatus::InvocationUnconfirmed:
         return "submission unconfirmed; retain baseline; do not resubmit";
     case MeshTrialStatus::Cancelled:
-        return "session ended";
+        return "session or command cancelled";
+    case MeshTrialStatus::PlanRejected:
+        return "resource-only component batch not admitted";
     }
     return "unknown mesh trial result";
 }
 
-std::string DescribeName(RED4ext::CName name)
+void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
+                   IronFixer::MeshTrialAction action, const IronFixer::MeshTrialResult& result,
+                   bool retained, bool outstanding)
 {
-    const auto* label = name.ToString();
-    return fmt::format("{}({:016X})", label && *label ? label : "?", name.hash);
-}
-
-void LogParameter(spdlog::logger& logger, std::string_view role,
-                  const IronFixer::MeshRttiParameter& parameter)
-{
-    logger.info("[Temporary] [MR3] reflection {}; name={}; type={}; computed={}; inner={}; "
-                "kind={}; size={}; alignment={}; optional={}; out={}",
-                role, DescribeName(parameter.name), DescribeName(parameter.type),
-                DescribeName(parameter.computedType), DescribeName(parameter.innerType),
-                parameter.kind, parameter.size, parameter.alignment, parameter.optional,
-                parameter.out);
-}
-
-void LogMethod(spdlog::logger& logger, const IronFixer::MeshMethodObservation& method)
-{
-    logger.info("[Temporary] [MR3] reflection candidate; declaringClass={}; fullName={}; "
-                "static={}; native={}; params={}; decision={}",
-                DescribeName(method.declaringClass), DescribeName(method.fullName), method.isStatic,
-                method.isNative, method.parameters.size(), method.decision);
-    for (std::size_t index = 0; index < method.parameters.size(); ++index) {
-        LogParameter(logger, fmt::format("param[{}]", index), method.parameters[index]);
-    }
-
-    if (!method.fullName.IsNone()) {
-        LogParameter(logger, "return", method.result);
-    }
-}
-
-// Limit the diagnostic to one ordered list per resource; preserve the full counts.
-std::string DescribeBones(std::span<const RED4ext::CName> bones)
-{
-    constexpr std::size_t logLimit = 128;
-    std::string text = "[";
-    for (const auto name : bones.first(std::min(bones.size(), logLimit))) {
-        if (text.size() > 1) {
-            text += ", ";
+    const auto& adapter = result.adapter;
+    logger.info("[Temporary] [MRI] action={}; status={}; reason={}; weapon={}; original={}; "
+                "desired={}; adapterStatus={}; attempted={}; verifiedSteps={}; retained={}; "
+                "outstanding={}; nativeThread={}",
+                static_cast<unsigned>(action), static_cast<unsigned>(result.status),
+                Label(result.status), result.weapon.hash, result.original.hash, result.desired.hash,
+                adapter ? static_cast<int>(adapter->status) : -1, adapter ? adapter->attempted : 0,
+                adapter ? adapter->verifiedSteps.size() : 0, retained, outstanding,
+                GetCurrentThreadId());
+    if (adapter) {
+        for (const auto& step : adapter->verifiedSteps) {
+            logger.info("[Temporary] [MRI] adapter step verified; occurrence={}; property={}",
+                        step.occurrence, static_cast<unsigned>(step.property));
         }
-        text += DescribeName(name);
     }
 
-    if (bones.size() > logLimit) {
-        text += ", ...";
-    }
-    return text + "]";
-}
-
-void LogBones(spdlog::logger& logger, const IronFixer::MeshBoneObservation& bones)
-{
-    logger.info("[Temporary] [MR3] bone comparison; sameOrderedNames={}; donorCount={}; "
-                "originalCount={}; mismatchIsDiagnostic=true",
-                std::ranges::equal(bones.donor, bones.original), bones.donor.size(),
-                bones.original.size());
-    logger.info("[Temporary] [MR3] donor bones={}", DescribeBones(bones.donor));
-    logger.info("[Temporary] [MR3] original bones={}", DescribeBones(bones.original));
+    reply.Publish(fmt::format("[MRI] {}; original={}; desired={}; adapterStatus={}",
+                              Label(result.status), result.original.hash, result.desired.hash,
+                              adapter ? static_cast<int>(adapter->status) : -1));
 }
 
 } // namespace
 
 void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const LifecycleCoordinator& lifecycle,
+                                              ExecutionHost& host,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
-    using IronFixer::MeshTrialAction;
+    using namespace IronFixer;
+    meshOperation.reset();
     const auto session = lifecycle.SessionToken();
     if (!session || !lifecycle.SessionReady() || lifecycle.PreviewOpen() || intent ||
         !intentBatches.empty() || material->active) {
-        logger->info("[Temporary] [MR3] admission rejected; action={}; session={}; ready={}; "
-                     "previewOpen={}; intent={}; intentBatches={}; materialActive={}",
-                     input.action.hash, session.has_value(), lifecycle.SessionReady(),
-                     lifecycle.PreviewOpen(), intent.has_value(), intentBatches.size(),
-                     material->active.has_value());
+        logger->info("[Temporary] [MRI] admission rejected; action={}; ready={}; previewOpen={}",
+                     input.action.hash, lifecycle.SessionReady(), lifecycle.PreviewOpen());
         reply->Publish(
             "Mesh trial requires gameplay outside inventory and no other appearance batch.");
         return;
@@ -146,31 +108,96 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     } else if (input.action == RED4ext::CName("discard")) {
         step = MeshTrialAction::Discard;
     }
+
     if (!step || reply->Token().stop_requested()) {
-        logger->info("[Temporary] [MR3] command rejected; action={}; cancelled={}",
-                     input.action.hash, reply->Token().stop_requested());
         reply->Publish("Expected capture, apply, verify, restore or discard.");
         return;
     }
 
-    const auto start = std::chrono::steady_clock::now();
-    const auto result = meshTrial.Execute(
-        *step, input.component, *session, [this](const auto& bones) { LogBones(*logger, bones); },
-        [this](const auto& method) { LogMethod(*logger, method); });
-    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - start)
-                        .count();
-    logger->info("[Temporary] [MR3] action={}; status={}; reason={}; weapon={}; type={}; "
-                 "original={}; desired={}; declared={}; effective={}; effectiveAppearance={}; "
-                 "retained={}; outstanding={}; us={}",
-                 static_cast<unsigned>(*step), static_cast<unsigned>(result.status),
-                 Label(result.status), result.weapon.hash, result.componentType.hash,
-                 result.original.hash, result.desired.hash, result.declared.hash,
-                 result.effective.hash, result.effectiveAppearance.hash, meshTrial.Active(),
-                 meshTrial.Outstanding(), us);
-    reply->Publish(fmt::format("[MR3] {}; declared={}; effective={}; original={}; desired={}",
-                               Label(result.status), result.declared.hash, result.effective.hash,
-                               result.original.hash, result.desired.hash));
+    if (*step != MeshTrialAction::Apply) {
+        const auto result = meshTrial.Execute(*step, input.component, *session);
+        PublishResult(*logger, *reply, *step, result, meshTrial.Active(), meshTrial.Outstanding());
+        return;
+    }
+
+    auto preparation = meshTrial.PrepareApply(input.component, *session);
+    if (const auto* failure = std::get_if<MeshTrialResult>(&preparation)) {
+        PublishResult(*logger, *reply, *step, *failure, meshTrial.Active(),
+                      meshTrial.Outstanding());
+        return;
+    }
+
+    const auto relevance = reply->Token();
+    meshOperation = host.Submit(
+        reconciliationPipeline, std::get<AppearanceReconciliationRecipe>(std::move(preparation)),
+        {},
+        [coordinator = this, post = native, sink = logger, reply, relevance,
+         session = *session](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
+            try {
+                if (relevance.stop_requested() || session.stop_requested()) {
+                    return;
+                }
+
+                const auto* resolved = std::get_if<ResolvedAppearanceReconciliation>(&outcome);
+                if (!resolved) {
+                    reply->Publish("[MRI] reconciliation pipeline failed; no write.");
+                    return;
+                }
+
+                const auto& groups = resolved->comparison.comparisons;
+                const auto resourcePairs =
+                    groups.empty() ? 0
+                                   : std::ranges::count(groups.front().pairs,
+                                                        ComponentDifference::MeshResourceOnly,
+                                                        &ComponentCorrespondence::difference);
+                auto plan = PlanComponentBatch(*resolved);
+                auto* batch = std::get_if<ComponentBatch>(&plan);
+                if (!batch) {
+                    sink->info("[Temporary] [MRI] plan rejected; resourcePairs={}; status={}",
+                               resourcePairs,
+                               static_cast<unsigned>(std::get<ComponentPlanStatus>(plan)));
+                    reply->Publish("[MRI] component batch not admitted; no write.");
+                    return;
+                }
+
+                sink->info(
+                    "[Temporary] [MRI] worker plan; resourcePairs={}; changes={}; workerThread={}",
+                    resourcePairs, batch->changes.size(), GetCurrentThreadId());
+                if (!post([coordinator, batch = std::move(*batch), sink, reply, relevance,
+                           session](NativeAccess access) mutable noexcept {
+                        try {
+                            if (access != NativeAccess::Available || relevance.stop_requested() ||
+                                session.stop_requested()) {
+                                return;
+                            }
+
+                            const auto result = coordinator->meshTrial.ApplyPrepared(
+                                std::move(batch), session, relevance);
+                            PublishResult(*sink, *reply, MeshTrialAction::Apply, result,
+                                          coordinator->meshTrial.Active(),
+                                          coordinator->meshTrial.Outstanding());
+                        } catch (...) {
+                            try {
+                                reply->Publish(
+                                    "[MRI] native delivery failed; inspect log before retry.");
+                            } catch (...) {
+                                return;
+                            }
+                        }
+                    })) {
+                    reply->Publish("[MRI] native admission rejected; no write.");
+                }
+            } catch (...) {
+                try {
+                    sink->error("[Temporary] [MRI] reconciliation delivery failed.");
+                } catch (...) {
+                    return;
+                }
+            }
+        });
+    if (!meshOperation) {
+        reply->Publish("[MRI] execution host rejected reconciliation; no write.");
+    }
 }
 
 } // namespace SkinShaker

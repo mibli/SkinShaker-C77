@@ -490,6 +490,8 @@ const char* StatusName(Status status)
         return "verification-failed";
     case Status::UnexpectedException:
         return "unexpected-exception";
+    case Status::Pending:
+        return "pending";
     }
 
     return "unknown";

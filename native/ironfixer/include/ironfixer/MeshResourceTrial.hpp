@@ -1,15 +1,13 @@
 #pragma once
 
-#include <ironfixer/LiveAssemblyDiscovery.hpp>
+#include <ironfixer/AppearanceReconciliation.hpp>
+#include <ironfixer/ComponentApplication.hpp>
 
-#include <functional>
 #include <memory>
-#include <vector>
 
 namespace IronFixer {
 
-// [Temporary] Explicit, world-only trial. ChangeResource submits Codeware-owned jobs, not
-// a synchronous renderer transaction. A later user-triggered observation is not a job fence.
+// [Temporary] Explicit, world-only consumer of the resource-capable reconciliation adapter.
 enum class MeshTrialAction : std::uint8_t { Capture, Apply, Verify, Restore, Discard };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -28,73 +26,44 @@ enum class MeshTrialStatus : std::uint8_t {
     ObservationChanged,
     EffectiveResourceNotObserved,
     InvocationUnconfirmed,
-    Cancelled
+    Cancelled,
+    PlanRejected
 };
-
-/** [Temporary] Ordered, copied bone names of the exact resources before replacement. */
-struct MeshBoneObservation {
-    std::vector<RED4ext::CName> donor;
-    std::vector<RED4ext::CName> original;
-};
-
-using MeshBoneObserver = std::function<void(const MeshBoneObservation&)>;
-
-/** [Temporary] Copied signature metadata; no live RTTI pointers cross the boundary. */
-struct MeshRttiParameter {
-    RED4ext::CName name{};
-    RED4ext::CName type{};
-    RED4ext::CName computedType{};
-    RED4ext::CName innerType{};
-    std::uint32_t size = 0;
-    std::uint32_t alignment = 0;
-    int kind = -1;
-    bool optional = false;
-    bool out = false;
-};
-
-/** [Temporary] One candidate at the nearest declaring class, with its validation outcome. */
-struct MeshMethodObservation {
-    RED4ext::CName declaringClass{};
-    RED4ext::CName fullName{};
-    bool isStatic = false;
-    bool isNative = false;
-    std::vector<MeshRttiParameter> parameters{};
-    MeshRttiParameter result{};
-    const char* decision = "method missing";
-};
-
-using MeshMethodObserver = std::function<void(const MeshMethodObservation&)>;
 
 struct MeshTrialResult {
     MeshTrialStatus status;
     RED4ext::ent::EntityID weapon{};
     RED4ext::ResourcePath original{};
     RED4ext::ResourcePath desired{};
-    RED4ext::ResourcePath declared{};
-    RED4ext::ResourcePath effective{};
-    RED4ext::CName effectiveAppearance{};
-    RED4ext::CName componentType{};
+    std::optional<ComponentWriteResult> adapter{};
 };
 
-/** [Temporary] Native-only ownership of one observed donor mesh and one target baseline.
- * No polling, spawning, direct resource-field writes, retained entity strong references
- * or asynchronous plugin callbacks. Only explicit commands can mutate the exact drawn world
- * assembly.
+using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
+
+/** [Temporary] Holds a typed observed donor and exact batch only on the native context.
+ * The caller explicitly selects target and donor names. Only the mesh path is projected
+ * onto the target name; no inferred donor correspondence or engine method invocation here.
  */
 class MeshResourceTrial {
   public:
     MeshResourceTrial() noexcept;
     ~MeshResourceTrial();
 
-    /** [VerifiedEngineContext] Capture/replace/observe/restore the selected exact component.
-     * Capture and Apply require explicit component names; Verify and Restore reuse the baseline.
-     * Observers receive synchronous, copied diagnostics before a resource change.
-     * They are never retained. The session token, not command relevance, owns retained backing.
-     */
+    /** [VerifiedEngineContext] Capture, verify, restore, or discard the trial. */
     [[nodiscard]] MeshTrialResult Execute(MeshTrialAction action, RED4ext::CName component,
-                                          const LifecycleToken& session,
-                                          const MeshBoneObserver& observeBones,
-                                          const MeshMethodObserver& observeMethod);
+                                          const LifecycleToken& session);
+
+    /** [VerifiedEngineContext] Validate donor and target, copy an opt-in resource-only
+     * reconciliation recipe for the worker. Does not mutate or retain a target entity.
+     */
+    [[nodiscard]] MeshTrialPreparation PrepareApply(RED4ext::CName component,
+                                                    const LifecycleToken& session);
+
+    /** [VerifiedEngineContext] Accept only the explicit prepared resource batch and
+     * hand it to the common adapter. Retain the recipe before any attempted write.
+     */
+    [[nodiscard]] MeshTrialResult ApplyPrepared(ComponentBatch batch, const LifecycleToken& session,
+                                                const LifecycleToken& relevance);
 
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] bool Outstanding() const noexcept;

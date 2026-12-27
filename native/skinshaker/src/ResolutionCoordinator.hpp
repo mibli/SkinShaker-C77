@@ -96,7 +96,7 @@ class ResolutionCoordinator {
     };
 
     void ProbeMeshResource(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
-                           const std::shared_ptr<AppearanceQueryReply>& reply);
+                           ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
@@ -267,6 +267,7 @@ class ResolutionCoordinator {
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
     IronFixer::MeshResourceTrial meshTrial;
+    std::optional<IronFixer::OperationHandle> meshOperation;
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;

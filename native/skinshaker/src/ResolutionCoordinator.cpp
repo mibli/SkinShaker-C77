@@ -419,6 +419,7 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     if (meshTrial.SessionExpired()) {
+        meshOperation.reset();
         const bool outstanding = meshTrial.Outstanding();
         meshTrial.Close(true);
         logger->info("Mesh trial session ended; restorationUnverified={}", outstanding);
@@ -681,6 +682,7 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    meshOperation.reset();
     const bool meshOutstanding = meshTrial.Outstanding();
     meshTrial.Close(nativeAccess);
     // Do not decrement SDK weak references once the verified engine context is unavailable.

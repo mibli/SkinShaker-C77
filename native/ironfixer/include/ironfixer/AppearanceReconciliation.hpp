@@ -19,6 +19,8 @@ struct AppearanceGroupTarget {
     AppearanceDefinitionKey current;
     AppearanceDefinitionKey desired;
     std::optional<std::vector<ComponentDescriptor>> components;
+    // Explicit, experimental same-name resource substitution; never inferred from unmatched names.
+    bool allowMeshResourceReplacement = false;
 };
 
 /** Read-only reconciliation result tied to the exact input observation and target list.
@@ -35,12 +37,13 @@ struct AppearanceReconciliation {
 
 /** [WorkerThread] Compare owned live and requested descriptor values, without engine access.
  * Only unique type/name/mesh-path candidates in an explicitly selected same-provider group
- * are paired. Repeated candidates are never assigned by order, CRUID or first match.
- * Placement and bindings must agree to classify mesh appearance, chunk mask or
- * enabled-state difference. Other differences and unmatched/ambiguous occurrences are evidence,
- * not executable operations. Missing desired descriptors yield deduplicated exact keys for
- * an optional later resolution step; this function never requests native resources.
- * Keep the input model and targets unchanged while using the result's indices.
+ * are paired, unless the caller explicitly admits same-name resource replacement. Repeated
+ * candidates are never assigned by order, CRUID or first match. Placement and bindings must agree
+ * to classify mesh appearance, chunk mask or enabled-state difference. Other differences and
+ * unmatched/ambiguous occurrences are evidence, not executable operations. Missing desired
+ * descriptors yield deduplicated exact keys for an optional later resolution step; this function
+ * never requests native resources. Keep the input model and targets unchanged while using the
+ * result's indices.
  */
 [[nodiscard]] AppearanceReconciliation
 ReconcileAppearance(const ResolvedLiveAppearance& current,

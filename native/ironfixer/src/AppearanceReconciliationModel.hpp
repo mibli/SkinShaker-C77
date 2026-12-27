@@ -17,7 +17,7 @@ inline bool IsExact(const auto& key)
            static_cast<std::uint64_t>(key.definition) != 0;
 }
 
-inline bool IsCandidate(const auto& left, const auto& right)
+inline bool IsCandidate(const auto& left, const auto& right, bool allowResourceReplacement)
 {
     if (static_cast<std::uint64_t>(left.type) == 0 || static_cast<std::uint64_t>(left.name) == 0 ||
         left.type != right.type || left.name != right.name ||
@@ -26,12 +26,14 @@ inline bool IsCandidate(const auto& left, const auto& right)
     }
 
     return !left.mesh || (static_cast<std::uint64_t>(left.mesh->mesh) != 0 &&
-                          left.mesh->mesh == right.mesh->mesh);
+                          static_cast<std::uint64_t>(right.mesh->mesh) != 0 &&
+                          (allowResourceReplacement || left.mesh->mesh == right.mesh->mesh));
 }
 
 inline ComponentDifference CompareValues(const auto& left, const auto& right)
 {
-    // Candidate pairing already established type, name and mesh presence/path. The exact
+    // Candidate pairing established type, name and mesh presence. Resource differences
+    // are possible only with explicit opt-in. The exact
     // requested group keys represent provenance, not a field to rewrite in live components.
     if (left.placement != right.placement || left.skinning != right.skinning ||
         left.mesh.has_value() != right.mesh.has_value()) {
@@ -42,6 +44,12 @@ inline ComponentDifference CompareValues(const auto& left, const auto& right)
     const bool mask = left.mesh && right.mesh && left.mesh->chunkMask != right.mesh->chunkMask;
     const bool appearance =
         left.mesh && right.mesh && left.mesh->appearance != right.mesh->appearance;
+    if (left.mesh && right.mesh && left.mesh->mesh != right.mesh->mesh) {
+        return !enabled && left.enabled && !mask && !appearance
+                   ? ComponentDifference::MeshResourceOnly
+                   : ComponentDifference::OtherFields;
+    }
+
     if (static_cast<int>(enabled) + static_cast<int>(mask) + static_cast<int>(appearance) > 1) {
         return ComponentDifference::CombinedVisualFields;
     }
@@ -77,7 +85,7 @@ inline bool ValidGroup(const auto& components, const auto& group)
 }
 
 inline void CompareOccurrences(const auto& components, const auto& group, const auto& desired,
-                               AppearanceGroupComparison& comparison)
+                               AppearanceGroupComparison& comparison, bool allowResourceReplacement)
 {
     std::vector<std::size_t> currentCounts(group.componentIndices.size(), 0);
     std::vector<std::size_t> desiredCounts(desired.size(), 0);
@@ -89,7 +97,20 @@ inline void CompareOccurrences(const auto& components, const auto& group, const 
         const auto& descriptor = components[group.componentIndices[source]].descriptor;
 
         for (std::size_t target = 0; target < desired.size(); ++target) {
-            if (IsCandidate(descriptor, desired[target])) {
+            const auto& candidate = desired[target];
+            const bool exact = IsCandidate(descriptor, candidate, false);
+            const bool resourceCandidate =
+                allowResourceReplacement && !exact && descriptor.mesh && candidate.mesh &&
+                IsCandidate(descriptor, candidate, true) &&
+                std::ranges::count_if(group.componentIndices,
+                                      [&](auto index) {
+                                          return IsCandidate(components[index].descriptor,
+                                                             candidate, true);
+                                      }) == 1 &&
+                std::ranges::count_if(desired, [&](const auto& entry) {
+                    return IsCandidate(descriptor, entry, true);
+                }) == 1;
+            if (exact || resourceCandidate) {
                 ++currentCounts[source];
                 ++desiredCounts[target];
                 candidates[source] = target;
@@ -175,7 +196,8 @@ inline AppearanceGroupComparison CompareGroup(const auto& components, const auto
     }
 
     comparison.status = ReconciliationGroupStatus::Compared;
-    CompareOccurrences(components, *group, *target.components, comparison);
+    CompareOccurrences(components, *group, *target.components, comparison,
+                       target.allowMeshResourceReplacement);
 
     return comparison;
 }

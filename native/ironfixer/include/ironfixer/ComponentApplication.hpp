@@ -30,7 +30,7 @@ struct ComponentCallFinding {
  * occurrence may be changed in appearance, mask, enabled order. Initial enabled=false is not
  * admitted: re-enabling is restricted to restoring a previously enabled mesh.
  */
-using ComponentValue = std::variant<RED4ext::CName, std::uint64_t, bool>;
+using ComponentValue = std::variant<RED4ext::CName, std::uint64_t, bool, RED4ext::ResourcePath>;
 
 struct ComponentChange {
     std::size_t occurrence;
@@ -53,7 +53,8 @@ struct AssemblyLifetimeAccess;
 
 /** Native-only weak witness of the exact item object captured before component mutation.
  * Does not keep the entity alive. Never send it to the worker or use it as a slot lookup.
- * Move-only; release on the verified engine context, before that context closes.
+ * Resource-only batches additionally retain the exact component weak witness and original/
+ * observed desired mesh handles. Move-only; release on the verified engine context.
  */
 class AssemblyLifetime {
   public:
@@ -66,7 +67,8 @@ class AssemblyLifetime {
     [[nodiscard]] AssemblyLifetimeStatus Status() const noexcept;
 
     /** [ContextClosing] Emergency process-exit fallback when native release is unavailable.
-     * Abandon only the weak backing, without engine calls. Returns whether backing was retained.
+     * Abandon native backing, including any resource handles, without engine calls. Returns whether
+     * backing was retained.
      */
     bool Abandon() noexcept;
 
@@ -85,7 +87,8 @@ using ComponentPlan = std::variant<ComponentBatch, ComponentPlanStatus>;
  * unambiguous pairing and only equal or supported visual property differences; reject missing,
  * structural or unsupported repeated occurrences. An optional second preview-only comparison is
  * peer evidence: match each repeated occurrence independently and require agreement with the
- * selected group. Never apply unrelated witness differences or request resources here.
+ * selected group. Explicit opt-in permits one world resource-only change, not mixed batches.
+ * Never apply unrelated witness differences or request resources here.
  */
 [[nodiscard]] ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                                bool previewPeerEvidence = false);
@@ -99,10 +102,11 @@ enum class ComponentWriteStatus : std::uint8_t {
     RefreshUnavailable,
     RefreshFailed,
     VerificationFailed,
-    UnexpectedException
+    UnexpectedException,
+    Pending
 };
 
-enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled };
+enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled, MeshResource };
 
 struct VerifiedComponentChange {
     std::size_t occurrence;
@@ -121,8 +125,10 @@ struct ComponentWriteResult {
  * entire baseline and every affected occurrence/method before changing any field. Use
  * runtime-checked LoadAppearance(Bool)->Bool, RefreshAppearance()->Bool or Toggle(Bool)->Void.
  * Apply appearance, then mask, then enabled changes; restore in reverse. Verify copied
- * descriptors after each write. No record/resource/layout edits. Caller retains batch
- * before invoking and must attempt guarded restoration even on failure after an attempted write.
+ * descriptors after each write. No record/layout edits. A single explicitly planned world
+ * resource change instead submits ChangeResource(wait=false), returns Pending, and requires a
+ * lifetime witness. Caller retains batch before invoking and must retain it after attempted
+ * writes. Do not submit restoration of a pending resource change before applied verification.
  * This is not atomic. An optional lifetime witness binds before mutation; a previously bound
  * witness must match the reacquired item.
  */
@@ -132,10 +138,10 @@ struct ComponentWriteResult {
 
 /** [VerifiedEngineContext] Restore only the same exact attached assembly, accepting
  * original or requested values for each selected property, with all other captured fields equal.
- * Does not act on a replacement, a detached component, or an unexpected third value. No strong
- * engine handles retained between calls; a failed restore is explicit and must not be interpreted
- * as successful cleanup. A supplied weak witness must match the reacquired object. Repeated
- * invocation on an already restored assembly is safe.
+ * Does not act on a replacement, detached component or unexpected third value. Resource-only
+ * batches reuse retained resource handles and return Pending after submission; a failed restore
+ * is explicit and must not be interpreted as successful cleanup. A supplied weak witness must match
+ * the reacquired object. Repeated invocation on an already restored assembly is safe.
  */
 [[nodiscard]] ComponentWriteResult
 RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
@@ -143,7 +149,8 @@ RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
 
 /** [VerifiedEngineContext] Read-only verification after renderer time has elapsed.
  * Compare exact identity, order, provenance, all copied fields and requested component values
- * (or original values if restored). No renderer-readiness guarantee.
+ * (or original values if restored). Resource verification also checks effective mesh/appearance
+ * handles and advances the retained resource phase. No renderer-readiness or job-fence guarantee.
  */
 [[nodiscard]] ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool restored,
                                                         const LifecycleToken& token,

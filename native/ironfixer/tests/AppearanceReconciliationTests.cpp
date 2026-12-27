@@ -36,6 +36,7 @@ struct Target {
     Key current;
     Key desired;
     std::optional<std::vector<Descriptor>> components;
+    bool allowMeshResourceReplacement = false;
 };
 
 Descriptor MakeComponent(Key key, std::uint64_t name)
