@@ -748,8 +748,23 @@ ComponentBatch EarlyRestorationStage(MeshResourceMutation& mutation,
     return stage;
 }
 
+// The return fallback is authorized only by a retained, validated appearance change
+// on this occurrence, never by an arbitrary live declaration.
+std::optional<RED4ext::CName> DeferredAppearance(const MeshResourceMutation& mutation,
+                                                 std::size_t occurrence)
+{
+    const auto entry =
+        std::ranges::find(mutation.deferredRestoration, occurrence, &ComponentChange::occurrence);
+    if (entry == mutation.deferredRestoration.end()) {
+        return {};
+    }
+
+    return std::get<RED4ext::CName>(entry->desired);
+}
+
 bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& live,
                        const LiveAssemblySnapshot& expected, bool desired,
+                       std::optional<RED4ext::CName> returningAppearance = {},
                        bool allowDisabledRecovery = false)
 {
     const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
@@ -765,8 +780,9 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
         return false;
     }
 
-    // MGB3: a missing retained request may resolve to a valid appearance on the new
-    // mesh. Do not treat an explicit new appearance selection as a fallback request.
+    // MGB3/AAC: a missing retained name may resolve to a valid catalogue handle
+    // on either resource transition. An explicit selection on its intended mesh
+    // and the fully restored baseline still require their exact effective name.
     const auto appearanceMatches = [&] {
         if (!component.appearanceHandle) {
             return false;
@@ -780,7 +796,10 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
                     component.appearanceHandle.GetPtr() == witness.originalAppearance.GetPtr());
         }
 
-        return desired && declared == witness.originalDeclaredAppearance && component.meshHandle &&
+        const bool applying = desired && declared == witness.originalDeclaredAppearance;
+        const bool returning = !desired && returningAppearance == declared &&
+                               declared != witness.originalDeclaredAppearance;
+        return (applying || returning) && component.meshHandle &&
                !Detail::CatalogueContainsAppearance(*component.meshHandle, declared) &&
                Detail::EffectiveAppearanceInCatalogue(component);
     };
@@ -799,11 +818,15 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
 
 bool EffectiveResources(const MeshResourceMutation& mutation, NativeLiveAssembly& live,
                         const LiveAssemblySnapshot& expected, std::size_t prefix,
-                        std::optional<std::size_t> skip = {}, bool allowDisabledRecovery = false)
+                        std::optional<std::size_t> skip = {}, bool allowDisabledRecovery = false,
+                        bool returnIntermediate = false)
 {
     for (std::size_t index = 0; index < mutation.resources.size(); ++index) {
-        if (index != skip && !EffectiveResource(mutation.resources[index], live, expected,
-                                                index < prefix, allowDisabledRecovery)) {
+        const auto& witness = mutation.resources[index];
+        const auto returningAppearance =
+            returnIntermediate ? DeferredAppearance(mutation, witness.occurrence) : std::nullopt;
+        if (index != skip && !EffectiveResource(witness, live, expected, index < prefix,
+                                                returningAppearance, allowDisabledRecovery)) {
             return false;
         }
     }
@@ -1029,14 +1052,14 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             }
 
             const auto early = EarlyRestorationStage(*retained, live.snapshot);
-            // The currently declared shared appearance must be supported by the return
-            // mesh. Do not start a resource restoration that cannot be observed exactly.
+            // The original name must still be supported by its own mesh for the
+            // terminal explicit restoration. The retained donor name may be absent.
             for (const auto& entry : retained->deferredRestoration) {
                 const auto witness = std::ranges::find(retained->resources, entry.occurrence,
                                                        &MeshResourceWitness::occurrence);
                 if (witness == retained->resources.end() || !witness->original ||
                     !Detail::CatalogueContainsAppearance(*witness->original,
-                                                         std::get<RED4ext::CName>(entry.desired))) {
+                                                         witness->originalDeclaredAppearance)) {
                     result.status = Status::RefreshUnavailable;
                     return result;
                 }
@@ -1084,13 +1107,16 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             // occurrence and descriptor must remain exactly as planned.
             const bool observed = SameResourceObservation(expected, live.snapshot);
             if ((!observed && !SameResourceObservation(before, live.snapshot)) ||
-                !EffectiveResources(*retained, live, expected, prefix, pending)) {
+                !EffectiveResources(*retained, live, expected, prefix, pending, false, restoring)) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
 
             auto& witness = retained->resources[pending];
-            if (!observed || !EffectiveResource(witness, live, expected, !restoring)) {
+            const auto returningAppearance =
+                restoring ? DeferredAppearance(*retained, witness.occurrence) : std::nullopt;
+            if (!observed ||
+                !EffectiveResource(witness, live, expected, !restoring, returningAppearance)) {
                 result.status = Status::Pending;
                 return result;
             }
@@ -1123,9 +1149,9 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 return result;
             }
 
-            // The explicit new appearance must exist on both meshes, but the original
-            // appearance need not exist on the donor. On restore, keep the shared name
-            // until the original resource and its catalogue handle are observed.
+            // Each explicit name must exist on its own mesh. Cross-catalogue
+            // membership is not required: AAC observes native fallback while the
+            // donor-only declared name survives the return-resource transition.
             for (const auto& entry : descriptors.changes) {
                 const auto* appearance = std::get_if<RED4ext::CName>(&entry.desired);
                 if (!appearance || !IsResourceAppearance(batch, entry)) {
@@ -1139,7 +1165,8 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                     witness == retained->resources.end() || !witness->original ||
                     !Detail::CatalogueContainsAppearance(*access->component->meshHandle,
                                                          *appearance) ||
-                    !Detail::CatalogueContainsAppearance(*witness->original, *appearance)) {
+                    !Detail::CatalogueContainsAppearance(*witness->original,
+                                                         witness->originalDeclaredAppearance)) {
                     MarkPhase(*retained, result, Phase::DescriptorFailure);
                     result.status = Status::RefreshUnavailable;
                     return result;
@@ -1177,7 +1204,7 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
         case Phase::OriginalResourcesVerified: {
             const auto expected = ResourceSnapshot(*retained, 0, true);
             if (!SameResourceObservation(expected, live.snapshot) ||
-                !EffectiveResources(*retained, live, expected, 0)) {
+                !EffectiveResources(*retained, live, expected, 0, {}, false, true)) {
                 result.status = Status::ObservationChanged;
                 return result;
             }

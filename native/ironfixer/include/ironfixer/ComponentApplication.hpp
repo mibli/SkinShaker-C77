@@ -156,19 +156,21 @@ struct ComponentWriteResult {
  * Verify each effective resource before submitting the next; apply descriptors after all resources;
  * then verify the complete state in another invocation. Also observes pending restoration. Never
  * replay a submitted resource or an attempted descriptor stage. Explicit appearance changes on
- * replaced components require both names on the new mesh for descriptor-first restoration.
- * Retain backing on Pending or
- * failure.
+ * replaced components require the requested name on the new mesh and the original name on
+ * the original mesh. A missing retained declared name may resolve to a valid native fallback
+ * during either resource transition. Retain backing on Pending or failure.
  */
 [[nodiscard]] ComponentWriteResult AdvanceComponentBatch(const ComponentBatch& batch,
                                                          const LifecycleToken& token,
                                                          AssemblyLifetime& lifetime);
 
 /** [VerifiedEngineContext] Restore only the same exact attached assembly. Synchronous batches
- * restore in reverse order. Resource batches restore descriptors first, then submit original
- * resources in reverse order, one pending submission at a time; AdvanceComponentBatch verifies
- * completion. No restore is submitted while initial resource application is pending. A failed stage
- * is not retirement.
+ * restore in reverse order. Resource batches restore masks, enabled state and unrelated
+ * appearances first, then submit original resources in reverse order, one pending submission
+ * at a time. AdvanceComponentBatch verifies original resources (including a native fallback
+ * for a retained donor-only name) before restoring deferred original appearance names.
+ * No restore is submitted while initial resource application is pending. A failed stage is
+ * not retirement.
  */
 [[nodiscard]] ComponentWriteResult
 RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
