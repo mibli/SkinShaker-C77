@@ -321,14 +321,12 @@ struct MeshResourceTrial::Backing {
     LiveAssemblyIdentity donorIdentity;
     RED4ext::ResourcePath donorTemplate;
     std::vector<TrialDonor> donors;
-    std::optional<ComponentBatch> batch;
+    std::optional<ResourceBatchExecution> execution;
     std::optional<CompatibleMeshBridge> bridge;
     bool resourceFirst = false;
     bool asymmetric = false;
     bool multiResource = false;
     bool fallback = false;
-    AssemblyLifetime lifetime;
-    bool restoring = false;
 };
 
 MeshResourceTrial::MeshResourceTrial() noexcept = default;
@@ -341,12 +339,30 @@ bool MeshResourceTrial::Active() const noexcept
 
 bool MeshResourceTrial::Outstanding() const noexcept
 {
-    return backing && (backing->batch.has_value() || backing->bridge.has_value());
+    return backing && (backing->execution.has_value() || backing->bridge.has_value());
 }
 
 bool MeshResourceTrial::MultiResource() const noexcept
 {
     return Outstanding() && backing->multiResource;
+}
+
+ComponentWriteResult MeshResourceTrial::CheckResume(const LifecycleToken& session) const
+{
+    if (!MultiResource()) {
+        return {WriteStatus::InvalidBatch, 0, 0, {}};
+    }
+
+    if (session.stop_requested() || session != backing->session) {
+        return {WriteStatus::Cancelled, 0, 0, {}};
+    }
+
+    const auto& execution = backing->execution;
+    if (execution.has_value()) {
+        return execution->Verify();
+    }
+
+    return {WriteStatus::InvalidBatch, 0, 0, {}};
 }
 
 bool MeshResourceTrial::SessionExpired() const noexcept
@@ -538,7 +554,8 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     }
 
     auto& trial = *backing;
-    const auto& batch = trial.batch.value();
+    auto& execution = trial.execution.value();
+    const auto& batch = execution.Batch();
     if (trial.fallback) {
         result.fallback.emplace();
     }
@@ -550,30 +567,24 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     result.desired = trial.donors.front().mesh->path;
 
     if (action == MeshTrialAction::Advance) {
-        result.adapter = AdvanceComponentBatch(batch, session, trial.lifetime);
+        result.adapter = execution.Advance();
     } else if (action == MeshTrialAction::Restore) {
-        result.adapter = RestoreComponentBatch(batch, session, &trial.lifetime);
+        result.adapter = execution.Restore();
     } else if (action == MeshTrialAction::Verify) {
-        result.adapter = VerifyComponentBatch(batch, trial.restoring, session, &trial.lifetime);
+        result.adapter = execution.Verify();
     } else {
         return result;
     }
 
     const auto& adapter = result.adapter.value();
-    if (adapter.phase == Phase::AwaitRestoreResource || adapter.phase == Phase::Restored ||
-        adapter.phase == Phase::OriginalResourcesVerified ||
-        adapter.phase == Phase::AwaitRestoredAppearanceVerification) {
-        trial.restoring = true;
-    }
-
     ReadTrialEvidence(batch, session, result);
     if (adapter.status == WriteStatus::Verified) {
-        if (trial.restoring && action == MeshTrialAction::Verify) {
+        if (execution.Restoring() && action == MeshTrialAction::Verify) {
             result.status = Status::RestoredObserved;
             Close(true);
         } else {
-            result.status =
-                trial.restoring ? Status::RestoredAwaitingFinalCheck : Status::AppliedObserved;
+            result.status = execution.Restoring() ? Status::RestoredAwaitingFinalCheck
+                                                  : Status::AppliedObserved;
         }
     } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Restore &&
                adapter.phase == Phase::AwaitRestoreResource && adapter.attempted != 0) {
@@ -1006,21 +1017,22 @@ MeshTrialResult MeshResourceTrial::BeginResourceAppearance(RED4ext::CName name,
 
     // Both directions exercise one immutable mixed batch; the adapter owns all
     // resource submissions, effective observations and deferred restoration.
-    backingState.batch.emplace(ComponentBatch{std::move(live->snapshot),
-                                              {{*index, donor.mesh->path}, {*index, donorName}}});
+    ComponentBatch recipe{std::move(live->snapshot),
+                          {{*index, donor.mesh->path}, {*index, donorName}}};
     if (changeMask) {
-        backingState.batch->changes.push_back({*index, ComponentValue{std::uint64_t{0}}});
+        recipe.changes.push_back({*index, ComponentValue{std::uint64_t{0}}});
     }
+
+    backingState.execution.emplace(std::move(recipe), session);
 
     backingState.resourceFirst = !asymmetric;
     backingState.asymmetric = asymmetric;
     backingState.fallback = true;
-    const auto& batch = *backingState.batch;
-    result.adapter = ApplyComponentBatch(batch, session, &backingState.lifetime);
+    const auto& batch = backingState.execution->Batch();
+    result.adapter = backingState.execution->Apply(session);
     ReadTrialEvidence(batch, session, result);
     if (result.adapter->attempted == 0) {
-        backingState.batch.reset();
-        backingState.lifetime = AssemblyLifetime{};
+        backingState.execution.reset();
         backingState.resourceFirst = false;
         backingState.asymmetric = false;
         backingState.fallback = false;
@@ -1108,13 +1120,12 @@ MeshTrialResult MeshResourceTrial::BeginMultiResource(RED4ext::CName name,
     }
 
     trial.multiResource = true;
-    trial.batch.emplace(ComponentBatch{std::move(live->snapshot), std::move(changes)});
-    const auto& batch = *trial.batch;
-    result.adapter = ApplyComponentBatch(batch, session, &trial.lifetime);
+    trial.execution.emplace(ComponentBatch{std::move(live->snapshot), std::move(changes)}, session);
+    const auto& batch = trial.execution->Batch();
+    result.adapter = trial.execution->Apply(session);
     ReadTrialEvidence(batch, session, result);
     if (result.adapter->attempted == 0) {
-        trial.batch.reset();
-        trial.lifetime = AssemblyLifetime{};
+        trial.execution.reset();
         trial.multiResource = false;
     }
 
@@ -1182,19 +1193,19 @@ MeshTrialResult MeshResourceTrial::BeginFallback(RED4ext::CName name, const Life
 
     // Explicit, single-component diagnostic recipe; all admission, submission,
     // lifetime, phase and restoration logic now belongs to the reusable adapter.
-    backingState.batch.emplace(
-        ComponentBatch{std::move(live->snapshot), {{*index, ComponentValue{donor.mesh->path}}}});
+    ComponentBatch recipe{std::move(live->snapshot), {{*index, ComponentValue{donor.mesh->path}}}};
     if (changeMask) {
-        backingState.batch->changes.push_back({*index, ComponentValue{std::uint64_t{0}}});
+        recipe.changes.push_back({*index, ComponentValue{std::uint64_t{0}}});
     }
 
+    backingState.execution.emplace(std::move(recipe), session);
+
     backingState.fallback = true;
-    const auto& batch = *backingState.batch;
-    result.adapter = ApplyComponentBatch(batch, session, &backingState.lifetime);
+    const auto& batch = backingState.execution->Batch();
+    result.adapter = backingState.execution->Apply(session);
     ReadTrialEvidence(batch, session, result);
     if (result.adapter->attempted == 0) {
-        backingState.batch.reset();
-        backingState.lifetime = AssemblyLifetime{};
+        backingState.execution.reset();
         backingState.fallback = false;
     }
 
@@ -1434,13 +1445,12 @@ MeshTrialResult MeshResourceTrial::ApplyPrepared(ComponentBatch batch,
 
     result.weapon = batch.baseline.identity.weapon;
     result.desired = trial.donors.front().mesh->path;
-    trial.batch.emplace(std::move(batch));
-    const auto& retained = trial.batch.value();
-    result.adapter = ApplyComponentBatch(retained, relevance, &trial.lifetime);
+    trial.execution.emplace(std::move(batch), session);
+    const auto& retained = trial.execution->Batch();
+    result.adapter = trial.execution->Apply(relevance);
     ReadTrialEvidence(retained, session, result);
     if (result.adapter.value().attempted == 0) {
-        trial.batch.reset();
-        trial.lifetime = AssemblyLifetime{};
+        trial.execution.reset();
         result.status = AdapterFailure(result.adapter.value().status);
         return result;
     }

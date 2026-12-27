@@ -1479,4 +1479,69 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
     return result;
 }
 
+ResourceBatchExecution::ResourceBatchExecution(ComponentBatch batch, LifecycleToken session)
+    : batch(std::move(batch)), session(std::move(session))
+{
+}
+
+ComponentWriteResult ResourceBatchExecution::Apply(const LifecycleToken& relevance)
+{
+    if (started || !HasResourceChange(batch)) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    if (session.stop_requested() || relevance.stop_requested()) {
+        return {Status::Cancelled, 0, 0, {}};
+    }
+
+    started = true;
+    auto result = ApplyComponentBatch(batch, relevance, &lifetime);
+    phase = result.phase;
+    return result;
+}
+
+ComponentWriteResult ResourceBatchExecution::Advance()
+{
+    if (!started) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    auto result = AdvanceComponentBatch(batch, session, lifetime);
+    if (result.phase != Phase::None) {
+        phase = result.phase;
+    }
+
+    return result;
+}
+
+ComponentWriteResult ResourceBatchExecution::Restore()
+{
+    if (!started) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    auto result = RestoreComponentBatch(batch, session, &lifetime);
+    if (result.phase != Phase::None) {
+        phase = result.phase;
+    }
+
+    return result;
+}
+
+bool ResourceBatchExecution::Restoring() const noexcept
+{
+    return phase == Phase::AwaitRestoreResource || phase == Phase::Restored ||
+           phase == Phase::OriginalResourcesVerified ||
+           phase == Phase::AwaitRestoredAppearanceVerification;
+}
+
+ComponentWriteResult ResourceBatchExecution::Verify() const
+{
+    if (!started) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    return VerifyComponentBatch(batch, Restoring(), session, &lifetime);
+}
+
 } // namespace IronFixer

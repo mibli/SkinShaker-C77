@@ -420,8 +420,8 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
 {
     if (meshTrial.SessionExpired()) {
         if (automaticMeshTrial) {
-            automaticMeshTrial->reply->Publish("[ABP] Session ended; restoration not verified.");
-            logger->info("[Temporary] [ABP] stopped; reason=session ended; outstanding={}",
+            automaticMeshTrial->reply->Publish("[ABL] Session ended; restoration not verified.");
+            logger->info("[Temporary] [ABL] stopped; reason=session ended; outstanding={}",
                          meshTrial.Outstanding());
             automaticMeshTrial.reset();
         }

@@ -208,6 +208,10 @@ class MeshResourceTrial {
 
     /** [VerifiedEngineContext] Whether an outstanding batch uses the MRB probe. */
     [[nodiscard]] bool MultiResource() const noexcept;
+
+    /** [VerifiedEngineContext] Read-only exact assembly check before resuming the MRB
+     * continuation. Does not advance or release backing, even if restoration is verified. */
+    [[nodiscard]] ComponentWriteResult CheckResume(const LifecycleToken& session) const;
     [[nodiscard]] bool SessionExpired() const noexcept;
 
     /** [SerializedContextOwner] Release the trial on the native context; otherwise abandon

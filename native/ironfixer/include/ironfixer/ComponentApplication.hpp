@@ -187,4 +187,58 @@ RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                                         const LifecycleToken& token,
                                                         const AssemblyLifetime* lifetime = nullptr);
 
+/** Session-owned asynchronous resource batch. Keeps the immutable recipe and exact
+ * native witnesses independently of a consumer command or target-demand token.
+ * The consumer schedules observations; no polling, callbacks or engine work occurs here
+ * except on explicit calls. Destroy on the verified engine context, or Abandon on exit.
+ */
+class ResourceBatchExecution {
+  public:
+    /** [VerifiedEngineContext] Own a prepared resource recipe and its session; no write. */
+    ResourceBatchExecution(ComponentBatch batch, LifecycleToken session);
+
+    /** [VerifiedEngineContext] Admit the initial application once. Relevance can cancel
+     * admission, but after a write the session owns continuation and restoration. */
+    [[nodiscard]] ComponentWriteResult Apply(const LifecycleToken& relevance);
+
+    /** [VerifiedEngineContext] Verify the pending stage and advance at most one stage. */
+    [[nodiscard]] ComponentWriteResult Advance();
+
+    /** [VerifiedEngineContext] Request restoration; the adapter rejects incompatible phases. */
+    [[nodiscard]] ComponentWriteResult Restore();
+
+    /** [VerifiedEngineContext] Read-only observation of the exact retained assembly.
+     * Pending is not terminal success; a subsequent Advance checks the full expected transition.
+     */
+    [[nodiscard]] ComponentWriteResult Verify() const;
+
+    /** [VerifiedEngineContext] Immutable original recipe, including baseline. */
+    [[nodiscard]] const ComponentBatch& Batch() const noexcept
+    {
+        return batch;
+    }
+
+    /** [VerifiedEngineContext] Last observed adapter phase. */
+    [[nodiscard]] ComponentBatchPhase Phase() const noexcept
+    {
+        return phase;
+    }
+
+    /** [VerifiedEngineContext] Whether restoration has been submitted. */
+    [[nodiscard]] bool Restoring() const noexcept;
+
+    /** [ContextClosing] Abandon native backing when engine release is unavailable. */
+    bool Abandon() noexcept
+    {
+        return lifetime.Abandon();
+    }
+
+  private:
+    ComponentBatch batch;
+    LifecycleToken session;
+    AssemblyLifetime lifetime;
+    ComponentBatchPhase phase = ComponentBatchPhase::None;
+    bool started = false;
+};
+
 } // namespace IronFixer

@@ -275,7 +275,10 @@ class ResolutionCoordinator {
     IronFixer::MeshResourceTrial meshTrial;
     std::optional<IronFixer::OperationHandle> meshOperation;
 
-    // [Temporary] Consumer-owned continuation; no native handles or background engine calls.
+    // Consumer scheduling and relevance; native recipe/lifetime belong to IronFixer.
+    // Diagnostic hold deliberately inhibits progression until an explicit resume request.
+    enum class BatchProgressState : std::uint8_t { Running, Held, Suspended };
+
     struct AutomaticMeshTrial {
         std::stop_token session;
         std::stop_token target;
@@ -286,6 +289,7 @@ class ResolutionCoordinator {
         bool finalCheck = false;
         std::size_t advances = 0;
         std::size_t mutations = 0;
+        BatchProgressState state = BatchProgressState::Running;
     };
 
     std::optional<AutomaticMeshTrial> automaticMeshTrial;
