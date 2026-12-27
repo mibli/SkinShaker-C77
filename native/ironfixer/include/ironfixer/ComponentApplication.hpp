@@ -120,7 +120,9 @@ enum class ComponentBatchPhase : std::uint8_t {
     Applied,
     DescriptorFailure,
     AwaitRestoreResource,
-    Restored
+    Restored,
+    OriginalResourcesVerified,
+    AwaitRestoredAppearanceVerification
 };
 
 enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled, MeshResource };

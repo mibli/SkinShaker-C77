@@ -33,6 +33,7 @@ struct MeshResourceMutation {
     ComponentBatch batch;
     std::vector<MeshResourceWitness> resources;
     std::vector<DescriptorWitness> descriptors;
+    std::vector<ComponentChange> deferredRestoration{};
     // Number of submitted apply resources (including the current pending one).
     // During restore, number of resources still to return after the pending one.
     std::size_t prefix = 0;
@@ -688,7 +689,8 @@ enum class ResourceAction : std::uint8_t { Apply, Advance, Restore, VerifyApplie
 
 // Intermediate snapshots are derived from the immutable baseline, never adopted
 // from live state. Resource application follows occurrence order; restoration reverses it.
-LiveAssemblySnapshot ResourceSnapshot(const MeshResourceMutation& mutation, std::size_t prefix)
+LiveAssemblySnapshot ResourceSnapshot(const MeshResourceMutation& mutation, std::size_t prefix,
+                                      bool restoring = false)
 {
     auto snapshot = mutation.batch.baseline;
     for (std::size_t index = 0; index < prefix; ++index) {
@@ -697,7 +699,19 @@ LiveAssemblySnapshot ResourceSnapshot(const MeshResourceMutation& mutation, std:
                  ComponentValue{witness.desiredPath});
     }
 
+    if (restoring) {
+        for (const auto& change : mutation.deferredRestoration) {
+            SetValue(snapshot.components[change.occurrence].descriptor, change.desired);
+        }
+    }
+
     return snapshot;
+}
+
+bool IsResourceAppearance(const ComponentBatch& batch, const ComponentChange& change)
+{
+    return std::holds_alternative<RED4ext::CName>(change.desired) &&
+           FindChange(batch, change.occurrence, ComponentValue{RED4ext::ResourcePath{}}.index());
 }
 
 ComponentBatch DescriptorStage(const MeshResourceMutation& mutation)
@@ -709,6 +723,28 @@ ComponentBatch DescriptorStage(const MeshResourceMutation& mutation)
         }
     }
 
+    return stage;
+}
+
+// Retain only already-applied, explicitly requested appearance changes. IsRestorable
+// has already checked that every observed value is either original or requested.
+ComponentBatch EarlyRestorationStage(MeshResourceMutation& mutation,
+                                     const LiveAssemblySnapshot& observed)
+{
+    mutation.deferredRestoration.clear();
+    ComponentBatch stage{mutation.batch.baseline, {}};
+    for (const auto& change : mutation.batch.changes) {
+        if (IsResourceAppearance(mutation.batch, change)) {
+            if (ReadValue(observed.components[change.occurrence].descriptor, change.desired) ==
+                change.desired) {
+                mutation.deferredRestoration.push_back(change);
+            }
+        } else if (!std::holds_alternative<RED4ext::ResourcePath>(change.desired)) {
+            stage.changes.push_back(change);
+        }
+    }
+
+    stage.baseline = ResourceSnapshot(mutation, mutation.resources.size(), true);
     return stage;
 }
 
@@ -737,9 +773,11 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
         }
 
         if (component.appearanceHandle->name == declared) {
-            return desired ||
-                   component.appearanceHandle.GetPtr() == witness.originalAppearance.GetPtr() ||
-                   Detail::EffectiveAppearanceInCatalogue(component);
+            // A matching name is insufficient after a resource change: the old
+            // appearance handle may still be attached (RFR).
+            return Detail::EffectiveAppearanceInCatalogue(component) ||
+                   (!desired && declared == witness.originalDeclaredAppearance &&
+                    component.appearanceHandle.GetPtr() == witness.originalAppearance.GetPtr());
         }
 
         return desired && declared == witness.originalDeclaredAppearance && component.meshHandle &&
@@ -965,7 +1003,9 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             }
 
             if (retained->phase == Phase::AwaitApplyResource ||
-                retained->phase == Phase::AwaitRestoreResource) {
+                retained->phase == Phase::AwaitRestoreResource ||
+                retained->phase == Phase::OriginalResourcesVerified ||
+                retained->phase == Phase::AwaitRestoredAppearanceVerification) {
                 result.status = Status::Pending;
                 return result;
             }
@@ -988,9 +1028,23 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 }
             }
 
-            if (!descriptors.changes.empty()) {
+            const auto early = EarlyRestorationStage(*retained, live.snapshot);
+            // The currently declared shared appearance must be supported by the return
+            // mesh. Do not start a resource restoration that cannot be observed exactly.
+            for (const auto& entry : retained->deferredRestoration) {
+                const auto witness = std::ranges::find(retained->resources, entry.occurrence,
+                                                       &MeshResourceWitness::occurrence);
+                if (witness == retained->resources.end() || !witness->original ||
+                    !Detail::CatalogueContainsAppearance(*witness->original,
+                                                         std::get<RED4ext::CName>(entry.desired))) {
+                    result.status = Status::RefreshUnavailable;
+                    return result;
+                }
+            }
+
+            if (!early.changes.empty()) {
                 MarkPhase(*retained, result, Phase::DescriptorFailure);
-                MergeStage(result, WriteBatch(descriptors, token, true, nullptr, lifetime));
+                MergeStage(result, WriteBatch(early, token, true, nullptr, lifetime));
                 if (result.status != Status::Verified) {
                     return result;
                 }
@@ -1003,8 +1057,8 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             auto& restoredLive = std::get<NativeLiveAssembly>(read);
             if (!Detail::AssemblyLifetimeAccess::Matches(lifetime, restoredLive.item) ||
                 !MatchesResourceWitness(lifetime, restoredLive) ||
-                !SameResourceObservation(descriptors.baseline, restoredLive.snapshot) ||
-                !EffectiveResources(*retained, restoredLive, descriptors.baseline, size)) {
+                !SameResourceObservation(early.baseline, restoredLive.snapshot) ||
+                !EffectiveResources(*retained, restoredLive, early.baseline, size)) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
@@ -1023,8 +1077,9 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             }
 
             const auto pending = restoring ? prefix : prefix - 1;
-            const auto expected = ResourceSnapshot(*retained, prefix);
-            const auto before = ResourceSnapshot(*retained, restoring ? prefix + 1 : prefix - 1);
+            const auto expected = ResourceSnapshot(*retained, prefix, restoring);
+            const auto before =
+                ResourceSnapshot(*retained, restoring ? prefix + 1 : prefix - 1, restoring);
             // The pending path can still be the original declared one, but every other
             // occurrence and descriptor must remain exactly as planned.
             const bool observed = SameResourceObservation(expected, live.snapshot);
@@ -1055,6 +1110,12 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 return result;
             }
 
+            if (restoring && !retained->deferredRestoration.empty()) {
+                MarkPhase(*retained, result, Phase::OriginalResourcesVerified);
+                result.status = Status::Pending;
+                return result;
+            }
+
             if (restoring || descriptors.changes.empty()) {
                 MarkPhase(*retained, result, restoring ? Phase::Restored : Phase::Applied);
                 result.verifiedSteps.clear();
@@ -1062,23 +1123,23 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 return result;
             }
 
-            // An explicit appearance change on a replaced mesh is reversible by the
-            // existing descriptor-first restore only when both names exist on it.
-            // If not, leave the resource-only state restorable; no descriptor writes.
+            // The explicit new appearance must exist on both meshes, but the original
+            // appearance need not exist on the donor. On restore, keep the shared name
+            // until the original resource and its catalogue handle are observed.
             for (const auto& entry : descriptors.changes) {
                 const auto* appearance = std::get_if<RED4ext::CName>(&entry.desired);
-                if (!appearance || !FindChange(batch, entry.occurrence,
-                                               ComponentValue{RED4ext::ResourcePath{}}.index())) {
+                if (!appearance || !IsResourceAppearance(batch, entry)) {
                     continue;
                 }
 
                 const auto access = Detail::ReadSkinnedComponent(live, entry.occurrence);
-                const auto& original = batch.baseline.components[entry.occurrence].descriptor;
-                if (!access || !access->component->meshHandle || !original.mesh ||
+                const auto witness = std::ranges::find(retained->resources, entry.occurrence,
+                                                       &MeshResourceWitness::occurrence);
+                if (!access || !access->component->meshHandle ||
+                    witness == retained->resources.end() || !witness->original ||
                     !Detail::CatalogueContainsAppearance(*access->component->meshHandle,
                                                          *appearance) ||
-                    !Detail::CatalogueContainsAppearance(*access->component->meshHandle,
-                                                         original.mesh->appearance)) {
+                    !Detail::CatalogueContainsAppearance(*witness->original, *appearance)) {
                     MarkPhase(*retained, result, Phase::DescriptorFailure);
                     result.status = Status::RefreshUnavailable;
                     return result;
@@ -1111,6 +1172,36 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             } else {
                 result.status = Status::VerificationFailed;
             }
+            return result;
+
+        case Phase::OriginalResourcesVerified: {
+            const auto expected = ResourceSnapshot(*retained, 0, true);
+            if (!SameResourceObservation(expected, live.snapshot) ||
+                !EffectiveResources(*retained, live, expected, 0)) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+
+            const ComponentBatch deferred{batch.baseline, retained->deferredRestoration};
+            // An attempted descriptor restoration is not replayed. A later advance is
+            // read-only, even if a refresh returned an uncertain result.
+            MarkPhase(*retained, result, Phase::AwaitRestoredAppearanceVerification);
+            MergeStage(result, WriteBatch(deferred, token, true, nullptr, lifetime));
+            if (result.status == Status::Verified) {
+                result.status = Status::Pending;
+            }
+
+            return result;
+        }
+
+        case Phase::AwaitRestoredAppearanceVerification:
+            if (!originalEffective) {
+                result.status = originalObserved ? Status::Pending : Status::VerificationFailed;
+                return result;
+            }
+
+            MarkPhase(*retained, result, Phase::Restored);
+            verified();
             return result;
 
         case Phase::Restored:
