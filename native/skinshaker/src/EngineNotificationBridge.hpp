@@ -12,6 +12,7 @@ namespace SkinShaker {
 enum class AppearanceCommandKind : std::uint8_t {
     Query,
     Select,
+    PlanResources,
     Apply,
     Restore,
     SetIntent,

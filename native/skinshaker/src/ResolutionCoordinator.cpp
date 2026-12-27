@@ -3,6 +3,7 @@
 #include <spdlog/logger.h>
 
 #include <algorithm>
+#include <array>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -118,6 +119,87 @@ std::string DisplayName(RED4ext::CName name)
 {
     const auto* text = name.ToString();
     return text && *text ? std::string(text) : std::to_string(name.hash);
+}
+
+// [Temporary, VerifiedEngineContext] CName text resolution stays on the native context.
+void LogAuthoredDescriptor(spdlog::logger& sink, std::uint64_t request, const char* role,
+                           std::size_t index, const ComponentDescriptor& descriptor)
+{
+    sink.info("[Temporary] [ARR] descriptor; request={}; role={}; index={}; name={}; "
+              "nameHash={}; type={}; provider={}; definition={}; mesh={}; resource={}; "
+              "appearance={}; mask={}; enabled={}; parent={}; skinning={}",
+              request, role, index, DisplayName(descriptor.name), descriptor.name.hash,
+              DisplayName(descriptor.type), descriptor.appearancePath.hash,
+              DisplayName(descriptor.appearanceName), descriptor.mesh.has_value(),
+              descriptor.mesh ? descriptor.mesh->mesh.hash : 0,
+              descriptor.mesh ? DisplayName(descriptor.mesh->appearance) : "n/a",
+              descriptor.mesh ? std::to_string(descriptor.mesh->chunkMask) : "n/a",
+              descriptor.enabled,
+              descriptor.placement && descriptor.placement->parent
+                  ? DisplayName(descriptor.placement->parent->name)
+                  : "n/a",
+              descriptor.skinning ? DisplayName(descriptor.skinning->name) : "n/a");
+}
+
+void LogAuthoredComparison(spdlog::logger& sink, std::uint64_t request,
+                           const ResolvedAppearanceReconciliation& result)
+{
+    const auto& current = result.observation->assembly.components;
+    for (std::size_t index = 0; index < result.targets.size(); ++index) {
+        const auto& target = result.targets[index];
+        const auto& group = result.comparison.comparisons[index];
+        sink.info("[Temporary] [ARR] group; request={}; provider={}; current={}; desired={}; "
+                  "status={}; authoredCount={}",
+                  request, target.current.provider.hash, DisplayName(target.current.definition),
+                  DisplayName(target.desired.definition), static_cast<unsigned>(group.status),
+                  target.components ? target.components->size() : 0);
+        if (!target.components) {
+            continue;
+        }
+
+        const auto& desired = *target.components;
+        for (const auto& pair : group.pairs) {
+            sink.info("[Temporary] [ARR] pair; request={}; current={}; desired={}; difference={}; "
+                      "placementEqual={}; skinningEqual={}",
+                      request, pair.currentIndex, pair.desiredIndex,
+                      static_cast<unsigned>(pair.difference),
+                      current[pair.currentIndex].descriptor.placement ==
+                          desired[pair.desiredIndex].placement,
+                      current[pair.currentIndex].descriptor.skinning ==
+                          desired[pair.desiredIndex].skinning);
+            LogAuthoredDescriptor(sink, request, "paired-current", pair.currentIndex,
+                                  current[pair.currentIndex].descriptor);
+            LogAuthoredDescriptor(sink, request, "paired-desired", pair.desiredIndex,
+                                  desired[pair.desiredIndex]);
+        }
+
+        for (auto ordinal : group.unmatchedCurrent) {
+            LogAuthoredDescriptor(sink, request, "unmatched-current", ordinal,
+                                  current[ordinal].descriptor);
+        }
+
+        for (auto ordinal : group.unmatchedDesired) {
+            LogAuthoredDescriptor(sink, request, "unmatched-desired", ordinal, desired[ordinal]);
+        }
+
+        for (auto ordinal : group.ambiguousCurrent) {
+            LogAuthoredDescriptor(sink, request, "ambiguous-current", ordinal,
+                                  current[ordinal].descriptor);
+        }
+
+        for (auto ordinal : group.ambiguousDesired) {
+            LogAuthoredDescriptor(sink, request, "ambiguous-desired", ordinal, desired[ordinal]);
+        }
+    }
+
+    // Meshes outside the compared provider must remain untouched. Include their origin to
+    // distinguish a separate attachment/provider from an unmatched authored component.
+    for (auto ordinal : result.comparison.preservedCurrent) {
+        const auto& descriptor = current[ordinal].descriptor;
+        if (descriptor.mesh) {
+            LogAuthoredDescriptor(sink, request, "preserved-current", ordinal, descriptor);
+        }
+    }
 }
 
 void DescribeRecord(std::ostringstream& display, const EquippedWeaponAppearance& query,
@@ -869,11 +951,14 @@ void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoor
     equipment->sessionStop.emplace(*session, [reply] { reply->Cancel(); });
 }
 
-void ResolutionCoordinator::SelectEquipped(
-    std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
-    const LifecycleCoordinator& lifecycle, ExecutionHost& host,
-    const std::shared_ptr<AppearanceQueryReply>& reply, bool apply, bool automatic,
-    bool visibilityProbe, RED4ext::CName probeComponent, RED4ext::CName probeAppearance)
+void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot,
+                                           RED4ext::CName definition,
+                                           const LifecycleCoordinator& lifecycle,
+                                           ExecutionHost& host,
+                                           const std::shared_ptr<AppearanceQueryReply>& reply,
+                                           bool apply, bool automatic, bool visibilityProbe,
+                                           RED4ext::CName probeComponent,
+                                           RED4ext::CName probeAppearance, bool resourcePlan)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -894,6 +979,11 @@ void ResolutionCoordinator::SelectEquipped(
     material->DiscardExpired(*logger);
     if ((automatic && intent) || (apply && (intent || !intentBatches.empty()))) {
         reject("Selection rejected: clear automatic intent or finish retained restoration first.");
+        return;
+    }
+
+    if (resourcePlan && (apply || automatic || intent || !intentBatches.empty())) {
+        reject("ARR requires read-only selection with no outstanding appearance intent.");
         return;
     }
 
@@ -1037,14 +1127,14 @@ void ResolutionCoordinator::SelectEquipped(
     }
 
     static_cast<void>(Select(TargetContext::World, current->stamp.id, *groupIndex, definition, host,
-                             *session, reply, apply, slot));
+                             *session, reply, apply, slot, resourcePlan));
 }
 
 bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observationId,
                                    std::size_t groupIndex, RED4ext::CName definition,
                                    ExecutionHost& host, const std::stop_token& session,
                                    const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
-                                   std::int32_t equipmentSlot)
+                                   std::int32_t equipmentSlot, bool resourcePlan)
 {
     const auto index = static_cast<std::size_t>(context);
     const auto& slot = live[index];
@@ -1089,9 +1179,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                  definition.hash);
     selection->operation = host.Submit(
         reconciliationPipeline,
-        AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}}}}, {},
+        AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}, resourcePlan}}},
+        {},
         [sink = logger, publication = selection->publication, reply, relevance, targetToken, demand,
-         session, id, observationId, path, record, apply, equipmentSlot, post = native,
+         session, id, observationId, path, record, apply, equipmentSlot, resourcePlan,
+         post = native,
          material = material](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || targetToken.stop_requested() ||
@@ -1154,7 +1246,77 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                    group.ambiguousCurrent.size(), group.ambiguousDesired.size());
                     }
 
-                    if (apply) {
+                    if (resourcePlan) {
+                        const auto plan = PlanComponentBatch(*result);
+                        std::array<std::size_t, 4> properties{};
+                        std::size_t resourcePairs = 0;
+                        for (const auto& group : result->comparison.comparisons) {
+                            resourcePairs +=
+                                std::ranges::count_if(group.pairs, [](const auto& pair) {
+                                    return pair.difference ==
+                                               ComponentDifference::MeshResourceOnly ||
+                                           pair.difference ==
+                                               ComponentDifference::MeshResourceAndChunkMask ||
+                                           pair.difference ==
+                                               ComponentDifference::MeshResourceAndVisualFields;
+                                });
+                        }
+
+                        const auto* batch = std::get_if<ComponentBatch>(&plan);
+                        if (batch) {
+                            for (const auto& change : batch->changes) {
+                                ++properties[change.desired.index()];
+                                sink->info("[Temporary] [ARR] planned step; request={}; "
+                                           "occurrence={}; property={}",
+                                           id, change.occurrence, change.desired.index());
+                            }
+                        }
+
+                        const auto status =
+                            batch ? "ready"
+                            : std::get<ComponentPlanStatus>(plan) == ComponentPlanStatus::NoChanges
+                                ? "no-changes"
+                            : std::get<ComponentPlanStatus>(plan) ==
+                                    ComponentPlanStatus::UnsupportedComparison
+                                ? "unsupported-comparison"
+                                : "invalid-batch";
+                        sink->info("[Temporary] [ARR] worker plan; request={}; status={}; "
+                                   "resourcePairs={}; "
+                                   "changes={}; appearance={}; mask={}; enabled={}; resource={}; "
+                                   "attempted=0; workerThread={}",
+                                   id, status, resourcePairs, batch ? batch->changes.size() : 0,
+                                   properties[0], properties[1], properties[2], properties[3],
+                                   GetCurrentThreadId());
+                        display << "[ARR] Read-only plan: " << status
+                                << "; resourcePairs=" << resourcePairs
+                                << "; changes=" << (batch ? batch->changes.size() : 0)
+                                << "; appearance=" << properties[0] << "; mask=" << properties[1]
+                                << "; enabled=" << properties[2] << "; resource=" << properties[3]
+                                << ". No write; see log.";
+                        if (!post([sink, reply, result, relevance, demand, session, id,
+                                   text = display.str()](NativeAccess access) noexcept {
+                                try {
+                                    if (relevance.stop_requested() || demand.stop_requested() ||
+                                        session.stop_requested() ||
+                                        reply->Token().stop_requested()) {
+                                        return;
+                                    }
+
+                                    if (access != NativeAccess::Available) {
+                                        reply->Publish(
+                                            "[ARR] Native display context unavailable; no write.");
+                                        return;
+                                    }
+
+                                    LogAuthoredComparison(*sink, id, *result);
+                                    reply->Publish(text);
+                                } catch (...) {
+                                    reply->Cancel();
+                                }
+                            })) {
+                            reply->Publish("[ARR] Native display admission rejected; no write.");
+                        }
+                    } else if (apply) {
                         auto plan = PlanComponentBatch(*result);
                         if (auto* batch = std::get_if<ComponentBatch>(&plan)) {
                             if (!std::ranges::all_of(batch->changes, [](const auto& change) {

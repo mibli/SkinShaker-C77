@@ -74,12 +74,15 @@ class ResolutionCoordinator {
      * a unique associated provider group. Invalid partSlot denotes the root. Application is
      * opt-in; only one explicit world batch may be outstanding. Automatic mode stores one
      * session-scoped installed-part choice and reconciles each relevant live delivery.
+     * [Temporary] resourcePlan enables authored resource comparison and value-only planning,
+     * exclusively read-only; it never admits the planned batch for execution.
      */
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                         const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false,
                         bool automatic = false, bool visibilityProbe = false,
-                        RED4ext::CName probeComponent = {}, RED4ext::CName probeAppearance = {});
+                        RED4ext::CName probeComponent = {}, RED4ext::CName probeAppearance = {},
+                        bool resourcePlan = false);
 
     /** [VerifiedEngineContext] Cancel session intent and restore only matching live assemblies.
      * Detached baselines are retained until their exact assembly is observed or session ends. */
@@ -260,7 +263,7 @@ class ResolutionCoordinator {
                               std::size_t groupIndex, RED4ext::CName definition,
                               ExecutionHost& host, const std::stop_token& session,
                               const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
-                              std::int32_t slot);
+                              std::int32_t slot, bool resourcePlan);
 
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);

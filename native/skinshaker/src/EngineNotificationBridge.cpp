@@ -143,6 +143,13 @@ void SelectAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     ReadAppearanceCommand(frame, AppearanceCommandKind::Select);
 }
 
+// [Temporary] Authored resource comparison and batch planning only.
+void PlanResourceAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                            const RED4ext::rtti::IType*)
+{
+    ReadAppearanceCommand(frame, AppearanceCommandKind::PlanResources);
+}
+
 void ApplyAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                      const RED4ext::rtti::IType*)
 {
@@ -281,6 +288,16 @@ void PostRegisterTypes()
     select->AddParam("TweakDBID", "partSlot");
     select->AddParam("CName", "definition");
     rtti->RegisterFunction(select);
+
+    auto* planResources =
+        RED4ext::CGlobalFunction::Create("SkinShakerPlanWeaponAppearance",
+                                         "SkinShakerPlanWeaponAppearance", &PlanResourceAppearance);
+    planResources->flags.isNative = true;
+    planResources->flags.isStatic = true;
+    planResources->AddParam("Int32", "slot");
+    planResources->AddParam("TweakDBID", "partSlot");
+    planResources->AddParam("CName", "definition");
+    rtti->RegisterFunction(planResources);
 
     auto* apply = RED4ext::CGlobalFunction::Create(
         "SkinShakerApplyWeaponAppearance", "SkinShakerApplyWeaponAppearance", &ApplyAppearance);
