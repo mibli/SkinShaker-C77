@@ -694,6 +694,36 @@ public final func SSOpenPalette(command: ref<SSPaletteCommand>) -> Void {
   if !SSPaletteUI.Locate(root, tile, position, size) {
     return;
   }
+  // [Temporary] Share the read-only wardrobe grid between Grads and fitted scopes.
+  if command.isAttachment && !command.isMuzzle {
+    let display = tile.GetController() as InventoryItemDisplayController;
+
+    if !IsDefined(display) {
+      display = tile.GetControllerByType(n"InventoryItemDisplayController") as InventoryItemDisplayController;
+    }
+
+    if IsDefined(display) && display.GetItemID() == command.attachment {
+      service
+        .OpenGradProbe(
+          this.ssPaletteHost,
+          tile,
+          display.GetItemData(),
+          options,
+          position,
+          size,
+          true
+        );
+    }
+
+    return;
+  }
+
+  if !command.isAttachment && SSGradGridProbe.Matches(command.weapon) {
+    service
+      .OpenGradProbe(this.ssPaletteHost, tile, data, options, position, size, false);
+    return;
+  }
+
   let tab = this.SSTabForMode(command.isMuzzle ? 3 : command.isAttachment ? 2 : 1);
   if !IsDefined(tab) || !tab.IsSettled() {
     return;
@@ -823,14 +853,84 @@ protected cb func OnPostOnAxis(evt: ref<inkPointerEvent>) -> Bool {
   return wrappedMethod(evt);
 }
 
-// Observe the game's actual hover events (mouse or virtual menu cursor).
-// All callbacks only record context; no native input is consumed.
+// [Temporary] Match only the equipped weapon or its fitted scope. The backpack can show the same ItemID.
+@addMethod(InventoryItemModeLogicController)
+private final func SSGridOwner(display: wref<InventoryItemDisplayController>) -> wref<InventoryWeaponItemChooser> {
+  if !IsDefined(display) {
+    return null;
+  }
+
+  let owner = this.itemChooser as InventoryWeaponItemChooser;
+
+  let tile = display.GetRootWidget();
+
+  if !IsDefined(owner)
+    || !Equals(owner.GetModifiedItem(), display) && owner.SSModeForTile(tile) != 2 {
+    owner = this.m_leftItemChooser as InventoryWeaponItemChooser;
+  }
+
+  if !IsDefined(owner) || !SSPaletteItems.Equipped(owner.GetModifiedItemID()) {
+    return null;
+  }
+
+  let id = display.GetItemID();
+
+  if Equals(owner.GetModifiedItem(), display) && SSGradGridProbe.Matches(id) {
+    return owner;
+  }
+
+  if owner.SSModeForTile(tile) == 2 && owner.SSFocusMatches(2, id) {
+    return owner;
+  }
+
+  return null;
+}
+
+// Vanilla removes preview_item on chooser hover-out with the rest of the contextual hints.
 @wrapMethod(InventoryItemModeLogicController)
 protected cb func OnItemChooserItemHoverOver(evt: ref<ItemChooserItemHoverOver>) -> Bool {
+  let result = wrappedMethod(evt);
   let service = SSPaletteService.Get();
+
   if IsDefined(service) && IsDefined(evt) && IsDefined(evt.targetItem) {
     service.HoverTile(this.m_inventoryController, evt.targetItem.GetRootWidget());
+
+    if service.IsScreenHost(this.m_inventoryController)
+      && IsDefined(this.SSGridOwner(evt.targetItem))
+      && IsDefined(this.m_buttonHintsController) {
+      this
+        .m_buttonHintsController
+        .AddButtonHint(n"preview_item", "Preview finishes");
+    }
   }
+
+  return result;
+}
+
+@wrapMethod(InventoryItemModeLogicController)
+protected cb func OnItemDisplayClick(evt: ref<ItemDisplayClickEvent>) -> Bool {
+  if evt.actionName.IsAction(n"preview_item") {
+    let owner = this.SSGridOwner(evt.display);
+    let service = SSPaletteService.Get();
+
+    if IsDefined(owner)
+      && IsDefined(service)
+      && service.IsScreenHost(this.m_inventoryController)
+      && evt.display.GetItemID() == evt.itemData.ID {
+      let command = new SSPaletteCommand();
+      command.weapon = owner.GetModifiedItemID();
+      command.isAttachment = owner.SSModeForTile(evt.display.GetRootWidget()) == 2;
+
+      if command.isAttachment {
+        command.attachment = evt.itemData.ID;
+      }
+
+      if service.RequestOpen(owner, command) {
+        return true;
+      }
+    }
+  }
+
   return wrappedMethod(evt);
 }
 

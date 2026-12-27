@@ -31,6 +31,8 @@ public class SSPaletteService extends ScriptableService {
   private let m_shapeToken: ref<ResourceToken>;
   private let m_pending: ref<SSPaletteCommand>;
   private let m_popup: wref<SSPalettePopup>;
+  private let m_gradHeldAfterClose: array<Int32>;
+  private let m_gradProbe: wref<SSGradGridProbe>;
   private let m_popupOwner: wref<InventoryWeaponItemChooser>;
   private let m_popupCommand: ref<SSPaletteCommand>;
   private let m_reopenRequested: Bool;
@@ -70,6 +72,7 @@ public class SSPaletteService extends ScriptableService {
   private let m_hintRetry: Float;
   private let m_hoveredTile: wref<inkWidget>;
   private let m_focusOwner: wref<InventoryWeaponItemChooser>;
+  private let m_gridFocus: Bool;
   private let m_focusMode: Int32;
   private let m_focusItem: ItemID;
   private let m_lastTabOwner: wref<InventoryWeaponItemChooser>;
@@ -141,9 +144,39 @@ public class SSPaletteService extends ScriptableService {
     return this.m_ready;
   }
 
+  // [Temporary] [MainThread] Opens the grid at the source tile in inventory coordinates.
+  public func OpenGradProbe(
+    host: ref<gameuiInventoryGameController>,
+    tile: wref<inkCompoundWidget>,
+    item: InventoryItemData,
+    options: array<ref<SSVariantOption>>,
+    position: Vector2,
+    tileSize: Vector2,
+    isScope: Bool
+  ) -> Void {
+    let probe = new SSGradGridProbe();
+    ArrayClear(this.m_gradHeldAfterClose);
+    this.m_navGuard = 0.0;
+    this.m_gradProbe = probe;
+    probe.ShowOptions(host, tile, item, options, position, tileSize, isScope);
+  }
+
+  // [Temporary] [MainThread] Keep outstanding popup repeats out of the returning inventory.
+  public func DetachGradProbe(probe: wref<SSGradGridProbe>, held: array<Int32>) -> Void {
+    if !Equals(this.m_gradProbe, probe) {
+      return;
+    }
+
+    this.m_gradProbe = null;
+    this.m_gradHeldAfterClose = held;
+    this.m_navGuard = 0.35;
+    this.m_openCooldown = 0.35;
+  }
+
   public func CanOpen() -> Bool {
     return this.m_ready
       && this.m_openCooldown <= 0.0
+      && !IsDefined(this.m_gradProbe)
       && !IsDefined(this.m_popup)
       && !IsDefined(this.m_pending)
       && !IsDefined(this.m_openCommand);
@@ -332,6 +365,7 @@ public class SSPaletteService extends ScriptableService {
         || IsDefined(this.m_popup)
         || this.IsOpenKey(EInputKey.IK_Pad_RightThumb)
           && this.m_layoutReady
+          && !this.m_gridFocus
           && this.FocusValid());
   }
 
@@ -355,6 +389,25 @@ public class SSPaletteService extends ScriptableService {
     evt: ref<inkPointerEvent>,
     phase: Int32
   ) -> Bool {
+    if this.IsScreenHost(host) && ArraySize(this.m_gradHeldAfterClose) > 0 {
+      let direction = SSGradGridProbe.Direction(evt);
+
+      if ArrayContains(this.m_gradHeldAfterClose, direction) {
+        // A fresh press also recovers if the game dropped the release during layer teardown.
+        if phase == 1 || phase == 2 {
+          ArrayRemove(this.m_gradHeldAfterClose, direction);
+        }
+
+        if phase != 1 {
+          evt.Consume();
+          evt.Handle();
+          return true;
+        }
+
+        this.m_navGuard = 0.0;
+      }
+    }
+
     if !this.BlockInventoryNavigation(host, evt) {
       return false;
     }
@@ -461,8 +514,10 @@ public class SSPaletteService extends ScriptableService {
   private func SetFocus(owner: wref<InventoryWeaponItemChooser>, mode: Int32) -> Void {
     this.m_focusOwner = owner;
     this.m_focusMode = mode;
+    this.m_gridFocus = false;
     if IsDefined(owner) && mode > 0 {
       this.m_focusItem = owner.SSFocusIdentity(mode);
+      this.m_gridFocus = mode == 2 || mode == 1 && SSGradGridProbe.Matches(this.m_focusItem);
     }
   }
 
@@ -546,7 +601,10 @@ public class SSPaletteService extends ScriptableService {
   }
 
   private cb func OnSSRawKey(evt: ref<KeyInputEvent>) {
-    if !this.m_ready || !IsDefined(this.m_screenHost) || !IsDefined(evt) {
+    if IsDefined(this.m_gradProbe)
+      || !this.m_ready
+      || !IsDefined(this.m_screenHost)
+      || !IsDefined(evt) {
       return;
     }
     let key = evt.GetKey();
@@ -585,7 +643,9 @@ public class SSPaletteService extends ScriptableService {
     if !openKey && !reset && (evt.IsShiftDown() || evt.IsControlDown() || evt.IsAltDown()) {
       return;
     }
-    if padOpen && (IsDefined(this.m_popup) || this.m_layoutReady && this.FocusValid()) {
+    if padOpen
+      && (IsDefined(this.m_popup)
+        || this.m_layoutReady && !this.m_gridFocus && this.FocusValid()) {
       this.m_padOpenGuard = 0.2;
     }
     if IsDefined(this.m_popup) {
@@ -622,7 +682,7 @@ public class SSPaletteService extends ScriptableService {
       if confirm {
         this.m_confirmGuard = 0.0;
       }
-      if openKey {
+      if openKey && !this.m_gridFocus {
         this.m_rawKey = key;
       }
     }
@@ -741,7 +801,11 @@ public class SSPaletteService extends ScriptableService {
       this.RestoreHints();
     }
     let key = this.AppearanceHintKey();
-    let show = this.m_layoutReady && this.FocusValid() && !Equals(key, EInputKey.IK_None);
+    let show = !this.m_gridFocus
+      && !IsDefined(this.m_gradProbe)
+      && this.m_layoutReady
+      && this.FocusValid()
+      && !Equals(key, EInputKey.IK_None);
     if !show || !IsDefined(active) {
       if IsDefined(this.m_hintRow) {
         this.RemoveHint();
@@ -843,6 +907,7 @@ public class SSPaletteService extends ScriptableService {
     this.m_rawKey = EInputKey.IK_None;
     this.m_closeHeldKey = EInputKey.IK_None;
     ArrayClear(this.m_heldDirections);
+    ArrayClear(this.m_gradHeldAfterClose);
     this.m_navGuard = 0.0;
     this.m_confirmGuard = 0.0;
     this.m_openCooldown = 0.0;
@@ -914,6 +979,7 @@ public class SSPaletteService extends ScriptableService {
     this.m_rawKey = EInputKey.IK_None;
     this.m_closeHeldKey = EInputKey.IK_None;
     ArrayClear(this.m_heldDirections);
+    ArrayClear(this.m_gradHeldAfterClose);
     this.m_navGuard = 0.0;
     this.m_confirmGuard = 0.0;
     this.m_openCooldown = 0.0;
@@ -1038,6 +1104,10 @@ public class SSPaletteService extends ScriptableService {
       ArrayClear(this.m_heldDirections);
     }
     if this.m_removeOverlay {
+      if IsDefined(this.m_gradProbe) {
+        this.m_gradProbe.Close();
+      }
+
       if IsDefined(this.m_popup) {
         this.m_popup.Cancel();
       }
