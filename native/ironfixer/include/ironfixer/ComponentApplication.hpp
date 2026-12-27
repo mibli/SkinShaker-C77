@@ -55,8 +55,9 @@ struct AssemblyLifetimeAccess;
 
 /** Native-only weak witness of the exact item object captured before component mutation.
  * Does not keep the entity alive. Never send it to the worker or use it as a slot lookup.
- * Resource batches additionally retain the immutable batch, exact component weak witness and
- * original/ observed desired mesh handles. Move-only; release on the verified engine context.
+ * Resource batches additionally retain the immutable batch, exact component weak witnesses and
+ * original/observed desired mesh handles for each resource occurrence. Move-only; release on the
+ * verified engine context.
  */
 class AssemblyLifetime {
   public:
@@ -85,12 +86,13 @@ struct ResolvedAppearanceReconciliation;
 enum class ComponentPlanStatus : std::uint8_t { NoChanges, UnsupportedComparison, InvalidBatch };
 using ComponentPlan = std::variant<ComponentBatch, ComponentPlanStatus>;
 
-/** [WorkerThread] Build a value-only batch for one explicitly compared group. Require complete
+/** [WorkerThread] Build a value-only batch across explicitly compared groups. Require complete
  * unambiguous pairing and only equal or supported visual property differences; reject missing,
  * structural or unsupported repeated occurrences. An optional second preview-only comparison is
  * peer evidence: match each repeated occurrence independently and require agreement with the
- * selected group. Explicit opt-in permits one enabled world resource occurrence, optionally with a
- * mask change. Never apply unrelated witness differences or request resources here.
+ * selected group. Explicit opt-in permits unique, initially enabled world resource occurrences with
+ * supported visual property changes. Never apply unrelated witness differences or request resources
+ * here.
  */
 [[nodiscard]] ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                                bool previewPeerEvidence = false);
@@ -140,7 +142,7 @@ struct ComponentWriteResult {
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the
  * entire baseline and every affected occurrence/method before changing any field.
  * Synchronous batches apply appearance, mask, enabled in order; resource batches
- * submit ChangeResource(wait=false) first and return Pending. Resource batches require
+ * submit the first ChangeResource(wait=false) and return Pending. Resource batches require
  * a lifetime witness. Retain the immutable batch and native backing after any attempt.
  * This is not atomic; no record/layout edits.
  */
@@ -149,9 +151,10 @@ struct ComponentWriteResult {
                                                        AssemblyLifetime* lifetime = nullptr);
 
 /** [VerifiedEngineContext] Advance a previously admitted resource batch without blocking.
- * Verify its effective resource before applying descriptors; then verify the complete state
- * in another invocation. Also observes pending restoration. Never replay a submitted resource
- * or an attempted descriptor stage. Retain backing on Pending or failure.
+ * Verify each effective resource before submitting the next; apply descriptors after all resources;
+ * then verify the complete state in another invocation. Also observes pending restoration. Never
+ * replay a submitted resource or an attempted descriptor stage. Retain backing on Pending or
+ * failure.
  */
 [[nodiscard]] ComponentWriteResult AdvanceComponentBatch(const ComponentBatch& batch,
                                                          const LifecycleToken& token,
@@ -159,8 +162,9 @@ struct ComponentWriteResult {
 
 /** [VerifiedEngineContext] Restore only the same exact attached assembly. Synchronous batches
  * restore in reverse order. Resource batches restore descriptors first, then submit original
- * resource and return Pending; AdvanceComponentBatch verifies completion. No restore is
- * submitted while initial resource application is pending. A failed stage is not retirement.
+ * resources in reverse order, one pending submission at a time; AdvanceComponentBatch verifies
+ * completion. No restore is submitted while initial resource application is pending. A failed stage
+ * is not retirement.
  */
 [[nodiscard]] ComponentWriteResult
 RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,

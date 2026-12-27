@@ -8,7 +8,20 @@
 namespace IronFixer {
 
 // [Temporary] Explicit, world-only consumer of the resource-capable reconciliation adapter.
-enum class MeshTrialAction : std::uint8_t { Capture, Apply, Verify, Restore, Discard, Advance };
+enum class MeshTrialAction : std::uint8_t {
+    Capture,
+    Apply,
+    Verify,
+    Restore,
+    Discard,
+    Advance,
+    CaptureMore,
+    Map,
+    List,
+    Compare,
+    ApplyCompatible,
+    ApplyFallback
+};
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
     ApplySubmitted,
@@ -30,7 +43,104 @@ enum class MeshTrialStatus : std::uint8_t {
     PlanRejected,
     Pending,
     DescriptorVerificationPending,
-    RestoredAwaitingFinalCheck
+    RestoredAwaitingFinalCheck,
+    DonorTargetMapped,
+    ComponentsListed,
+    ComparisonObserved,
+    InspectionLimitExceeded,
+    SharedAppearanceSubmitted,
+    OriginalResourceObserved,
+    OriginalAppearanceSubmitted,
+    FallbackObserved,
+    FallbackRecoveryRequired
+};
+
+struct MeshTrialComponentEvidence {
+    std::size_t occurrence;
+    RED4ext::CName name;
+    RED4ext::ResourcePath provider;
+    RED4ext::ResourcePath originalResource;
+    RED4ext::ResourcePath observedResource;
+    RED4ext::ResourcePath effectiveResource;
+    RED4ext::CName originalAppearance;
+    RED4ext::CName observedAppearance;
+    RED4ext::CName effectiveAppearance;
+    std::uint64_t originalMask;
+    std::uint64_t observedMask;
+    bool originalEnabled;
+    bool observedEnabled;
+    RED4ext::CName type;
+    RED4ext::CName definition;
+    std::optional<RED4ext::CName> visibilityAnimationParam{};
+    std::optional<RED4ext::CName> renderingPlaneAnimationParam{};
+    std::optional<RED4ext::CName> parentBinding{};
+    std::optional<RED4ext::CName> skinBinding{};
+};
+
+/** [Temporary] Value-only evidence from a currently loaded mesh appearance entry. */
+struct MeshAppearanceInspection {
+    RED4ext::CName name;
+    std::vector<RED4ext::CName> chunkMaterials;
+    std::vector<RED4ext::CName> tags;
+};
+
+/** [Temporary] Component state and resource metadata. Names are ordered as stored by the
+ * engine; a chunk material entry or animation parameter is not a visibility evaluation.
+ */
+struct MeshComponentInspection {
+    RED4ext::ent::EntityID weapon;
+    RED4ext::ResourcePath entityTemplate;
+    std::size_t occurrence;
+    ComponentDescriptor descriptor;
+    RED4ext::ResourcePath effectiveResource;
+    RED4ext::CName effectiveAppearance;
+    RED4ext::CName visibilityAnimationParam;
+    RED4ext::CName renderingPlaneAnimationParam;
+    std::vector<RED4ext::CName> bones{};
+    std::size_t boneRigMatrixCount{};
+    std::vector<RED4ext::CName> floatTracks{};
+    std::vector<RED4ext::CName> materialNames{};
+    std::vector<MeshAppearanceInspection> appearances{};
+    std::size_t nullAppearances{};
+};
+
+/** [Temporary] Both explicitly selected occurrences, copied without requesting resources
+ * or deciding whether a differing descriptor authorizes a transplant.
+ */
+struct MeshCompatibilityEvidence {
+    MeshComponentInspection donor;
+    MeshComponentInspection target;
+    bool sameAssembly;
+};
+
+/** [Temporary] Shared-appearance round trip, separate from the generalized adapter phase. */
+enum class MeshBridgeStage : std::uint8_t {
+    AwaitSharedAppearance,
+    Resource,
+    OriginalResource,
+    AwaitOriginalAppearance
+};
+
+/** [Temporary] Native missing-appearance observation, not an adapter completion phase. */
+enum class MeshFallbackStage : std::uint8_t {
+    AwaitDonor,
+    DonorObserved,
+    AwaitOriginalResource,
+    AwaitOriginalAppearance
+};
+
+/** [Temporary] Read-only handle/catalogue evidence. A valid resource handle does not establish
+ * rendered visibility or a completed appearance job.
+ */
+struct MeshFallbackEvidence {
+    MeshFallbackStage stage;
+    std::optional<bool> submissionAccepted{};
+    bool meshPresent = false;
+    bool appearancePresent = false;
+    bool declaredInEffectiveCatalogue = false;
+    bool effectiveInCatalogue = false;
+    bool effectiveCatalogueHandle = false;
+    bool originalAppearanceHandle = false;
 };
 
 struct MeshTrialResult {
@@ -43,26 +153,39 @@ struct MeshTrialResult {
     std::optional<std::uint64_t> observedMask{};
     RED4ext::ResourcePath observedResource{};
     RED4ext::ResourcePath effectiveResource{};
+    std::vector<MeshTrialComponentEvidence> components{};
+    std::optional<MeshCompatibilityEvidence> comparison{};
+    std::optional<MeshBridgeStage> bridgeStage{};
+    std::optional<MeshFallbackEvidence> fallback{};
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
 
 /** [Temporary] Holds a typed observed donor and exact batch only on the native context.
- * The caller explicitly selects donor and target names. The recipe requests one donor path
- * and a diagnostic mask on the target. Staging and phase validation belong to the adapter.
+ * The caller explicitly selects one or more donor and target names. The recipe requests
+ * donor paths, masks and diagnostic companion visual changes. Staging and phase validation belong
+ * to the adapter.
  */
 class MeshResourceTrial {
   public:
     MeshResourceTrial() noexcept;
     ~MeshResourceTrial();
 
-    /** [VerifiedEngineContext] Capture, advance, verify, restore, or discard the trial.
-     * Verify is read-only and releases backing only after confirmed restoration.
+    /** [VerifiedEngineContext] Capture, compare, list, advance, verify, restore, or discard the
+     * trial. Compare uses the last captured donor and explicitly named live target; no mutation.
+     * ApplyCompatible stages one explicit same-template resource exchange using a shared mesh
+     * appearance and preserving target placement/skinning. Advance and restore use separate
+     * immutable adapter batches; no new observation is adopted as a restoration baseline.
+     * ApplyFallback intentionally submits a single resource with an unsupported declared mesh
+     * appearance. Observe effective handles without imposing appearance equality; restore only the
+     * exact retained component, and repair its original material explicitly if required.
+     * List observes mesh states and available skinned animation parameters. Verify is read-only and
+     * releases backing only after confirmed restoration.
      */
     [[nodiscard]] MeshTrialResult Execute(MeshTrialAction action, RED4ext::CName component,
                                           const LifecycleToken& session);
 
-    /** [VerifiedEngineContext] Validate donor and target, copy an opt-in resource-and-mask
+    /** [VerifiedEngineContext] Validate donor and target, copy an opt-in mixed-property
      * reconciliation recipe for the worker. Does not mutate or retain a target entity.
      */
     [[nodiscard]] MeshTrialPreparation PrepareApply(RED4ext::CName component,
@@ -84,6 +207,14 @@ class MeshResourceTrial {
     void Close(bool nativeAccess) noexcept;
 
   private:
+    [[nodiscard]] MeshTrialResult BeginCompatible(RED4ext::CName component,
+                                                  const LifecycleToken& session);
+    [[nodiscard]] MeshTrialResult ContinueCompatible(MeshTrialAction action,
+                                                     const LifecycleToken& session);
+    [[nodiscard]] MeshTrialResult BeginFallback(RED4ext::CName component,
+                                                const LifecycleToken& session);
+    [[nodiscard]] MeshTrialResult ContinueFallback(MeshTrialAction action,
+                                                   const LifecycleToken& session);
     struct Backing;
     std::unique_ptr<Backing> backing;
 };

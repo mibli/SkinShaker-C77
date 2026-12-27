@@ -303,8 +303,10 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info("SkinShaker initialized, awaiting component validation; MXI "
-                                     "mixed batch adapter probe available.");
+        state->lifecycleLogger->info(
+            "SkinShaker initialized, awaiting component validation; MGB/MCV/MGB2/MGB3 "
+            "mixed batch, compatibility comparison and shared-appearance round trip probes "
+            "available.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

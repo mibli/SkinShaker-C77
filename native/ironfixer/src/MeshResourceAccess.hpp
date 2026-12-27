@@ -22,8 +22,8 @@ struct SkinnedAccess {
 
 // Restrict the first trial to a plain skinned mesh: never infer a compatible garment,
 // morph target or renderer from a base-class match.
-inline std::optional<SkinnedAccess> ReadSkinnedComponent(NativeLiveAssembly& live,
-                                                         std::size_t index)
+inline std::optional<SkinnedAccess>
+ReadSkinnedComponent(NativeLiveAssembly& live, std::size_t index, bool allowDisabled = false)
 {
     auto* rtti = RED4ext::CRTTISystem::Get();
     if (!rtti || index >= live.snapshot.components.size()) {
@@ -36,7 +36,7 @@ inline std::optional<SkinnedAccess> ReadSkinnedComponent(NativeLiveAssembly& liv
     if (!entity || !type || entity->status != RED4ext::EntityStatus::Attached ||
         entity->entityID != live.snapshot.identity.weapon || index >= entity->components.Size() ||
         occurrence.ordinal != index || occurrence.ownership != ComponentOwnership::Assembly ||
-        !occurrence.descriptor.enabled || !occurrence.descriptor.mesh ||
+        (!allowDisabled && !occurrence.descriptor.enabled) || !occurrence.descriptor.mesh ||
         occurrence.descriptor.appearancePath.IsEmpty() ||
         occurrence.descriptor.appearanceName.IsNone()) {
         return {};

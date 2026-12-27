@@ -186,6 +186,44 @@ TEST_F(AppearanceReconciliationTest, ResourceAndMaskPairRequiresExplicitOptIn)
     EXPECT_EQ(resource.comparisons[0].pairs[0].difference, Difference::MeshResourceOnly);
 }
 
+// MGB test 1: one resource+mask pair, one material pair and one enabled pair
+// in three distinct provider groups. Only the read-only classification is tested.
+TEST_F(AppearanceReconciliationTest, MixedVisualChangesAcrossExplicitGroups)
+{
+    const Key emptyMagazine{8, 2};
+    components.push_back({ComponentOwnership::Assembly, MakeComponent(emptyMagazine, 3)});
+    groups.push_back({emptyMagazine.provider, emptyMagazine.definition, {4}});
+
+    auto decal = components[0].descriptor;
+    decal.mesh = Mesh{42, 6, 0};
+    auto magazine = components[2].descriptor;
+    magazine.mesh = Mesh{5, 42, 7};
+    auto empty = components[4].descriptor;
+    empty.enabled = false;
+
+    const std::array targets{
+        Target{source, source, std::vector<Descriptor>{decal, components[1].descriptor}, true},
+        Target{unrelated, unrelated, std::vector<Descriptor>{magazine}},
+        Target{emptyMagazine, emptyMagazine, std::vector<Descriptor>{empty}}};
+    const auto result = Compare(targets);
+
+    ASSERT_EQ(result.comparisons.size(), 3U);
+    for (const auto& group : result.comparisons) {
+        EXPECT_EQ(group.status, Status::Compared);
+        EXPECT_TRUE(group.unmatchedCurrent.empty());
+        EXPECT_TRUE(group.unmatchedDesired.empty());
+        EXPECT_TRUE(group.ambiguousCurrent.empty());
+        EXPECT_TRUE(group.ambiguousDesired.empty());
+        ASSERT_FALSE(group.pairs.empty());
+    }
+
+    EXPECT_EQ(result.comparisons[0].pairs[0].difference, Difference::MeshResourceAndChunkMask);
+    EXPECT_EQ(result.comparisons[1].pairs[0].difference, Difference::MeshAppearanceOnly);
+    EXPECT_EQ(result.comparisons[2].pairs[0].difference, Difference::EnabledOnly);
+    EXPECT_EQ(result.preservedCurrent, (std::vector<std::size_t>{3}));
+    EXPECT_TRUE(result.neededDefinitions.empty());
+}
+
 TEST_F(AppearanceReconciliationTest, DistinguishesAbsentDescriptorsFromExplicitEmpty)
 {
     target.components.reset();

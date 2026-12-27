@@ -3,6 +3,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <type_traits>
 
 namespace SkinShaker {
 namespace {
@@ -12,16 +13,35 @@ using IronFixer::MeshTrialStatus;
 const char* Label(MeshTrialStatus status)
 {
     switch (status) {
+    case MeshTrialStatus::DonorTargetMapped:
+        return "latest donor mapped to requested target name";
+    case MeshTrialStatus::ComponentsListed:
+        return "component list written to log";
+    case MeshTrialStatus::ComparisonObserved:
+        return "muzzle/component comparison observed; read-only; see log";
+    case MeshTrialStatus::InspectionLimitExceeded:
+        return "mesh metadata exceeded inspection budget; comparison unavailable";
+    case MeshTrialStatus::SharedAppearanceSubmitted:
+        return "shared appearance submitted; wait then advance";
+    case MeshTrialStatus::OriginalResourceObserved:
+        return "original resource and shared appearance verified; advance to restore original "
+               "appearance";
+    case MeshTrialStatus::OriginalAppearanceSubmitted:
+        return "original appearance submitted; wait then verify";
+    case MeshTrialStatus::FallbackObserved:
+        return "donor resource observed; inspect material evidence; restore when ready";
+    case MeshTrialStatus::FallbackRecoveryRequired:
+        return "original resource observed; original appearance not verified; advance to recover";
     case MeshTrialStatus::DonorCaptured:
         return "donor captured";
     case MeshTrialStatus::ApplySubmitted:
         return "resource apply submitted; wait then advance";
     case MeshTrialStatus::AppliedObserved:
-        return "mixed resource and mask verified";
+        return "mixed resource and descriptors verified";
     case MeshTrialStatus::RestoreSubmitted:
         return "resource restore submitted; wait then advance";
     case MeshTrialStatus::RestoredObserved:
-        return "original resource and mask verified; backing released";
+        return "original resources and descriptors verified; backing released";
     case MeshTrialStatus::Discarded:
         return "donor discarded";
     case MeshTrialStatus::InvalidPhase:
@@ -47,15 +67,146 @@ const char* Label(MeshTrialStatus status)
     case MeshTrialStatus::Cancelled:
         return "session or command cancelled";
     case MeshTrialStatus::PlanRejected:
-        return "resource/mask plan not admitted";
+        return "mixed property plan not admitted";
     case MeshTrialStatus::Pending:
         return "batch pending; no completion yet";
     case MeshTrialStatus::DescriptorVerificationPending:
-        return "resource verified; changed mask applied; wait then advance";
+        return "resources verified; descriptors applied; wait then advance";
     case MeshTrialStatus::RestoredAwaitingFinalCheck:
-        return "original resource and mask verified; run final verify to release backing";
+        return "original resources and descriptors verified; run final verify to release backing";
     }
     return "unknown mesh trial result";
+}
+
+std::string DescribeName(RED4ext::CName name)
+{
+    const auto* text = name.ToString();
+    return fmt::format("{}({})", text ? text : "?", name.hash);
+}
+
+std::string DescribeName(const std::optional<RED4ext::CName>& name)
+{
+    return name ? DescribeName(*name) : "n/a";
+}
+
+std::string DescribeNames(const std::vector<RED4ext::CName>& names)
+{
+    std::string description = "[";
+    for (const auto name : names) {
+        if (description.size() > 1) {
+            description += ", ";
+        }
+
+        description += DescribeName(name);
+    }
+
+    return description + "]";
+}
+
+void PublishBinding(spdlog::logger& logger, const char* side, const char* role,
+                    const std::optional<IronFixer::BindingDescriptor>& binding)
+{
+    if (!binding) {
+        logger.info("[Temporary] [MCV] side={}; binding={}; absent", side, role);
+        return;
+    }
+
+    logger.info("[Temporary] [MCV] side={}; binding={}; type={}; name={}; enabled={}; "
+                "slot={}; hardTags={}; softTags={}; excludedTags={}",
+                side, role, DescribeName(binding->type), DescribeName(binding->name),
+                binding->enabled, DescribeName(binding->slot), DescribeNames(binding->hardTags),
+                DescribeNames(binding->softTags), DescribeNames(binding->excludedTags));
+}
+
+void PublishInspection(spdlog::logger& logger, const char* side,
+                       const IronFixer::MeshComponentInspection& inspection)
+{
+    const auto& descriptor = inspection.descriptor;
+    if (!descriptor.mesh) {
+        return;
+    }
+
+    logger.info("[Temporary] [MCV] side={}; weapon={}; template={}; occurrence={}; "
+                "type={}; name={}; provider={}; definition={}; resource={}/{}; "
+                "appearance={}/{}; mask={}; enabled={}; visibility={}; renderingPlane={}",
+                side, inspection.weapon.hash, inspection.entityTemplate.hash, inspection.occurrence,
+                DescribeName(descriptor.type), DescribeName(descriptor.name),
+                descriptor.appearancePath.hash, DescribeName(descriptor.appearanceName),
+                descriptor.mesh->mesh.hash, inspection.effectiveResource.hash,
+                DescribeName(descriptor.mesh->appearance),
+                DescribeName(inspection.effectiveAppearance), descriptor.mesh->chunkMask,
+                descriptor.enabled, DescribeName(inspection.visibilityAnimationParam),
+                DescribeName(inspection.renderingPlaneAnimationParam));
+
+    if (descriptor.placement) {
+        const auto& position = descriptor.placement->positionBits;
+        const auto& rotation = descriptor.placement->rotation;
+        logger.info("[Temporary] [MCV] side={}; positionBits=[{},{},{}]; "
+                    "rotation=[{},{},{},{}]",
+                    side, position[0], position[1], position[2], rotation[0], rotation[1],
+                    rotation[2], rotation[3]);
+        PublishBinding(logger, side, "parent", descriptor.placement->parent);
+    } else {
+        logger.info("[Temporary] [MCV] side={}; placement absent", side);
+    }
+
+    PublishBinding(logger, side, "skinning", descriptor.skinning);
+    logger.info("[Temporary] [MCV] side={}; bones={}; boneRigMatrixCount={}; floatTracks={}; "
+                "materialNames={}; appearances={}; nullAppearances={}",
+                side, DescribeNames(inspection.bones), inspection.boneRigMatrixCount,
+                DescribeNames(inspection.floatTracks), DescribeNames(inspection.materialNames),
+                inspection.appearances.size(), inspection.nullAppearances);
+    for (const auto& appearance : inspection.appearances) {
+        logger.info("[Temporary] [MCV] side={}; meshAppearance={}; chunkMaterials={}; tags={}",
+                    side, DescribeName(appearance.name), DescribeNames(appearance.chunkMaterials),
+                    DescribeNames(appearance.tags));
+    }
+}
+
+void PublishComparison(spdlog::logger& logger,
+                       const IronFixer::MeshCompatibilityEvidence& comparison)
+{
+    const auto& donor = comparison.donor;
+    const auto& target = comparison.target;
+    const auto& left = donor.descriptor;
+    const auto& right = target.descriptor;
+    if (!left.mesh || !right.mesh) {
+        return;
+    }
+
+    const auto hasAppearance = [](const auto& inspection, RED4ext::CName name) {
+        return std::ranges::any_of(inspection.appearances,
+                                   [&](const auto& appearance) { return appearance.name == name; });
+    };
+
+    std::vector<RED4ext::CName> sharedAppearances;
+    for (const auto& appearance : donor.appearances) {
+        if (hasAppearance(target, appearance.name)) {
+            sharedAppearances.push_back(appearance.name);
+        }
+    }
+
+    logger.info("[Temporary] [MCV] comparison; readOnly=true; sameAssembly={}; sameTemplate={}; "
+                "sameType={}; sameProvider={}; sameResource={}; sameSelectedAppearance={}; "
+                "sameMask={}; sameEnabled={}; samePlacement={}; sameSkinning={}; "
+                "sameVisibility={}; sameRenderingPlane={}; sameOrderedBones={}; sameFloatTracks={}",
+                comparison.sameAssembly, donor.entityTemplate == target.entityTemplate,
+                left.type == right.type, left.appearancePath == right.appearancePath,
+                left.mesh->mesh == right.mesh->mesh,
+                left.mesh->appearance == right.mesh->appearance,
+                left.mesh->chunkMask == right.mesh->chunkMask, left.enabled == right.enabled,
+                left.placement == right.placement, left.skinning == right.skinning,
+                donor.visibilityAnimationParam == target.visibilityAnimationParam,
+                donor.renderingPlaneAnimationParam == target.renderingPlaneAnimationParam,
+                donor.bones == target.bones, donor.floatTracks == target.floatTracks);
+    logger.info(
+        "[Temporary] [MCV] catalogue; donorHasTargetSelected={}; targetHasDonorSelected={}; "
+        "sharedAppearances={}; complete={}/{}",
+        hasAppearance(donor, right.mesh->appearance), hasAppearance(target, left.mesh->appearance),
+        DescribeNames(sharedAppearances), donor.nullAppearances == 0, target.nullAppearances == 0);
+
+    PublishInspection(logger, "donor", donor);
+    PublishInspection(logger, "target", target);
 }
 
 void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
@@ -63,37 +214,90 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                    bool retained, bool outstanding)
 {
     const auto& adapter = result.adapter;
-    logger.info("[Temporary] [MXI] action={}; status={}; reason={}; weapon={}; original={}; "
+    const auto* marker =
+        action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
+            ? "MCV"
+        : result.fallback    ? "MGB3"
+        : result.bridgeStage ? "MGB2"
+                             : "MGB";
+    logger.info("[Temporary] [{}] action={}; status={}; reason={}; weapon={}; original={}; "
                 "desired={}; adapterStatus={}; phase={}; attempted={}; refreshed={}; "
                 "verifiedSteps={}; retained={}; "
-                "outstanding={}; nativeThread={}",
-                static_cast<unsigned>(action), static_cast<unsigned>(result.status),
+                "outstanding={}; bridgeStage={}; nativeThread={}",
+                marker, static_cast<unsigned>(action), static_cast<unsigned>(result.status),
                 Label(result.status), result.weapon.hash, result.original.hash, result.desired.hash,
                 adapter ? static_cast<int>(adapter->status) : -1,
                 adapter ? static_cast<int>(adapter->phase) : -1, adapter ? adapter->attempted : 0,
                 adapter ? adapter->refreshed : 0, adapter ? adapter->verifiedSteps.size() : 0,
-                retained, outstanding, GetCurrentThreadId());
-    if (result.originalMask) {
-        logger.info("[Temporary] [MXI] originalMask={}; desiredMask=0; observedMask={}; "
-                    "declaredResource={}; effectiveResource={}",
-                    *result.originalMask,
-                    result.observedMask ? fmt::format("{}", *result.observedMask) : "n/a",
-                    result.observedResource.hash, result.effectiveResource.hash);
+                retained, outstanding,
+                result.bridgeStage ? static_cast<int>(*result.bridgeStage) : -1,
+                GetCurrentThreadId());
+    for (const auto& evidence : result.components) {
+        const auto* name = evidence.name.ToString();
+        logger.info("[Temporary] [{}] occurrence={}; name={}; nameHash={}; provider={}; "
+                    "resource={}/{}/{}; appearance={}/{}/{}; mask={}/{}; enabled={}/{}",
+                    marker, evidence.occurrence, name ? name : "?", evidence.name.hash,
+                    evidence.provider.hash, evidence.originalResource.hash,
+                    evidence.observedResource.hash, evidence.effectiveResource.hash,
+                    evidence.originalAppearance.hash, evidence.observedAppearance.hash,
+                    evidence.effectiveAppearance.hash, evidence.originalMask, evidence.observedMask,
+                    evidence.originalEnabled, evidence.observedEnabled);
+        if (action == IronFixer::MeshTrialAction::List || result.bridgeStage || result.fallback) {
+            logger.info("[Temporary] [MCV] occurrence={}; name={}; type={}; definition={}; "
+                        "visibility={}; renderingPlane={}; parent={}; skinning={}",
+                        evidence.occurrence, DescribeName(evidence.name),
+                        DescribeName(evidence.type), DescribeName(evidence.definition),
+                        DescribeName(evidence.visibilityAnimationParam),
+                        DescribeName(evidence.renderingPlaneAnimationParam),
+                        DescribeName(evidence.parentBinding), DescribeName(evidence.skinBinding));
+        }
+    }
+
+    if (result.fallback) {
+        const auto& fallback = *result.fallback;
+        logger.info(
+            "[Temporary] [MGB3] stage={}; attempted={}; accepted={}; evidence={}; "
+            "meshPresent={}; appearancePresent={}; declaredInCatalogue={}; "
+            "effectiveInCatalogue={}; effectiveCatalogueHandle={}; originalAppearanceHandle={}",
+            static_cast<unsigned>(fallback.stage), fallback.submissionAccepted.has_value(),
+            fallback.submissionAccepted ? (*fallback.submissionAccepted ? "true" : "false") : "n/a",
+            !result.components.empty(), fallback.meshPresent, fallback.appearancePresent,
+            fallback.declaredInEffectiveCatalogue, fallback.effectiveInCatalogue,
+            fallback.effectiveCatalogueHandle, fallback.originalAppearanceHandle);
+        const auto appearance = result.components.empty()
+                                    ? std::string("n/a")
+                                    : DescribeName(result.components.front().observedAppearance);
+        const auto effective = result.components.empty()
+                                   ? std::string("n/a")
+                                   : DescribeName(result.components.front().effectiveAppearance);
+        reply.Publish(fmt::format(
+            "[MGB3] {}; stage={}; declared={}; effective={}; "
+            "observedResource={}; effectiveResource={}; catalogueHandle={}; outstanding={}",
+            Label(result.status), static_cast<unsigned>(fallback.stage), appearance, effective,
+            result.observedResource.hash, result.effectiveResource.hash,
+            fallback.effectiveCatalogueHandle, outstanding));
+        return;
+    }
+
+    if (result.comparison) {
+        PublishComparison(logger, *result.comparison);
     }
 
     if (adapter) {
         for (const auto& step : adapter->verifiedSteps) {
-            logger.info("[Temporary] [MXI] adapter step verified; occurrence={}; property={}",
+            logger.info("[Temporary] [MGB] adapter step verified; occurrence={}; property={}",
                         step.occurrence, static_cast<unsigned>(step.property));
         }
     }
 
-    reply.Publish(fmt::format(
-        "[MXI] {}; original={}; desired={}; adapterStatus={}; phase={}; observedMask={}",
-        Label(result.status), result.original.hash, result.desired.hash,
-        adapter ? static_cast<int>(adapter->status) : -1,
-        adapter ? static_cast<int>(adapter->phase) : -1,
-        result.observedMask ? fmt::format("{}", *result.observedMask) : "n/a"));
+    reply.Publish(
+        fmt::format("[{}] {}; original={}; desired={}; adapterStatus={}; phase={}; bridgeStage={}; "
+                    "observedMask={}",
+                    marker, Label(result.status), result.original.hash, result.desired.hash,
+                    adapter ? static_cast<int>(adapter->status) : -1,
+                    adapter ? static_cast<int>(adapter->phase) : -1,
+                    result.bridgeStage ? static_cast<int>(*result.bridgeStage) : -1,
+                    result.observedMask ? fmt::format("{}", *result.observedMask) : "n/a"));
 }
 
 } // namespace
@@ -108,7 +312,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     const auto session = lifecycle.SessionToken();
     if (!session || !lifecycle.SessionReady() || lifecycle.PreviewOpen() || intent ||
         !intentBatches.empty() || material->active) {
-        logger->info("[Temporary] [MXI] admission rejected; action={}; ready={}; previewOpen={}",
+        logger->info("[Temporary] [MGB] admission rejected; action={}; ready={}; previewOpen={}",
                      input.action.hash, lifecycle.SessionReady(), lifecycle.PreviewOpen());
         reply->Publish(
             "Mesh trial requires gameplay outside inventory and no other appearance batch.");
@@ -118,8 +322,20 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     std::optional<MeshTrialAction> step;
     if (input.action == RED4ext::CName("capture")) {
         step = MeshTrialAction::Capture;
+    } else if (input.action == RED4ext::CName("capture_more")) {
+        step = MeshTrialAction::CaptureMore;
+    } else if (input.action == RED4ext::CName("map")) {
+        step = MeshTrialAction::Map;
+    } else if (input.action == RED4ext::CName("list")) {
+        step = MeshTrialAction::List;
+    } else if (input.action == RED4ext::CName("compare")) {
+        step = MeshTrialAction::Compare;
     } else if (input.action == RED4ext::CName("apply")) {
         step = MeshTrialAction::Apply;
+    } else if (input.action == RED4ext::CName("apply_compatible")) {
+        step = MeshTrialAction::ApplyCompatible;
+    } else if (input.action == RED4ext::CName("apply_fallback")) {
+        step = MeshTrialAction::ApplyFallback;
     } else if (input.action == RED4ext::CName("advance")) {
         step = MeshTrialAction::Advance;
     } else if (input.action == RED4ext::CName("verify")) {
@@ -131,7 +347,9 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish("Expected capture, apply, advance, verify, restore or discard.");
+        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
+                       "apply_compatible, apply_fallback, advance, verify, restore "
+                       "or discard.");
         return;
     }
 
@@ -161,30 +379,54 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
                 const auto* resolved = std::get_if<ResolvedAppearanceReconciliation>(&outcome);
                 if (!resolved) {
-                    reply->Publish("[MXI] reconciliation pipeline failed; no write.");
+                    reply->Publish("[MGB] reconciliation pipeline failed; no write.");
                     return;
                 }
 
-                const auto& groups = resolved->comparison.comparisons;
-                const auto resourcePairs =
-                    groups.empty()
-                        ? 0
-                        : std::ranges::count(groups.front().pairs,
-                                             ComponentDifference::MeshResourceAndChunkMask,
-                                             &ComponentCorrespondence::difference);
+                std::size_t resourcePairs = 0;
+                for (const auto& group : resolved->comparison.comparisons) {
+                    resourcePairs += static_cast<std::size_t>(
+                        std::ranges::count_if(group.pairs, [](const auto& pair) {
+                            return pair.difference == ComponentDifference::MeshResourceOnly ||
+                                   pair.difference ==
+                                       ComponentDifference::MeshResourceAndChunkMask ||
+                                   pair.difference ==
+                                       ComponentDifference::MeshResourceAndVisualFields;
+                        }));
+                }
                 auto plan = PlanComponentBatch(*resolved);
                 auto* batch = std::get_if<ComponentBatch>(&plan);
                 if (!batch) {
-                    sink->info("[Temporary] [MXI] plan rejected; resourcePairs={}; status={}",
+                    sink->info("[Temporary] [MGB] plan rejected; resourcePairs={}; status={}",
                                resourcePairs,
                                static_cast<unsigned>(std::get<ComponentPlanStatus>(plan)));
-                    reply->Publish("[MXI] component batch not admitted; no write.");
+                    reply->Publish("[MGB] component batch not admitted; no write.");
                     return;
                 }
 
-                sink->info("[Temporary] [MXI] worker plan; mixedResourcePairs={}; changes={}; "
+                sink->info("[Temporary] [MGB] worker plan; mixedResourcePairs={}; changes={}; "
                            "workerThread={}",
                            resourcePairs, batch->changes.size(), GetCurrentThreadId());
+                for (const auto& change : batch->changes) {
+                    const auto& descriptor =
+                        batch->baseline.components[change.occurrence].descriptor;
+                    const auto value = std::visit(
+                        [](const auto& desired) -> std::uint64_t {
+                            using Value = std::remove_cvref_t<decltype(desired)>;
+                            if constexpr (std::is_same_v<Value, RED4ext::CName> ||
+                                          std::is_same_v<Value, RED4ext::ResourcePath>) {
+                                return desired.hash;
+                            } else {
+                                return static_cast<std::uint64_t>(desired);
+                            }
+                        },
+                        change.desired);
+                    sink->info("[Temporary] [MGB] planned occurrence={}; nameHash={}; property={}; "
+                               "desired={}",
+                               change.occurrence, descriptor.name.hash, change.desired.index(),
+                               value);
+                }
+
                 if (!post([coordinator, batch = std::move(*batch), sink, reply, relevance,
                            session](NativeAccess access) mutable noexcept {
                         try {
@@ -201,24 +443,24 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                         } catch (...) {
                             try {
                                 reply->Publish(
-                                    "[MXI] native delivery failed; inspect log before retry.");
+                                    "[MGB] native delivery failed; inspect log before retry.");
                             } catch (...) {
                                 return;
                             }
                         }
                     })) {
-                    reply->Publish("[MXI] native admission rejected; no write.");
+                    reply->Publish("[MGB] native admission rejected; no write.");
                 }
             } catch (...) {
                 try {
-                    sink->error("[Temporary] [MXI] reconciliation delivery failed.");
+                    sink->error("[Temporary] [MGB] reconciliation delivery failed.");
                 } catch (...) {
                     return;
                 }
             }
         });
     if (!meshOperation) {
-        reply->Publish("[MXI] execution host rejected reconciliation; no write.");
+        reply->Publish("[MGB] execution host rejected reconciliation; no write.");
     }
 }
 
