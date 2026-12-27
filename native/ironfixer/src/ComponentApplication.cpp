@@ -12,15 +12,14 @@ namespace IronFixer {
 
 namespace {
 
-enum class MeshResourcePhase : std::uint8_t { AwaitApply, Applied, AwaitRestore, Restored };
-
 struct MeshResourceMutation {
+    ComponentBatch batch;
     std::size_t occurrence;
     RED4ext::ResourcePath desiredPath;
     RED4ext::WeakHandle<RED4ext::ent::IComponent> component;
     RED4ext::Handle<RED4ext::CMesh> original;
     RED4ext::Handle<RED4ext::CMesh> desired;
-    MeshResourcePhase phase = MeshResourcePhase::AwaitApply;
+    ComponentBatchPhase phase = ComponentBatchPhase::AwaitApplyResource;
 };
 
 } // namespace
@@ -93,6 +92,7 @@ struct Detail::AssemblyLifetimeAccess {
 namespace {
 
 using Status = ComponentWriteStatus;
+using Phase = ComponentBatchPhase;
 using Detail::NativeLiveAssembly;
 using Detail::NativeLiveAssemblyRead;
 using RED4ext::ent::Entity;
@@ -162,14 +162,23 @@ std::vector<ComponentValue> DesiredValues(const ComponentDescriptor& current,
                                           const ComponentDescriptor& desired,
                                           ComponentDifference difference)
 {
-    if (difference == ComponentDifference::MeshResourceOnly && current.mesh && desired.mesh &&
-        current.type == desired.type && current.name == desired.name && current.enabled &&
-        desired.enabled && current.placement == desired.placement &&
-        current.skinning == desired.skinning &&
+    if ((difference == ComponentDifference::MeshResourceOnly ||
+         difference == ComponentDifference::MeshResourceAndChunkMask) &&
+        current.mesh && desired.mesh && current.type == desired.type &&
+        current.name == desired.name && current.enabled && desired.enabled &&
+        current.placement == desired.placement && current.skinning == desired.skinning &&
         current.mesh->appearance == desired.mesh->appearance &&
-        current.mesh->chunkMask == desired.mesh->chunkMask &&
         current.mesh->mesh != desired.mesh->mesh && !desired.mesh->mesh.IsEmpty()) {
-        return {ComponentValue{desired.mesh->mesh}};
+        std::vector<ComponentValue> values{desired.mesh->mesh};
+        if (current.mesh->chunkMask != desired.mesh->chunkMask &&
+            difference == ComponentDifference::MeshResourceAndChunkMask) {
+            values.emplace_back(desired.mesh->chunkMask);
+        } else if (difference != ComponentDifference::MeshResourceOnly ||
+                   current.mesh->chunkMask != desired.mesh->chunkMask) {
+            return {};
+        }
+
+        return values;
     }
 
     if (!current.mesh || !desired.mesh || !SameMeshKey(current, desired) ||
@@ -192,11 +201,17 @@ std::vector<ComponentValue> DesiredValues(const ComponentDescriptor& current,
     return values;
 }
 
-bool HasResourceChange(const ComponentBatch& batch)
+const ComponentChange* ResourceChange(const ComponentBatch& batch)
 {
-    return std::ranges::any_of(batch.changes, [](const auto& change) {
+    const auto found = std::ranges::find_if(batch.changes, [](const auto& change) {
         return std::holds_alternative<RED4ext::ResourcePath>(change.desired);
     });
+    return found == batch.changes.end() ? nullptr : &*found;
+}
+
+bool HasResourceChange(const ComponentBatch& batch)
+{
+    return ResourceChange(batch) != nullptr;
 }
 
 bool ValidBatch(const ComponentBatch& batch)
@@ -206,12 +221,18 @@ bool ValidBatch(const ComponentBatch& batch)
         return false;
     }
 
-    // First resource integration is deliberately restricted to one world occurrence and
-    // does not run async resource work and synchronous visual refreshes in the same batch.
-    if (HasResourceChange(batch) &&
-        (batch.baseline.identity.context != ItemOwnerContext::World || batch.changes.size() != 1 ||
-         std::get<RED4ext::ResourcePath>(batch.changes.front().desired).IsEmpty())) {
-        return false;
+    // MRX establishes one enabled world occurrence with an unchanged appearance.
+    // Preview peers, disabled targets and resource/material combinations need their own evidence.
+    if (const auto* resource = ResourceChange(batch)) {
+        if (batch.baseline.identity.context != ItemOwnerContext::World ||
+            std::get<RED4ext::ResourcePath>(resource->desired).IsEmpty() ||
+            std::ranges::any_of(batch.changes, [&](const auto& change) {
+                return change.occurrence != resource->occurrence ||
+                       (&change != resource &&
+                        !std::holds_alternative<std::uint64_t>(change.desired));
+            })) {
+            return false;
+        }
     }
 
     for (const auto& change : batch.changes) {
@@ -478,6 +499,36 @@ bool ReadObservation(const ComponentBatch& batch, const LifecycleToken& token,
     return true;
 }
 
+bool SameResourceObservation(const LiveAssemblySnapshot& expected,
+                             const LiveAssemblySnapshot& actual)
+{
+    return SameObservation(expected, actual) &&
+           std::ranges::equal(
+               expected.components, actual.components,
+               [](const auto& a, const auto& b) { return a.id.unk00 == b.id.unk00; });
+}
+
+// A resource batch also witnesses the component itself, not just its owning item.
+bool MatchesResourceWitness(const AssemblyLifetime* lifetime, NativeLiveAssembly& live)
+{
+    const auto* retained = Detail::AssemblyLifetimeAccess::Resource(lifetime);
+    if (!retained) {
+        return true;
+    }
+
+    const auto access = Detail::ReadSkinnedComponent(live, retained->occurrence);
+    const auto exact = retained->component.Lock();
+    return access && exact && exact.GetPtr() == access->handle.GetPtr();
+}
+
+bool SameWriteObservation(const LiveAssemblySnapshot& expected, const LiveAssemblySnapshot& actual,
+                          const AssemblyLifetime* lifetime)
+{
+    return Detail::AssemblyLifetimeAccess::Resource(lifetime)
+               ? SameResourceObservation(expected, actual)
+               : SameObservation(expected, actual);
+}
+
 ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                 bool restore, AssemblyLifetime* capture,
                                 const AssemblyLifetime* lifetime)
@@ -500,7 +551,12 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
 
         auto& initial = std::get<NativeLiveAssembly>(read);
         if (!(restore ? IsRestorable(batch, initial.snapshot)
-                      : SameObservation(batch.baseline, initial.snapshot))) {
+                      : SameWriteObservation(batch.baseline, initial.snapshot, lifetime)) ||
+            !MatchesResourceWitness(lifetime, initial) ||
+            (Detail::AssemblyLifetimeAccess::Resource(lifetime) &&
+             !std::ranges::equal(
+                 batch.baseline.components, initial.snapshot.components,
+                 [](const auto& a, const auto& b) { return a.id.unk00 == b.id.unk00; }))) {
             result.status = Status::ObservationChanged;
             return result;
         }
@@ -597,9 +653,10 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
                 return result;
             }
 
-            const auto& refreshed = std::get<NativeLiveAssembly>(read);
+            auto& refreshed = std::get<NativeLiveAssembly>(read);
             if (!Detail::AssemblyLifetimeAccess::Matches(lifetime, refreshed.item) ||
-                !SameObservation(expected, refreshed.snapshot)) {
+                !MatchesResourceWitness(lifetime, refreshed) ||
+                !SameWriteObservation(expected, refreshed.snapshot, lifetime)) {
                 result.status = Status::VerificationFailed;
                 return result;
             }
@@ -615,16 +672,32 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
     return result;
 }
 
-bool SameResourceObservation(const LiveAssemblySnapshot& expected,
-                             const LiveAssemblySnapshot& actual)
+enum class ResourceAction : std::uint8_t { Apply, Advance, Restore, VerifyApplied, VerifyRestored };
+
+// The descriptor stage starts from the resource-only desired snapshot. This is a
+// derived value, never a newly adopted live baseline.
+ComponentBatch DescriptorStage(const ComponentBatch& batch, const ComponentChange& resource)
 {
-    return SameObservation(expected, actual) &&
-           std::ranges::equal(
-               expected.components, actual.components,
-               [](const auto& a, const auto& b) { return a.id.unk00 == b.id.unk00; });
+    ComponentBatch stage{batch.baseline, {}};
+    SetValue(stage.baseline.components[resource.occurrence].descriptor, resource.desired);
+    for (const auto& change : batch.changes) {
+        if (&change != &resource) {
+            stage.changes.push_back(change);
+        }
+    }
+
+    return stage;
 }
 
-enum class ResourceAction : std::uint8_t { Apply, VerifyApplied, Restore, VerifyRestored };
+void MergeStage(ComponentWriteResult& result, const ComponentWriteResult& stage)
+{
+    result.status = stage.status;
+    result.attempted += stage.attempted;
+    result.refreshed += stage.refreshed;
+    result.assemblyFailure = stage.assemblyFailure;
+    result.verifiedSteps.insert(result.verifiedSteps.end(), stage.verifiedSteps.begin(),
+                                stage.verifiedSteps.end());
+}
 
 // Codeware owns the asynchronous engine jobs and weak refresh callback. We only own the
 // native-local witness and resource handles. An observed mesh is not a job-system fence.
@@ -634,8 +707,19 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
 {
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
-        if (!ValidBatch(batch) || !HasResourceChange(batch) || !lifetime) {
+        const auto* change = ResourceChange(batch);
+        if (!ValidBatch(batch) || !change || !lifetime) {
             return result;
+        }
+
+        auto* retained = Detail::AssemblyLifetimeAccess::Resource(lifetime);
+        if (retained) {
+            result.phase = retained->phase;
+            if (!SameResourceObservation(batch.baseline, retained->batch.baseline) ||
+                batch.changes != retained->batch.changes) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
         }
 
         if (token.stop_requested()) {
@@ -649,44 +733,46 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
         }
 
         auto& live = std::get<NativeLiveAssembly>(read);
-        const auto& change = batch.changes.front();
-        const auto& originalDescriptor = batch.baseline.components[change.occurrence].descriptor;
+        const auto& originalDescriptor = batch.baseline.components[change->occurrence].descriptor;
         if (!originalDescriptor.mesh) {
             return result;
         }
 
         const auto originalPath = originalDescriptor.mesh->mesh;
-        const auto originalAppearance = originalDescriptor.mesh->appearance;
-        const auto desiredPath = std::get<RED4ext::ResourcePath>(change.desired);
+        const auto appearance = originalDescriptor.mesh->appearance;
+        const auto desiredPath = std::get<RED4ext::ResourcePath>(change->desired);
+        const auto descriptors = DescriptorStage(batch, *change);
         const auto desired = DesiredSnapshot(batch);
         if (!desired) {
             return result;
         }
 
         const bool originalObserved = SameResourceObservation(batch.baseline, live.snapshot);
+        const bool resourceObserved = SameResourceObservation(descriptors.baseline, live.snapshot);
         const bool desiredObserved = SameResourceObservation(*desired, live.snapshot);
-        if (!originalObserved && !desiredObserved) {
+        if (!originalObserved && !resourceObserved && !desiredObserved) {
             result.status = Status::ObservationChanged;
             return result;
         }
 
-        const auto access = Detail::ReadSkinnedComponent(live, change.occurrence);
+        const auto access = Detail::ReadSkinnedComponent(live, change->occurrence);
         if (!access) {
             result.status = Status::ObservationChanged;
             return result;
         }
 
         auto& component = *access->component;
-        auto* retained = Detail::AssemblyLifetimeAccess::Resource(lifetime);
         if (action == ResourceAction::Apply) {
             if (!capture || retained || !originalObserved ||
-                !Detail::EffectiveMeshMatches(component, originalPath, originalAppearance)) {
+                !Detail::EffectiveMeshMatches(component, originalPath, appearance)) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
 
             const auto method = Detail::FindMeshChangeMethod(component);
-            if (!method) {
+            if (!method || std::ranges::any_of(descriptors.changes, [&](const auto& entry) {
+                    return !GetRefreshAccess(live, entry);
+                })) {
                 result.status = Status::RefreshUnavailable;
                 return result;
             }
@@ -699,12 +785,14 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             }
 
             Detail::AssemblyLifetimeAccess::RetainResource(
-                *capture, {change.occurrence,
+                *capture, {batch,
+                           change->occurrence,
                            desiredPath,
                            RED4ext::WeakHandle<IComponent>(access->handle),
                            component.meshHandle,
                            {},
-                           MeshResourcePhase::AwaitApply});
+                           Phase::AwaitApplyResource});
+            result.phase = Phase::AwaitApplyResource;
             ++result.attempted;
             result.status = Detail::SubmitMeshChange(component, *method, desiredPath)
                                 ? Status::Pending
@@ -713,7 +801,7 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
         }
 
         if (!retained || !Detail::AssemblyLifetimeAccess::Matches(lifetime, live.item) ||
-            retained->occurrence != change.occurrence || !retained->original ||
+            retained->occurrence != change->occurrence || !retained->original ||
             retained->original->path != originalPath || retained->desiredPath != desiredPath) {
             result.status = Status::ObservationChanged;
             return result;
@@ -725,67 +813,187 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             return result;
         }
 
-        const bool restoring = action == ResourceAction::VerifyRestored;
-        const bool applied =
-            desiredObserved &&
-            Detail::EffectiveMeshMatches(component, desiredPath, originalAppearance) &&
+        const bool resourceEffective =
+            Detail::EffectiveMeshMatches(component, desiredPath, appearance) &&
             (!retained->desired || retained->desired.GetPtr() == component.meshHandle.GetPtr());
-        const bool restored =
-            originalObserved &&
-            Detail::EffectiveMeshMatches(component, originalPath, originalAppearance) &&
+        const bool originalEffective =
+            originalObserved && Detail::EffectiveMeshMatches(component, originalPath, appearance) &&
             retained->original.GetPtr() == component.meshHandle.GetPtr();
+        auto phase = [&](Phase value) {
+            retained->phase = value;
+            result.phase = value;
+        };
+        auto verified = [&] {
+            for (const auto& entry : batch.changes) {
+                result.verifiedSteps.push_back(
+                    {entry.occurrence, static_cast<ComponentProperty>(entry.desired.index())});
+            }
+            result.status = Status::Verified;
+        };
+
+        // Terminal observation is independent of whether the caller asks to advance
+        // or performs a read-only check. Only Advance transitions pending phases.
+        if (action == ResourceAction::VerifyApplied || action == ResourceAction::VerifyRestored) {
+            const bool restoring = action == ResourceAction::VerifyRestored;
+            if (retained->phase == (restoring ? Phase::Restored : Phase::Applied) &&
+                (restoring ? originalEffective : desiredObserved && resourceEffective)) {
+                verified();
+            } else {
+                result.status = retained->phase == Phase::DescriptorFailure ||
+                                        retained->phase == Phase::Applied ||
+                                        retained->phase == Phase::Restored
+                                    ? Status::VerificationFailed
+                                    : Status::Pending;
+            }
+
+            return result;
+        }
+
         if (action == ResourceAction::Restore) {
-            if (retained->phase == MeshResourcePhase::Restored && restored) {
-                result.status = Status::Verified;
+            if (retained->phase == Phase::Restored) {
+                if (originalEffective) {
+                    verified();
+                } else {
+                    result.status = Status::ObservationChanged;
+                }
+
                 return result;
             }
 
-            if (retained->phase != MeshResourcePhase::Applied || !applied) {
-                // In-flight or unexpected state is never permission to submit a second change.
+            if (retained->phase == Phase::AwaitApplyResource ||
+                retained->phase == Phase::AwaitRestoreResource) {
                 result.status = Status::Pending;
                 return result;
             }
 
-            const auto method = Detail::FindMeshChangeMethod(component);
-            if (!method) {
+            if (!resourceEffective || (!resourceObserved && !desiredObserved)) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+
+            if (!Detail::FindMeshChangeMethod(component)) {
                 result.status = Status::RefreshUnavailable;
                 return result;
             }
 
-            if (token.stop_requested()) {
-                result.status = Status::Cancelled;
+            // The original appearance/mask must be observed before changing the resource
+            // back. A failed descriptor write is not permission to submit a resource.
+            if (!descriptors.changes.empty()) {
+                phase(Phase::DescriptorFailure);
+                MergeStage(result, WriteBatch(descriptors, token, true, nullptr, lifetime));
+                if (result.status != Status::Verified) {
+                    return result;
+                }
+            }
+
+            // Reacquire after a descriptor refresh; never retain an old pointer across it.
+            NativeLiveAssemblyRead restoredRead{LiveAssemblyFailure{}};
+            if (!ReadObservation(batch, token, restoredRead, result)) {
                 return result;
             }
 
-            retained->phase = MeshResourcePhase::AwaitRestore;
+            auto& restoredLive = std::get<NativeLiveAssembly>(restoredRead);
+            const auto restoredAccess =
+                Detail::ReadSkinnedComponent(restoredLive, change->occurrence);
+            if (!restoredAccess ||
+                !Detail::AssemblyLifetimeAccess::Matches(lifetime, restoredLive.item) ||
+                !SameResourceObservation(descriptors.baseline, restoredLive.snapshot) ||
+                restoredAccess->handle.GetPtr() != exact.GetPtr() ||
+                !Detail::EffectiveMeshMatches(*restoredAccess->component, desiredPath,
+                                              appearance) ||
+                retained->desired.GetPtr() != restoredAccess->component->meshHandle.GetPtr()) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+
+            const auto method = Detail::FindMeshChangeMethod(*restoredAccess->component);
+            if (!method || token.stop_requested()) {
+                result.status =
+                    token.stop_requested() ? Status::Cancelled : Status::RefreshUnavailable;
+                return result;
+            }
+
+            phase(Phase::AwaitRestoreResource);
             ++result.attempted;
-            result.status = Detail::SubmitMeshChange(component, *method, originalPath)
-                                ? Status::Pending
-                                : Status::RefreshFailed;
+            result.status =
+                Detail::SubmitMeshChange(*restoredAccess->component, *method, originalPath)
+                    ? Status::Pending
+                    : Status::RefreshFailed;
             return result;
         }
 
-        if ((restoring && retained->phase != MeshResourcePhase::AwaitRestore &&
-             retained->phase != MeshResourcePhase::Restored) ||
-            (!restoring && retained->phase != MeshResourcePhase::AwaitApply &&
-             retained->phase != MeshResourcePhase::Applied)) {
-            return result;
-        }
+        switch (retained->phase) {
+        case Phase::AwaitApplyResource:
+            if (!resourceObserved || !resourceEffective) {
+                result.status = desiredObserved && !resourceObserved ? Status::ObservationChanged
+                                                                     : Status::Pending;
+                return result;
+            }
 
-        if (restoring ? !restored : !applied) {
-            result.status = Status::Pending;
-            return result;
-        }
-
-        if (restoring) {
-            retained->phase = MeshResourcePhase::Restored;
-        } else {
             retained->desired = component.meshHandle;
-            retained->phase = MeshResourcePhase::Applied;
-        }
+            if (descriptors.changes.empty()) {
+                phase(Phase::Applied);
+                verified();
+                return result;
+            }
 
-        result.verifiedSteps.push_back({change.occurrence, ComponentProperty::MeshResource});
-        result.status = Status::Verified;
+            result.verifiedSteps.push_back({change->occurrence, ComponentProperty::MeshResource});
+            // Attempt once. Retain the intermediate state on failure for explicit restoration.
+            phase(Phase::DescriptorFailure);
+            MergeStage(result, WriteBatch(descriptors, token, false, nullptr, lifetime));
+            if (result.status == Status::Verified) {
+                phase(Phase::AwaitDescriptorVerification);
+                result.status = Status::Pending;
+            }
+
+            return result;
+
+        case Phase::AwaitDescriptorVerification:
+            if (!desiredObserved || !resourceEffective) {
+                result.status = desiredObserved ? Status::Pending : Status::VerificationFailed;
+                return result;
+            }
+
+            phase(Phase::Applied);
+            verified();
+            return result;
+
+        case Phase::AwaitRestoreResource:
+            if (!originalEffective) {
+                result.status = desiredObserved && !resourceObserved ? Status::ObservationChanged
+                                                                     : Status::Pending;
+                return result;
+            }
+
+            phase(Phase::Restored);
+            verified();
+            return result;
+
+        case Phase::Applied:
+            if (desiredObserved && resourceEffective) {
+                verified();
+            } else {
+                result.status = Status::VerificationFailed;
+            }
+
+            return result;
+
+        case Phase::Restored:
+            if (originalEffective) {
+                verified();
+            } else {
+                result.status = Status::VerificationFailed;
+            }
+
+            return result;
+
+        case Phase::DescriptorFailure:
+            result.status = Status::VerificationFailed;
+            return result;
+
+        case Phase::None:
+            return result;
+        }
     } catch (...) {
         result.status = Status::UnexpectedException;
     }
@@ -876,7 +1084,8 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
 
         const auto& current = batch.baseline.components[pair.currentIndex].descriptor;
         const auto& desired = (*target.components)[pair.desiredIndex];
-        if (pair.difference == ComponentDifference::MeshResourceOnly &&
+        if ((pair.difference == ComponentDifference::MeshResourceOnly ||
+             pair.difference == ComponentDifference::MeshResourceAndChunkMask) &&
             (!target.allowMeshResourceReplacement || previewPeerEvidence)) {
             return ComponentPlanStatus::UnsupportedComparison;
         }
@@ -942,7 +1151,17 @@ ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const Life
         return RunResourceBatch(batch, token, ResourceAction::Apply, lifetime, lifetime);
     }
 
+    if (Detail::AssemblyLifetimeAccess::Resource(lifetime)) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
     return WriteBatch(batch, token, false, lifetime, lifetime);
+}
+
+ComponentWriteResult AdvanceComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
+                                           AssemblyLifetime& lifetime)
+{
+    return RunResourceBatch(batch, token, ResourceAction::Advance, nullptr, &lifetime);
 }
 
 ComponentWriteResult RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
@@ -950,6 +1169,10 @@ ComponentWriteResult RestoreComponentBatch(const ComponentBatch& batch, const Li
 {
     if (HasResourceChange(batch)) {
         return RunResourceBatch(batch, token, ResourceAction::Restore, nullptr, lifetime);
+    }
+
+    if (Detail::AssemblyLifetimeAccess::Resource(lifetime)) {
+        return {Status::InvalidBatch, 0, 0, {}};
     }
 
     return WriteBatch(batch, token, true, nullptr, lifetime);
@@ -967,7 +1190,7 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
 
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
-        if (!ValidBatch(batch)) {
+        if (!ValidBatch(batch) || Detail::AssemblyLifetimeAccess::Resource(lifetime)) {
             return result;
         }
 

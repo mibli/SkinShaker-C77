@@ -163,6 +163,29 @@ TEST_F(AppearanceReconciliationTest, MaterialOnlyDifferenceRequiresEqualOtherCap
     EXPECT_EQ(enabled.comparisons[0].pairs[0].difference, Difference::EnabledOnly);
 }
 
+TEST_F(AppearanceReconciliationTest, ResourceAndMaskPairRequiresExplicitOptIn)
+{
+    std::vector<Descriptor> values{components[0].descriptor, components[1].descriptor};
+    values[0].mesh = Mesh{42, 6, 0};
+    target.components = values;
+    const auto notAdmitted = CompareOne();
+    ASSERT_EQ(notAdmitted.comparisons[0].pairs.size(), 1U);
+    EXPECT_EQ(notAdmitted.comparisons[0].unmatchedCurrent, (std::vector<std::size_t>{0}));
+
+    target.allowMeshResourceReplacement = true;
+    const auto mixed = CompareOne();
+    ASSERT_EQ(mixed.comparisons[0].pairs.size(), 2U);
+    EXPECT_EQ(mixed.comparisons[0].pairs[0].difference, Difference::MeshResourceAndChunkMask);
+    EXPECT_EQ(mixed.comparisons[0].pairs[1].difference, Difference::EqualValues);
+    EXPECT_TRUE(mixed.comparisons[0].unmatchedCurrent.empty());
+    EXPECT_TRUE(mixed.comparisons[0].unmatchedDesired.empty());
+
+    values[0].mesh = Mesh{42, 6, 7};
+    target.components = values;
+    const auto resource = CompareOne();
+    EXPECT_EQ(resource.comparisons[0].pairs[0].difference, Difference::MeshResourceOnly);
+}
+
 TEST_F(AppearanceReconciliationTest, DistinguishesAbsentDescriptorsFromExplicitEmpty)
 {
     target.components.reset();

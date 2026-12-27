@@ -35,6 +35,8 @@ using ComponentValue = std::variant<RED4ext::CName, std::uint64_t, bool, RED4ext
 struct ComponentChange {
     std::size_t occurrence;
     ComponentValue desired;
+
+    bool operator==(const ComponentChange&) const = default;
 };
 
 /** Value-only native component recipe and restoration baseline. Every repeated
@@ -53,8 +55,8 @@ struct AssemblyLifetimeAccess;
 
 /** Native-only weak witness of the exact item object captured before component mutation.
  * Does not keep the entity alive. Never send it to the worker or use it as a slot lookup.
- * Resource-only batches additionally retain the exact component weak witness and original/
- * observed desired mesh handles. Move-only; release on the verified engine context.
+ * Resource batches additionally retain the immutable batch, exact component weak witness and
+ * original/ observed desired mesh handles. Move-only; release on the verified engine context.
  */
 class AssemblyLifetime {
   public:
@@ -87,8 +89,8 @@ using ComponentPlan = std::variant<ComponentBatch, ComponentPlanStatus>;
  * unambiguous pairing and only equal or supported visual property differences; reject missing,
  * structural or unsupported repeated occurrences. An optional second preview-only comparison is
  * peer evidence: match each repeated occurrence independently and require agreement with the
- * selected group. Explicit opt-in permits one world resource-only change, not mixed batches.
- * Never apply unrelated witness differences or request resources here.
+ * selected group. Explicit opt-in permits one enabled world resource occurrence, optionally with a
+ * mask change. Never apply unrelated witness differences or request resources here.
  */
 [[nodiscard]] ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                                bool previewPeerEvidence = false);
@@ -106,6 +108,19 @@ enum class ComponentWriteStatus : std::uint8_t {
     Pending
 };
 
+/** Native-local phase of a resource-capable batch. None is used for synchronous batches.
+ * Pending phases must be advanced explicitly; observed descriptor state is not a job fence.
+ */
+enum class ComponentBatchPhase : std::uint8_t {
+    None,
+    AwaitApplyResource,
+    AwaitDescriptorVerification,
+    Applied,
+    DescriptorFailure,
+    AwaitRestoreResource,
+    Restored
+};
+
 enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled, MeshResource };
 
 struct VerifiedComponentChange {
@@ -119,38 +134,42 @@ struct ComponentWriteResult {
     std::size_t refreshed = 0;
     std::optional<LiveAssemblyFailure> assemblyFailure;
     std::vector<VerifiedComponentChange> verifiedSteps{};
+    ComponentBatchPhase phase = ComponentBatchPhase::None;
 };
 
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the
- * entire baseline and every affected occurrence/method before changing any field. Use
- * runtime-checked LoadAppearance(Bool)->Bool, RefreshAppearance()->Bool or Toggle(Bool)->Void.
- * Apply appearance, then mask, then enabled changes; restore in reverse. Verify copied
- * descriptors after each write. No record/layout edits. A single explicitly planned world
- * resource change instead submits ChangeResource(wait=false), returns Pending, and requires a
- * lifetime witness. Caller retains batch before invoking and must retain it after attempted
- * writes. Do not submit restoration of a pending resource change before applied verification.
- * This is not atomic. An optional lifetime witness binds before mutation; a previously bound
- * witness must match the reacquired item.
+ * entire baseline and every affected occurrence/method before changing any field.
+ * Synchronous batches apply appearance, mask, enabled in order; resource batches
+ * submit ChangeResource(wait=false) first and return Pending. Resource batches require
+ * a lifetime witness. Retain the immutable batch and native backing after any attempt.
+ * This is not atomic; no record/layout edits.
  */
 [[nodiscard]] ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch,
                                                        const LifecycleToken& token,
                                                        AssemblyLifetime* lifetime = nullptr);
 
-/** [VerifiedEngineContext] Restore only the same exact attached assembly, accepting
- * original or requested values for each selected property, with all other captured fields equal.
- * Does not act on a replacement, detached component or unexpected third value. Resource-only
- * batches reuse retained resource handles and return Pending after submission; a failed restore
- * is explicit and must not be interpreted as successful cleanup. A supplied weak witness must match
- * the reacquired object. Repeated invocation on an already restored assembly is safe.
+/** [VerifiedEngineContext] Advance a previously admitted resource batch without blocking.
+ * Verify its effective resource before applying descriptors; then verify the complete state
+ * in another invocation. Also observes pending restoration. Never replay a submitted resource
+ * or an attempted descriptor stage. Retain backing on Pending or failure.
+ */
+[[nodiscard]] ComponentWriteResult AdvanceComponentBatch(const ComponentBatch& batch,
+                                                         const LifecycleToken& token,
+                                                         AssemblyLifetime& lifetime);
+
+/** [VerifiedEngineContext] Restore only the same exact attached assembly. Synchronous batches
+ * restore in reverse order. Resource batches restore descriptors first, then submit original
+ * resource and return Pending; AdvanceComponentBatch verifies completion. No restore is
+ * submitted while initial resource application is pending. A failed stage is not retirement.
  */
 [[nodiscard]] ComponentWriteResult
 RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                       const AssemblyLifetime* lifetime = nullptr);
 
-/** [VerifiedEngineContext] Read-only verification after renderer time has elapsed.
- * Compare exact identity, order, provenance, all copied fields and requested component values
- * (or original values if restored). Resource verification also checks effective mesh/appearance
- * handles and advances the retained resource phase. No renderer-readiness or job-fence guarantee.
+/** [VerifiedEngineContext] Read-only verification of the full applied or restored state.
+ * Resource batches must have reached the corresponding terminal phase through Advance;
+ * verify never submits or advances. Checks exact identity, copied fields, and effective
+ * mesh/appearance handles. No renderer-readiness or job-fence guarantee.
  */
 [[nodiscard]] ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool restored,
                                                         const LifecycleToken& token,

@@ -3,7 +3,6 @@
 #include "MeshResourceAccess.hpp"
 
 #include <algorithm>
-#include <stdexcept>
 
 namespace IronFixer {
 namespace {
@@ -11,16 +10,7 @@ namespace {
 using Status = MeshTrialStatus;
 using WriteStatus = ComponentWriteStatus;
 
-enum class Phase : std::uint8_t {
-    Donor,
-    MaskOnly,
-    AwaitApply,
-    AwaitFinalApply,
-    Applied,
-    AwaitRestore,
-    AwaitFinalRestore,
-    Failed
-};
+using Phase = ComponentBatchPhase;
 
 std::optional<std::size_t> FindUnique(const LiveAssemblySnapshot& snapshot, RED4ext::CName name)
 {
@@ -59,6 +49,7 @@ Status AdapterFailure(WriteStatus status)
     case WriteStatus::UnexpectedException:
         return Status::InvocationUnconfirmed;
     case WriteStatus::Pending:
+        return Status::Pending;
     case WriteStatus::VerificationFailed:
         return Status::EffectiveResourceNotObserved;
     case WriteStatus::Verified:
@@ -68,40 +59,20 @@ Status AdapterFailure(WriteStatus status)
     return Status::InvalidPhase;
 }
 
-// A trial has exactly one selected mesh occurrence, checked before staging.
-auto& TrialMesh(auto& batch)
-{
-    auto& mesh = batch.baseline.components.at(batch.changes.front().occurrence).descriptor.mesh;
-    if (!mesh) {
-        throw std::logic_error("Trial batch has no mesh descriptor");
-    }
-
-    return *mesh;
-}
-
-// Copy only the expected mask, never replace the exact observation with a fresh baseline.
-ComponentBatch WithMask(const ComponentBatch& batch, std::uint64_t mask)
-{
-    auto copy = batch;
-    TrialMesh(copy).chunkMask = mask;
-    return copy;
-}
-
-std::uint64_t OriginalMask(const MeshTrialPlan& plan)
-{
-    return TrialMesh(plan.mask).chunkMask;
-}
-
-void ReadTrialEvidence(const MeshTrialPlan& plan, const LifecycleToken& session,
+void ReadTrialEvidence(const ComponentBatch& batch, const LifecycleToken& session,
                        MeshTrialResult& result)
 {
-    result.order = plan.order;
-    result.originalMask = OriginalMask(plan);
+    const auto index = batch.changes.front().occurrence;
+    const auto& expected = batch.baseline.components.at(index);
+    if (!expected.descriptor.mesh) {
+        return;
+    }
+
+    result.originalMask = expected.descriptor.mesh->chunkMask;
+    result.original = expected.descriptor.mesh->mesh;
     auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
     auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
-    const auto index = plan.resource.changes.front().occurrence;
-    const auto& expected = plan.resource.baseline.components.at(index);
-    if (!live || live->snapshot.identity != plan.resource.baseline.identity ||
+    if (!live || live->snapshot.identity != batch.baseline.identity ||
         index >= live->snapshot.components.size()) {
         return;
     }
@@ -123,44 +94,15 @@ void ReadTrialEvidence(const MeshTrialPlan& plan, const LifecycleToken& session,
 
 } // namespace
 
-std::optional<MeshTrialPlan> PlanMeshResourceTrial(ComponentBatch resource, MeshTrialOrder order)
-{
-    if (resource.changes.size() != 1) {
-        return {};
-    }
-
-    const auto& change = resource.changes.front();
-    const auto* path = std::get_if<RED4ext::ResourcePath>(&change.desired);
-    if (!path || path->IsEmpty() || change.occurrence >= resource.baseline.components.size() ||
-        resource.baseline.identity.context != ItemOwnerContext::World) {
-        return {};
-    }
-
-    const auto& mesh = resource.baseline.components[change.occurrence].descriptor.mesh;
-    if (!mesh || mesh->chunkMask == 0) {
-        return {};
-    }
-
-    ComponentBatch mask{resource.baseline, {{change.occurrence, std::uint64_t{0}}}};
-    if (order == MeshTrialOrder::MaskBeforeResource) {
-        resource = WithMask(resource, 0);
-    } else {
-        TrialMesh(mask).mesh = *path;
-    }
-
-    return MeshTrialPlan{order, std::move(resource), std::move(mask)};
-}
-
 struct MeshResourceTrial::Backing {
     LifecycleToken session;
-    Phase phase = Phase::Donor;
     LiveAssemblyIdentity donorIdentity;
     RED4ext::ResourcePath donorTemplate;
     ComponentDescriptor donorDescriptor;
     RED4ext::Handle<RED4ext::CMesh> donor;
-    std::optional<MeshTrialPlan> plan;
+    std::optional<ComponentBatch> batch;
     AssemblyLifetime lifetime;
-    bool maskReset = false;
+    bool restoring = false;
 };
 
 MeshResourceTrial::MeshResourceTrial() noexcept = default;
@@ -173,7 +115,7 @@ bool MeshResourceTrial::Active() const noexcept
 
 bool MeshResourceTrial::Outstanding() const noexcept
 {
-    return backing && backing->plan.has_value();
+    return backing && backing->batch.has_value();
 }
 
 bool MeshResourceTrial::SessionExpired() const noexcept
@@ -252,165 +194,45 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     }
 
     auto& trial = *backing;
-    auto& plan = trial.plan.value();
-    const bool maskFirst = plan.order == MeshTrialOrder::MaskBeforeResource;
-    const auto& resource = plan.resource;
-    result.weapon = resource.baseline.identity.weapon;
+    const auto& batch = trial.batch.value();
+    result.weapon = batch.baseline.identity.weapon;
     result.desired = trial.donor->path;
-    result.original = TrialMesh(resource).mesh;
-    auto finish = [&](Status status, bool close = false) {
-        result.status = status;
-        ReadTrialEvidence(plan, session, result);
-        result.maskReset = trial.maskReset;
-        if (close) {
+
+    if (action == MeshTrialAction::Advance) {
+        result.adapter = AdvanceComponentBatch(batch, session, trial.lifetime);
+    } else if (action == MeshTrialAction::Restore) {
+        result.adapter = RestoreComponentBatch(batch, session, &trial.lifetime);
+    } else if (action == MeshTrialAction::Verify) {
+        result.adapter = VerifyComponentBatch(batch, trial.restoring, session, &trial.lifetime);
+    } else {
+        return result;
+    }
+
+    const auto& adapter = result.adapter.value();
+    if (adapter.phase == Phase::AwaitRestoreResource || adapter.phase == Phase::Restored) {
+        trial.restoring = true;
+    }
+
+    ReadTrialEvidence(batch, session, result);
+    if (adapter.status == WriteStatus::Verified) {
+        if (trial.restoring && action == MeshTrialAction::Verify) {
+            result.status = Status::RestoredObserved;
             Close(true);
+        } else {
+            result.status =
+                trial.restoring ? Status::RestoredAwaitingFinalCheck : Status::AppliedObserved;
         }
-
-        return std::move(result);
-    };
-
-    // The mask is the only permitted alternative field. Independently validate the
-    // complete assembly and effective mesh before classifying a reset as observed.
-    auto verifyResource = [&](bool restoring, bool masked) {
-        result.adapter =
-            VerifyComponentBatch(WithMask(resource, masked ? std::uint64_t{0} : OriginalMask(plan)),
-                                 restoring, session, &trial.lifetime);
-        if (masked && result.adapter.value().status == WriteStatus::ObservationChanged) {
-            auto alternate = WithMask(resource, OriginalMask(plan));
-            auto checked = VerifyComponentBatch(alternate, restoring, session, &trial.lifetime);
-            if (checked.status == WriteStatus::Verified) {
-                trial.maskReset = true;
-                result.adapter = std::move(checked);
-                if (maskFirst) {
-                    plan.resource = std::move(alternate);
-                }
-            } else if (checked.status == WriteStatus::Pending) {
-                // The exact alternate snapshot was recognized, but the effective mesh
-                // has not arrived yet. Do not label an in-flight transition as a reset.
-                result.adapter = std::move(checked);
-            }
-        }
-
-        return result.adapter.value().status;
-    };
-
-    if (action == MeshTrialAction::Restore) {
-        // Recover the synchronous stage if no resource submission was attempted.
-        if (trial.phase == Phase::MaskOnly) {
-            result.maskAdapter = RestoreComponentBatch(plan.mask, session, &trial.lifetime);
-            return finish(result.maskAdapter.value().status == WriteStatus::Verified
-                              ? Status::MaskOnlyRestored
-                              : Status::DescriptorWriteFailed,
-                          result.maskAdapter.value().status == WriteStatus::Verified);
-        }
-
-        if (trial.phase != Phase::Applied) {
-            return finish(Status::InvalidPhase);
-        }
-
-        if (!maskFirst) {
-            const auto checked = verifyResource(false, !trial.maskReset);
-            if (checked != WriteStatus::Verified) {
-                return finish(AdapterFailure(checked));
-            }
-
-            result.maskAdapter = RestoreComponentBatch(plan.mask, session, &trial.lifetime);
-            if (result.maskAdapter.value().status != WriteStatus::Verified) {
-                trial.phase = Phase::Failed;
-                return finish(Status::DescriptorWriteFailed);
-            }
-        }
-
-        result.adapter = RestoreComponentBatch(resource, session, &trial.lifetime);
-        if (result.adapter.value().attempted != 0) {
-            trial.phase = Phase::AwaitRestore;
-        } else if (!maskFirst) {
-            // Mask was restored, so subsequent verification needs the unmasked baseline.
-            trial.phase = Phase::Failed;
-        }
-
-        return finish(result.adapter.value().status == WriteStatus::Pending &&
-                              result.adapter.value().attempted != 0
-                          ? Status::RestoreSubmitted
-                          : AdapterFailure(result.adapter.value().status));
+    } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Restore &&
+               adapter.phase == Phase::AwaitRestoreResource && adapter.attempted != 0) {
+        result.status = Status::RestoreSubmitted;
+    } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Advance &&
+               adapter.phase == Phase::AwaitDescriptorVerification && adapter.attempted != 0) {
+        result.status = Status::DescriptorVerificationPending;
+    } else {
+        result.status = AdapterFailure(adapter.status);
     }
 
-    if (trial.phase == Phase::MaskOnly) {
-        result.maskAdapter = VerifyComponentBatch(plan.mask, false, session, &trial.lifetime);
-        if (result.maskAdapter.value().status != WriteStatus::Verified) {
-            return finish(Status::DescriptorWriteFailed);
-        }
-
-        result.adapter = ApplyComponentBatch(resource, session, &trial.lifetime);
-        if (result.adapter.value().attempted != 0) {
-            trial.phase = Phase::AwaitApply;
-        }
-
-        return finish(result.adapter.value().status == WriteStatus::Pending &&
-                              result.adapter.value().attempted != 0
-                          ? Status::ApplySubmitted
-                          : AdapterFailure(result.adapter.value().status));
-    }
-
-    if (trial.phase == Phase::AwaitApply) {
-        const auto checked = verifyResource(false, maskFirst);
-        if (checked != WriteStatus::Verified) {
-            return finish(AdapterFailure(checked));
-        }
-
-        if (!maskFirst) {
-            result.maskAdapter = ApplyComponentBatch(plan.mask, session, &trial.lifetime);
-            if (result.maskAdapter.value().status != WriteStatus::Verified) {
-                trial.phase = Phase::Failed;
-                return finish(Status::DescriptorWriteFailed);
-            }
-
-            trial.phase = Phase::AwaitFinalApply;
-            return finish(Status::MaskApplied);
-        }
-
-        trial.phase = Phase::Applied;
-        return finish(trial.maskReset ? Status::AppliedMaskReset : Status::AppliedObserved);
-    }
-
-    if (trial.phase == Phase::AwaitFinalApply || trial.phase == Phase::Applied) {
-        const auto checked = verifyResource(false, !trial.maskReset);
-        if (checked != WriteStatus::Verified) {
-            return finish(AdapterFailure(checked));
-        }
-
-        trial.phase = Phase::Applied;
-        return finish(trial.maskReset ? Status::AppliedMaskReset : Status::AppliedObserved);
-    }
-
-    if (trial.phase == Phase::AwaitRestore) {
-        const auto checked = verifyResource(true, maskFirst && !trial.maskReset);
-        if (checked != WriteStatus::Verified) {
-            return finish(AdapterFailure(checked));
-        }
-
-        if (!maskFirst) {
-            return finish(Status::RestoredObserved, true);
-        }
-
-        result.maskAdapter = RestoreComponentBatch(plan.mask, session, &trial.lifetime);
-        if (result.maskAdapter.value().status != WriteStatus::Verified) {
-            trial.phase = Phase::Failed;
-            return finish(Status::DescriptorWriteFailed);
-        }
-
-        trial.phase = Phase::AwaitFinalRestore;
-        return finish(Status::MaskRestored);
-    }
-
-    if (trial.phase == Phase::AwaitFinalRestore) {
-        const auto checked = verifyResource(true, false);
-        return finish(checked == WriteStatus::Verified ? Status::RestoredObserved
-                                                       : AdapterFailure(checked),
-                      checked == WriteStatus::Verified);
-    }
-
-    return finish(Status::InvalidPhase);
+    return result;
 }
 
 MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
@@ -459,7 +281,8 @@ MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
     }
 
     if (donor.mesh->appearance != target.mesh->appearance ||
-        donor.mesh->chunkMask != target.mesh->chunkMask || donor.enabled != target.enabled) {
+        donor.mesh->chunkMask != target.mesh->chunkMask || target.mesh->chunkMask == 0 ||
+        donor.enabled != target.enabled) {
         result.status = Status::AppearanceMismatch;
         return result;
     }
@@ -488,6 +311,7 @@ MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
                 }
 
                 copy.mesh->mesh = trial.donor->path;
+                copy.mesh->chunkMask = 0;
             }
 
             components.push_back(std::move(copy));
@@ -500,7 +324,8 @@ MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
                                           {{key, key, std::move(components), true}}};
 }
 
-MeshTrialResult MeshResourceTrial::ApplyPrepared(MeshTrialPlan plan, const LifecycleToken& session,
+MeshTrialResult MeshResourceTrial::ApplyPrepared(ComponentBatch batch,
+                                                 const LifecycleToken& session,
                                                  const LifecycleToken& relevance)
 {
     MeshTrialResult result{Status::PlanRejected};
@@ -510,25 +335,27 @@ MeshTrialResult MeshResourceTrial::ApplyPrepared(MeshTrialPlan plan, const Lifec
         return result;
     }
 
-    if (!backing || Outstanding() || plan.resource.changes.size() != 1 ||
-        plan.mask.changes.size() != 1) {
+    if (!backing || Outstanding() || batch.changes.size() != 2) {
         return result;
     }
 
-    const bool maskFirst = plan.order == MeshTrialOrder::MaskBeforeResource;
     auto& trial = *backing;
-    const auto& change = plan.resource.changes.front();
-    const auto* path = std::get_if<RED4ext::ResourcePath>(&change.desired);
-    const auto& baseline = maskFirst ? plan.mask.baseline : plan.resource.baseline;
-    if (!path || *path != trial.donor->path || change.occurrence >= baseline.components.size() ||
-        baseline.identity == trial.donorIdentity ||
-        baseline.entityTemplate != trial.donorTemplate ||
-        plan.mask.changes.front().occurrence != change.occurrence ||
-        plan.mask.changes.front().desired != ComponentValue{std::uint64_t{0}}) {
+    const auto resource = std::ranges::find_if(batch.changes, [](const auto& change) {
+        return std::holds_alternative<RED4ext::ResourcePath>(change.desired);
+    });
+    if (resource == batch.changes.end() ||
+        std::get<RED4ext::ResourcePath>(resource->desired) != trial.donor->path ||
+        resource->occurrence >= batch.baseline.components.size() ||
+        batch.baseline.identity == trial.donorIdentity ||
+        batch.baseline.entityTemplate != trial.donorTemplate ||
+        !std::ranges::any_of(batch.changes, [&](const auto& change) {
+            return change.occurrence == resource->occurrence &&
+                   change.desired == ComponentValue{std::uint64_t{0}};
+        })) {
         return result;
     }
 
-    const auto& descriptor = baseline.components[change.occurrence].descriptor;
+    const auto& descriptor = batch.baseline.components[resource->occurrence].descriptor;
     const auto& donor = trial.donorDescriptor;
     if (!descriptor.mesh || !donor.mesh || descriptor.type != donor.type ||
         descriptor.placement != donor.placement || descriptor.skinning != donor.skinning ||
@@ -538,40 +365,18 @@ MeshTrialResult MeshResourceTrial::ApplyPrepared(MeshTrialPlan plan, const Lifec
         return result;
     }
 
-    result.weapon = baseline.identity.weapon;
-    result.original = descriptor.mesh->mesh;
-    result.desired = *path;
-    trial.plan.emplace(std::move(plan));
-    auto& retained = trial.plan.value();
-    if (maskFirst) {
-        result.maskAdapter = ApplyComponentBatch(retained.mask, relevance, &trial.lifetime);
-        if (result.maskAdapter.value().status != WriteStatus::Verified) {
-            result.status = Status::DescriptorWriteFailed;
-            ReadTrialEvidence(retained, session, result);
-            if (result.maskAdapter.value().attempted != 0) {
-                trial.phase = Phase::Failed;
-            } else {
-                trial.plan.reset();
-            }
-
-            return result;
-        }
-
-        trial.phase = Phase::MaskOnly;
-        ReadTrialEvidence(retained, session, result);
-        result.status = Status::MaskFirstApplied;
-        return result;
-    }
-
-    result.adapter = ApplyComponentBatch(retained.resource, relevance, &trial.lifetime);
+    result.weapon = batch.baseline.identity.weapon;
+    result.desired = trial.donor->path;
+    trial.batch.emplace(std::move(batch));
+    const auto& retained = trial.batch.value();
+    result.adapter = ApplyComponentBatch(retained, relevance, &trial.lifetime);
     ReadTrialEvidence(retained, session, result);
     if (result.adapter.value().attempted == 0) {
-        trial.plan.reset();
+        trial.batch.reset();
         result.status = AdapterFailure(result.adapter.value().status);
         return result;
     }
 
-    trial.phase = Phase::AwaitApply;
     result.status = result.adapter.value().status == WriteStatus::Pending
                         ? Status::ApplySubmitted
                         : AdapterFailure(result.adapter.value().status);

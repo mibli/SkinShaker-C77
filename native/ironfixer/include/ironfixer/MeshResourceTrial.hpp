@@ -8,8 +8,7 @@
 namespace IronFixer {
 
 // [Temporary] Explicit, world-only consumer of the resource-capable reconciliation adapter.
-enum class MeshTrialAction : std::uint8_t { Capture, Apply, Verify, Restore, Discard };
-enum class MeshTrialOrder : std::uint8_t { MaskBeforeResource, ResourceBeforeMask };
+enum class MeshTrialAction : std::uint8_t { Capture, Apply, Verify, Restore, Discard, Advance };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
     ApplySubmitted,
@@ -29,12 +28,9 @@ enum class MeshTrialStatus : std::uint8_t {
     InvocationUnconfirmed,
     Cancelled,
     PlanRejected,
-    MaskApplied,
-    MaskRestored,
-    AppliedMaskReset,
-    DescriptorWriteFailed,
-    MaskFirstApplied,
-    MaskOnlyRestored
+    Pending,
+    DescriptorVerificationPending,
+    RestoredAwaitingFinalCheck
 };
 
 struct MeshTrialResult {
@@ -43,58 +39,39 @@ struct MeshTrialResult {
     RED4ext::ResourcePath original{};
     RED4ext::ResourcePath desired{};
     std::optional<ComponentWriteResult> adapter{};
-    std::optional<ComponentWriteResult> maskAdapter{};
-    std::optional<MeshTrialOrder> order{};
     std::optional<std::uint64_t> originalMask{};
     std::optional<std::uint64_t> observedMask{};
     RED4ext::ResourcePath observedResource{};
     RED4ext::ResourcePath effectiveResource{};
-    bool maskReset = false;
 };
-
-/** [Temporary] Two value-only adapter batches with explicit intermediate baselines.
- * Resource change is planned by reconciliation; mask zero is a deliberate diagnostic input.
- */
-struct MeshTrialPlan {
-    MeshTrialOrder order;
-    ComponentBatch resource;
-    ComponentBatch mask;
-};
-
-/** [WorkerThread] Split an isolated resource plan into the two experimental stages.
- * No general mixed batch is admitted by the component adapter yet.
- */
-[[nodiscard]] std::optional<MeshTrialPlan> PlanMeshResourceTrial(ComponentBatch resource,
-                                                                 MeshTrialOrder order);
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
 
 /** [Temporary] Holds a typed observed donor and exact batch only on the native context.
- * The caller explicitly selects target and donor names. The worker projects the mesh path
- * and creates a diagnostic mask stage. No inferred donor correspondence or raw writes.
+ * The caller explicitly selects donor and target names. The recipe requests one donor path
+ * and a diagnostic mask on the target. Staging and phase validation belong to the adapter.
  */
 class MeshResourceTrial {
   public:
     MeshResourceTrial() noexcept;
     ~MeshResourceTrial();
 
-    /** [VerifiedEngineContext] Capture, verify, restore, or discard the trial.
-     * Verify may advance an explicitly verified resource stage into the next mask stage.
+    /** [VerifiedEngineContext] Capture, advance, verify, restore, or discard the trial.
+     * Verify is read-only and releases backing only after confirmed restoration.
      */
     [[nodiscard]] MeshTrialResult Execute(MeshTrialAction action, RED4ext::CName component,
                                           const LifecycleToken& session);
 
-    /** [VerifiedEngineContext] Validate donor and target, copy an opt-in resource-only
+    /** [VerifiedEngineContext] Validate donor and target, copy an opt-in resource-and-mask
      * reconciliation recipe for the worker. Does not mutate or retain a target entity.
      */
     [[nodiscard]] MeshTrialPreparation PrepareApply(RED4ext::CName component,
                                                     const LifecycleToken& session);
 
-    /** [VerifiedEngineContext] Accept only the explicit two-stage plan and
-     * hand it to the common adapter in the selected order. Retain the recipe before any attempted
-     * write.
+    /** [VerifiedEngineContext] Retain the single mixed batch, submit it to the common adapter.
+     * The trial never creates or mutates intermediate baselines.
      */
-    [[nodiscard]] MeshTrialResult ApplyPrepared(MeshTrialPlan plan, const LifecycleToken& session,
+    [[nodiscard]] MeshTrialResult ApplyPrepared(ComponentBatch batch, const LifecycleToken& session,
                                                 const LifecycleToken& relevance);
 
     [[nodiscard]] bool Active() const noexcept;

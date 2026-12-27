@@ -45,9 +45,12 @@ inline ComponentDifference CompareValues(const auto& left, const auto& right)
     const bool appearance =
         left.mesh && right.mesh && left.mesh->appearance != right.mesh->appearance;
     if (left.mesh && right.mesh && left.mesh->mesh != right.mesh->mesh) {
-        return !enabled && left.enabled && !mask && !appearance
-                   ? ComponentDifference::MeshResourceOnly
-                   : ComponentDifference::OtherFields;
+        if (enabled || !left.enabled || appearance) {
+            return ComponentDifference::OtherFields;
+        }
+
+        return mask ? ComponentDifference::MeshResourceAndChunkMask
+                    : ComponentDifference::MeshResourceOnly;
     }
 
     if (static_cast<int>(enabled) + static_cast<int>(mask) + static_cast<int>(appearance) > 1) {
