@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,10 +7,12 @@ from obs_control.config import load_config, read_yaml, resolve_config
 from obs_control.modules.keypad import EVENT, Keypad
 from obs_control.state import State
 
+EXAMPLE = Path(__file__).resolve().parents[1] / "config.yaml"
+
 
 class ConfigTests(unittest.IsolatedAsyncioTestCase):
     def test_example(self):
-        cfg = load_config('config.yaml')
+        cfg = load_config(EXAMPLE)
         self.assertEqual(cfg['obs']['url'], 'ws://127.0.0.1:4455')
         self.assertEqual(cfg['microphone']['name'], 'Mic/Aux')
         self.assertEqual(cfg['camera']['source'], 'Camera')

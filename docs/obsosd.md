@@ -1,4 +1,7 @@
 # obsosd
+
+Run the commands below from [utils/obsosd](../utils/obsosd).
+
 Tiny X11-only, event-driven status overlay. No OBS connection, GUI toolkit, Cairo or broker. Uses Xlib, X Shape 1.1 and Linux inotify. Core X11 bitmap font `fixed`.
 
 ## Build and run
@@ -24,8 +27,10 @@ printf G011 > "$t" && mv -f -- "$t" "$f"
 ```
 No memory mapping or persistent open writer protocol. State is not automatically invalidated if producer crashes; the producer should remove it on disconnect. Overlay starts hidden when file is missing.
 
-## Optional user service
-`make install`, then copy `obsosd.service` into `~/.config/systemd/user/` and run `systemctl --user daemon-reload`. From the X11 session: `systemctl --user import-environment DISPLAY XAUTHORITY` (omit XAUTHORITY if unset), then `systemctl --user start obsosd.service`. Start from i3 after importing the session environment rather than enabling before X starts.
+## Controller integration
+
+Run `make install` and enable the overlay in [config.yaml](../config.yaml).
+The controller starts and stops the overlay. See [service setup](installation.md).
 
 ## Limitations
 Override-redirect and empty ShapeInput avoid WM management and pointer interception; no keyboard grabs or focus requests. Stacking is best-effort, not a guarantee above every fullscreen application. Display capture can include the overlay; test your capture method separately. Native X11 only, not Wayland. No OBS integration yet. Tested under Xvfb, not real i3/Picom or game capture.

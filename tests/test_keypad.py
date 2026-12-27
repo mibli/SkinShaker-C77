@@ -11,10 +11,12 @@ from obs_control.config import read_yaml, resolve_config
 from obs_control.modules.keypad import DARK, EVENT, Keypad
 from obs_control.state import State
 
+EXAMPLE = Path(__file__).resolve().parents[1] / "config.yaml"
+
 
 class KeypadTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.doc = read_yaml(Path('config.yaml').read_text())
+        self.doc = read_yaml(EXAMPLE.read_text(encoding='utf-8'))
         self.cfg = resolve_config(self.doc)['keypad']
         self.pad = Keypad(self.cfg)
         self.state = State('(Desktop) RS Game', 'G', True, False, True)

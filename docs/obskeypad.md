@@ -1,5 +1,8 @@
 # obskeypad
 
+Run the commands below from [utils/obskeypad](../utils/obskeypad).
+
+
 Build with `make` and run `make test` for hardware-free packet tests.
 Set OBS_KEYPAD_DEVICE to the K12 vendor hidraw path. Run
 `./obskeypad --probe` to check read/write access, USB identity and the
