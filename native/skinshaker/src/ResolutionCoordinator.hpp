@@ -9,6 +9,7 @@
 #include <ironfixer/ComponentApplication.hpp>
 #include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
+#include <ironfixer/MeshResourceTrial.hpp>
 
 #include <array>
 #include <atomic>
@@ -87,6 +88,15 @@ class ResolutionCoordinator {
      * independently of the original selection or observation lifetime. */
     void RestoreMaterials(const LifecycleCoordinator& lifecycle,
                           const std::shared_ptr<AppearanceQueryReply>& reply);
+
+    /** [Temporary, VerifiedEngineContext] Execute one explicit world mesh trial command. */
+    struct MeshProbeInput {
+        RED4ext::CName action;
+        RED4ext::CName component;
+    };
+
+    void ProbeMeshResource(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
+                           const std::shared_ptr<AppearanceQueryReply>& reply);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
@@ -256,6 +266,7 @@ class ResolutionCoordinator {
     IronFixer::LiveAppearanceResolutionPipeline livePipeline;
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
+    IronFixer::MeshResourceTrial meshTrial;
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;

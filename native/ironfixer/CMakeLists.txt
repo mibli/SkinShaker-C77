@@ -60,6 +60,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/AppearanceReconciliation.cpp
         include/ironfixer/ComponentApplication.hpp
         src/ComponentApplication.cpp
+        include/ironfixer/MeshResourceTrial.hpp
+        src/MeshResourceTrial.cpp
     )
     target_link_libraries(IronFixer PUBLIC RED4ext::SDK)
     target_compile_definitions(IronFixer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

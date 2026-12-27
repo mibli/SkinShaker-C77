@@ -418,6 +418,11 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
+    if (meshTrial.SessionExpired()) {
+        const bool outstanding = meshTrial.Outstanding();
+        meshTrial.Close(true);
+        logger->info("Mesh trial session ended; restorationUnverified={}", outstanding);
+    }
     material->DiscardExpired(*logger);
     RetireExpiredIntentBatches();
     ExpireIntent(false);
@@ -676,6 +681,8 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    const bool meshOutstanding = meshTrial.Outstanding();
+    meshTrial.Close(nativeAccess);
     // Do not decrement SDK weak references once the verified engine context is unavailable.
     std::size_t abandoned = 0;
     if (!nativeAccess) {
@@ -687,6 +694,9 @@ void ResolutionCoordinator::Close(bool nativeAccess) noexcept
     }
 
     try {
+        if (meshOutstanding) {
+            logger->warn("Mesh trial context closed with unverified restoration.");
+        }
         if (nativeAccess) {
             RetireExpiredIntentBatches();
         }
@@ -849,6 +859,11 @@ void ResolutionCoordinator::SelectEquipped(
     const auto session = lifecycle.SessionToken();
     if (!session || !lifecycle.SessionReady() || slot < 1 || slot > 3 || definition.IsNone()) {
         reject("Selection rejected: invalid slot/definition or gameplay not ready.");
+        return;
+    }
+
+    if (meshTrial.Active()) {
+        reject("Selection rejected: finish or discard the mesh resource trial first.");
         return;
     }
 

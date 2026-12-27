@@ -169,6 +169,15 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         state.resolution.RestoreMaterials(state.lifecycle, command->reply);
                     } else if (command->kind == SkinShaker::AppearanceCommandKind::ClearIntent) {
                         state.resolution.ClearIntent(execution, command->reply);
+                    } else if (command->kind ==
+                               SkinShaker::AppearanceCommandKind::ProbeMeshResource) {
+                        RED4ext::CName action;
+                        action.hash = command->definition;
+                        RED4ext::CName component;
+                        component.hash = command->component;
+                        state.resolution.ProbeMeshResource(
+                            {.action = action, .component = component}, state.lifecycle,
+                            command->reply);
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;
@@ -294,7 +303,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info("SkinShaker initialized, awaiting component validation.");
+        state->lifecycleLogger->info("SkinShaker initialized, awaiting component validation; MR3 probe available.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

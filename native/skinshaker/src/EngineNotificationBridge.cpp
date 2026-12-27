@@ -196,6 +196,22 @@ void ProbeProperties(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     PushSelection(std::move(command));
 }
 
+// [Temporary] One explicit step of the asynchronous mesh replacement trial.
+void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                       const RED4ext::rtti::IType*)
+{
+    AppearanceSelectionCommand command;
+    command.kind = AppearanceCommandKind::ProbeMeshResource;
+    RED4ext::CName action;
+    RED4ext::CName component;
+    RED4ext::GetParameter(frame, &action);
+    RED4ext::GetParameter(frame, &component);
+    ++frame->code;
+    command.definition = action.hash;
+    command.component = component.hash;
+    PushSelection(std::move(command));
+}
+
 void ClearAppearanceIntent(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                            const RED4ext::rtti::IType*)
 {
@@ -303,6 +319,14 @@ void PostRegisterTypes()
     properties->AddParam("CName", "component");
     properties->AddParam("CName", "meshAppearance");
     rtti->RegisterFunction(properties);
+
+    auto* mesh = RED4ext::CGlobalFunction::Create(
+        "SkinShakerProbeMeshResource", "SkinShakerProbeMeshResource", &ProbeMeshResource);
+    mesh->flags.isNative = true;
+    mesh->flags.isStatic = true;
+    mesh->AddParam("CName", "action");
+    mesh->AddParam("CName", "component");
+    rtti->RegisterFunction(mesh);
 
     auto* clearIntent =
         RED4ext::CGlobalFunction::Create("SkinShakerClearWeaponAppearance",

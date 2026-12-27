@@ -16,7 +16,8 @@ enum class AppearanceCommandKind : std::uint8_t {
     Restore,
     SetIntent,
     ClearIntent,
-    ProbeVisibility
+    ProbeVisibility,
+    ProbeMeshResource
 };
 
 /** [Temporary] Explicit diagnostic command from RTTI. Carries only value inputs. */
