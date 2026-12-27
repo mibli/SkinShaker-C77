@@ -158,6 +158,19 @@ void ReadComponentEvidence(Detail::NativeLiveAssembly& live, const LiveAssemblyS
         if (access->component->appearanceHandle) {
             evidence.effectiveAppearance = access->component->appearanceHandle->name;
         }
+        auto& catalogue = evidence.catalogue.emplace();
+        const auto& component = *access->component;
+        catalogue.meshPresent = static_cast<bool>(component.meshHandle);
+        catalogue.appearancePresent = static_cast<bool>(component.appearanceHandle);
+        if (component.meshHandle) {
+            catalogue.declaredInEffectiveCatalogue = Detail::CatalogueContainsAppearance(
+                *component.meshHandle, component.meshAppearance);
+            catalogue.effectiveInCatalogue =
+                component.appearanceHandle &&
+                Detail::CatalogueContainsAppearance(*component.meshHandle,
+                                                    component.appearanceHandle->name);
+            catalogue.effectiveCatalogueHandle = Detail::EffectiveAppearanceInCatalogue(component);
+        }
     }
 
     result.components.push_back(evidence);
@@ -312,6 +325,7 @@ struct MeshResourceTrial::Backing {
     std::optional<CompatibleMeshBridge> bridge;
     bool resourceFirst = false;
     bool asymmetric = false;
+    bool multiResource = false;
     bool fallback = false;
     AssemblyLifetime lifetime;
     bool restoring = false;
@@ -506,6 +520,10 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
         return BeginResourceAppearance(name, session, action);
     }
 
+    if (action == MeshTrialAction::ApplyMultiResource) {
+        return BeginMultiResource(name, session);
+    }
+
     if (backing && backing->bridge) {
         return ContinueCompatible(action, session);
     }
@@ -521,6 +539,7 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     }
     result.resourceFirst = trial.resourceFirst;
     result.asymmetric = trial.asymmetric;
+    result.multiResource = trial.multiResource;
 
     result.weapon = batch.baseline.identity.weapon;
     result.desired = trial.donors.front().mesh->path;
@@ -554,6 +573,12 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Restore &&
                adapter.phase == Phase::AwaitRestoreResource && adapter.attempted != 0) {
         result.status = Status::RestoreSubmitted;
+    } else if (trial.multiResource && adapter.status == WriteStatus::Pending &&
+               action == MeshTrialAction::Advance && adapter.attempted != 0 &&
+               (adapter.phase == Phase::AwaitApplyResource ||
+                adapter.phase == Phase::AwaitRestoreResource)) {
+        result.status = adapter.phase == Phase::AwaitApplyResource ? Status::ApplySubmitted
+                                                                   : Status::RestoreSubmitted;
     } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Advance &&
                adapter.phase == Phase::AwaitDescriptorVerification && adapter.attempted != 0) {
         result.status = Status::DescriptorVerificationPending;
@@ -563,8 +588,13 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
         const bool observedFallback = result.fallback &&
                                       !result.fallback->declaredInEffectiveCatalogue &&
                                       result.fallback->effectiveCatalogueHandle;
-        result.status = observedFallback ? Status::OriginalResourceFallbackObserved
-                                         : Status::OriginalResourceObserved;
+        const bool multiFallback =
+            trial.multiResource && std::ranges::any_of(result.components, [](const auto& evidence) {
+                return evidence.catalogue && !evidence.catalogue->declaredInEffectiveCatalogue &&
+                       evidence.catalogue->effectiveCatalogueHandle;
+            });
+        result.status = observedFallback || multiFallback ? Status::OriginalResourceFallbackObserved
+                                                          : Status::OriginalResourceObserved;
     } else if (adapter.status == WriteStatus::Pending &&
                adapter.phase == Phase::AwaitRestoredAppearanceVerification &&
                adapter.attempted != 0) {
@@ -989,6 +1019,98 @@ MeshTrialResult MeshResourceTrial::BeginResourceAppearance(RED4ext::CName name,
         backingState.resourceFirst = false;
         backingState.asymmetric = false;
         backingState.fallback = false;
+    }
+
+    result.status = result.adapter->status == WriteStatus::Pending && result.adapter->attempted
+                        ? Status::ApplySubmitted
+                        : AdapterFailure(result.adapter->status);
+    return result;
+}
+
+MeshTrialResult MeshResourceTrial::BeginMultiResource(RED4ext::CName name,
+                                                      const LifecycleToken& session)
+{
+    MeshTrialResult result{Status::InvalidPhase};
+    result.multiResource = true;
+    if (!backing || Outstanding() || backing->donors.size() != 2) {
+        return result;
+    }
+
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
+    auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
+    if (!live) {
+        result.status = Status::AssemblyUnavailable;
+        return result;
+    }
+
+    auto& trial = *backing;
+    result.weapon = live->snapshot.identity.weapon;
+    result.desired = trial.donors.front().mesh->path;
+    if (trial.donorIdentity == live->snapshot.identity ||
+        trial.donorTemplate != live->snapshot.entityTemplate) {
+        result.status = Status::IncompatibleDonor;
+        return result;
+    }
+
+    std::vector<ComponentChange> changes;
+    std::size_t appearanceChanges = 0;
+    for (std::size_t ordinal = 0; ordinal < trial.donors.size(); ++ordinal) {
+        const auto& donor = trial.donors[ordinal];
+        const auto targetName = ordinal == 0 && !name.IsNone() ? name : donor.targetName;
+        const auto index = FindUnique(live->snapshot, targetName);
+        const auto access = index ? Detail::ReadSkinnedComponent(*live, *index) : std::nullopt;
+        if (!index || !access || std::ranges::any_of(changes, [&](const auto& change) {
+                return change.occurrence == *index;
+            })) {
+            result.status = Status::ComponentUnavailable;
+            return result;
+        }
+
+        const auto& target = live->snapshot.components[*index].descriptor;
+        if (!target.mesh || !donor.descriptor.mesh || target.type != donor.descriptor.type ||
+            target.mesh->mesh == donor.mesh->path) {
+            result.status = Status::IncompatibleDonor;
+            return result;
+        }
+
+        const auto originalName = target.mesh->appearance;
+        const auto donorName = donor.descriptor.mesh->appearance;
+        const auto& component = *access->component;
+        if (!Detail::EffectiveMeshMatches(component, target.mesh->mesh, originalName) ||
+            !HasUniqueAppearance(*component.meshHandle, originalName) ||
+            !HasUniqueAppearance(*donor.mesh, donorName)) {
+            result.status = Status::AppearanceMismatch;
+            return result;
+        }
+
+        if (!Detail::FindMeshChangeMethod(*access->component)) {
+            result.status = Status::SignatureMismatch;
+            return result;
+        }
+
+        changes.push_back({*index, donor.mesh->path});
+        if (originalName != donorName) {
+            changes.push_back({*index, donorName});
+            ++appearanceChanges;
+        }
+    }
+
+    // One unchanged name and one explicit name isolate independent resource and deferred
+    // appearance verification without introducing visibility changes into this trial.
+    if (appearanceChanges != 1) {
+        result.status = Status::AppearanceMismatch;
+        return result;
+    }
+
+    trial.multiResource = true;
+    trial.batch.emplace(ComponentBatch{std::move(live->snapshot), std::move(changes)});
+    const auto& batch = *trial.batch;
+    result.adapter = ApplyComponentBatch(batch, session, &trial.lifetime);
+    ReadTrialEvidence(batch, session, result);
+    if (result.adapter->attempted == 0) {
+        trial.batch.reset();
+        trial.lifetime = AssemblyLifetime{};
+        trial.multiResource = false;
     }
 
     result.status = result.adapter->status == WriteStatus::Pending && result.adapter->attempted

@@ -218,6 +218,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
+        : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
         : result.resourceFirst ? "RFI"
         : result.fallback      ? "MFI"
@@ -245,6 +246,16 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                     evidence.originalAppearance.hash, evidence.observedAppearance.hash,
                     evidence.effectiveAppearance.hash, evidence.originalMask, evidence.observedMask,
                     evidence.originalEnabled, evidence.observedEnabled);
+        if (result.multiResource && evidence.catalogue) {
+            const auto& catalogue = *evidence.catalogue;
+            logger.info(
+                "[Temporary] [MRB] occurrence={}; meshPresent={}; appearancePresent={}; "
+                "declaredInCatalogue={}; effectiveInCatalogue={}; effectiveCatalogueHandle={}",
+                evidence.occurrence, catalogue.meshPresent, catalogue.appearancePresent,
+                catalogue.declaredInEffectiveCatalogue, catalogue.effectiveInCatalogue,
+                catalogue.effectiveCatalogueHandle);
+        }
+
         if (action == IronFixer::MeshTrialAction::List || result.bridgeStage || result.fallback) {
             logger.info("[Temporary] [MCV] occurrence={}; name={}; type={}; definition={}; "
                         "visibility={}; renderingPlane={}; parent={}; skinning={}",
@@ -261,6 +272,16 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
             logger.info("[Temporary] [{}] adapter step verified; occurrence={}; property={}",
                         marker, step.occurrence, static_cast<unsigned>(step.property));
         }
+    }
+
+    if (result.multiResource) {
+        reply.Publish(fmt::format(
+            "[MRB] {}; adapterStatus={}; phase={}; attempted={}; verifiedSteps={}; "
+            "observedComponents={}; outstanding={}; see log",
+            Label(result.status), adapter ? static_cast<int>(adapter->status) : -1,
+            adapter ? static_cast<int>(adapter->phase) : -1, adapter ? adapter->attempted : 0,
+            adapter ? adapter->verifiedSteps.size() : 0, result.components.size(), outstanding));
+        return;
     }
 
     if (result.fallback) {
@@ -348,6 +369,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         step = MeshTrialAction::ApplyAsymmetric;
     } else if (input.action == RED4ext::CName("apply_asymmetric_mask")) {
         step = MeshTrialAction::ApplyAsymmetricMask;
+    } else if (input.action == RED4ext::CName("apply_multi_resource")) {
+        step = MeshTrialAction::ApplyMultiResource;
     } else if (input.action == RED4ext::CName("advance")) {
         step = MeshTrialAction::Advance;
     } else if (input.action == RED4ext::CName("verify")) {
@@ -362,7 +385,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
                        "apply_compatible, apply_fallback, apply_fallback_mask, "
                        "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
-                       "apply_asymmetric_mask, "
+                       "apply_asymmetric_mask, apply_multi_resource, "
                        "advance, verify, restore "
                        "or discard.");
         return;

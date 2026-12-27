@@ -25,7 +25,8 @@ enum class MeshTrialAction : std::uint8_t {
     ApplyResourceFirst,
     ApplyResourceFirstMask,
     ApplyAsymmetric,
-    ApplyAsymmetricMask
+    ApplyAsymmetricMask,
+    ApplyMultiResource
 };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -60,6 +61,17 @@ enum class MeshTrialStatus : std::uint8_t {
     OriginalResourceFallbackObserved
 };
 
+/** [Temporary] Read-only handle/catalogue evidence. A valid resource handle does not establish
+ * rendered visibility or a completed appearance job.
+ */
+struct MeshFallbackEvidence {
+    bool meshPresent = false;
+    bool appearancePresent = false;
+    bool declaredInEffectiveCatalogue = false;
+    bool effectiveInCatalogue = false;
+    bool effectiveCatalogueHandle = false;
+};
+
 struct MeshTrialComponentEvidence {
     std::size_t occurrence;
     RED4ext::CName name;
@@ -80,6 +92,7 @@ struct MeshTrialComponentEvidence {
     std::optional<RED4ext::CName> renderingPlaneAnimationParam{};
     std::optional<RED4ext::CName> parentBinding{};
     std::optional<RED4ext::CName> skinBinding{};
+    std::optional<MeshFallbackEvidence> catalogue{};
 };
 
 /** [Temporary] Value-only evidence from a currently loaded mesh appearance entry. */
@@ -126,17 +139,6 @@ enum class MeshBridgeStage : std::uint8_t {
     AwaitOriginalAppearance
 };
 
-/** [Temporary] Read-only handle/catalogue evidence. A valid resource handle does not establish
- * rendered visibility or a completed appearance job.
- */
-struct MeshFallbackEvidence {
-    bool meshPresent = false;
-    bool appearancePresent = false;
-    bool declaredInEffectiveCatalogue = false;
-    bool effectiveInCatalogue = false;
-    bool effectiveCatalogueHandle = false;
-};
-
 struct MeshTrialResult {
     MeshTrialStatus status;
     RED4ext::ent::EntityID weapon{};
@@ -153,6 +155,7 @@ struct MeshTrialResult {
     std::optional<MeshFallbackEvidence> fallback{};
     bool resourceFirst = false;
     bool asymmetric = false;
+    bool multiResource = false;
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
@@ -180,6 +183,8 @@ class MeshResourceTrial {
      * ApplyAsymmetric uses the same common mixed batch with a donor-only explicit
      * appearance. ApplyAsymmetricMask also requests a zero chunk mask. These modes
      * exercise native return-resource fallback before deferred appearance restoration.
+     * ApplyMultiResource takes two captured donors, explicitly mapped to distinct target
+     * occurrences, and applies their mesh paths and differing observed appearance names.
      * List observes mesh states and available skinned animation parameters. Verify is read-only and
      * releases backing only after confirmed restoration.
      */
@@ -217,6 +222,8 @@ class MeshResourceTrial {
     [[nodiscard]] MeshTrialResult BeginResourceAppearance(RED4ext::CName component,
                                                           const LifecycleToken& session,
                                                           MeshTrialAction action);
+    [[nodiscard]] MeshTrialResult BeginMultiResource(RED4ext::CName component,
+                                                     const LifecycleToken& session);
     struct Backing;
     std::unique_ptr<Backing> backing;
 };
