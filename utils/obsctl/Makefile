@@ -10,4 +10,4 @@ install: obsctl
 clean:
 	rm -f obsctl
 test: obsctl
-	python3 -m unittest -v
+	$(MAKE) -C ../.. test

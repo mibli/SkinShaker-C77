@@ -4,3 +4,6 @@ utils/obsctl/obsctl
 __pycache__/
 utils/obskeypad/obskeypad
 utils/obskeypad/test_keypad
+
+/build/
+/dist/

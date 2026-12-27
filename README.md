@@ -4,6 +4,12 @@ Control OBS over WebSocket v5 from the terminal, i3 or a K12 StreamPad.
 The controller runs on Python 3.11+ with websockets and PyYAML. Linux users
 can also display scene, microphone, camera and streaming status on X11.
 
+## Install
+
+Install a binary package or run `make install` with the [build dependencies](docs/packaging.md).
+Run `obs-control --init` and follow the [service setup guide](docs/installation.md).
+To build DEB, RPM and Arch packages together, run `make packages` with nFPM installed.
+
 ## Run locally
 Enable OBS Tools > WebSocket Server Settings, port 4455. Keep authentication enabled.
 
@@ -28,8 +34,7 @@ Use `help` for commands and `state` to check the connection. Edit
 
 Run from the repository root after installing the Python dependencies.
 
-    .venv/bin/python -m unittest -v
-    make -C utils/obskeypad test
+    make test PYTHON=.venv/bin/python
 
 The [Python tests](tests/) use local mock sockets, simulated keypad events
 and a dummy overlay process. The C tests simulate HID traffic. Neither suite

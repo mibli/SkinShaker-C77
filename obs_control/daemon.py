@@ -56,12 +56,42 @@ async def main(args):
         sock.unlink(missing_ok=True)
         lockfile.close()
 
+APP_DIR = Path(__file__).resolve().parents[1]
+
+
+def initialize(directory):
+    """Create missing per-user files without changing existing settings."""
+    example = APP_DIR / 'config.yaml'
+    if not example.is_file():
+        example = APP_DIR.parents[1] / 'share/obs-control/config.yaml'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, contents in [('config.yaml', example.read_bytes()),
+                           ('credentials.env', b"# OBS_PASSWORD='replace me'\n")]:
+        path = directory / name
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            print(f'Keeping {path}')
+            continue
+        with os.fdopen(fd, 'wb') as output:
+            output.write(contents)
+        print(f'Created {path}')
+
+
 def cli():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     parser = argparse.ArgumentParser()
     directory = Path.home() / '.config/obs-control'
-    parser.add_argument('--config', default=str(directory / 'config.yaml'))
+    parser.add_argument('--version', action='version',
+                        version='obs-control ' + (APP_DIR / 'VERSION').read_text().strip())
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--init', action='store_true', help='create missing user settings and exit')
+    mode.add_argument('--config', default=str(directory / 'config.yaml'))
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--no-osd', action='store_true')
     parser.add_argument('--no-keypad', action='store_true')
-    asyncio.run(main(parser.parse_args()))
+    args = parser.parse_args()
+    if args.init:
+        initialize(directory)
+        return
+    asyncio.run(main(args))

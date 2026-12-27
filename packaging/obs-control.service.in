@@ -3,7 +3,7 @@ Description=OBS controller and native OSD
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/obs-control/credentials.env
-ExecStart=%h/.local/share/obs-control/.venv/bin/python %h/.local/share/obs-control/controller.py
+ExecStart="@PREFIX@/bin/obs-control"
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

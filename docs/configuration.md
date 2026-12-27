@@ -1,12 +1,11 @@
 # Declarative YAML configuration
 
-Install the dependencies from requirements.txt and run
-`python controller.py --config config.yaml`. The user service reads
+Run `obs-control --init` after installation. The user service reads
 `~/.config/obs-control/config.yaml`. An explicit `--config` also accepts .yml.
 
 When upgrading, copy [config.yaml](../config.yaml) to that location and transfer
 your scene names, sources, and device settings. Keep credentials.env unchanged.
-Install the updated requirements in the service virtual environment before restarting.
+For source installs, update the Python dependencies before restarting.
 
 The sample [config.yaml](../config.yaml) keeps the keypad disabled until you
 set `enabled: true`. Including a keypad section without an enabled flag

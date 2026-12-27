@@ -1,0 +1,39 @@
+name: obs-control
+arch: ${ARCH}
+platform: linux
+section: utils
+version: ${VERSION}
+release: 1
+maintainer: ${MAINTAINER}
+homepage: https://github.com/mibli/obs-control
+description: OBS Studio controller with a command-line client, X11 overlay and K12 keypad support
+contents:
+  - src: build/root/usr/
+    dst: /usr/
+    type: tree
+
+overrides:
+  deb:
+    depends:
+      - python3 (>= 3.11)
+      - python3-websockets (>= 12)
+      - python3-yaml
+      - libc6 (>= ${GLIBC_MIN})
+      - libx11-6
+      - libxext6
+  rpm:
+    depends:
+      - python3 >= 3.11
+      - python3-websockets >= 12
+      - python3-pyyaml
+      - glibc >= ${GLIBC_MIN}
+      - libX11
+      - libXext
+  archlinux:
+    depends:
+      - python>=3.11
+      - python-websockets>=12
+      - python-yaml
+      - glibc>=${GLIBC_MIN}
+      - libx11
+      - libxext

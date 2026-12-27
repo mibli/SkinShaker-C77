@@ -242,9 +242,9 @@ def resolve_config(doc):
         cfg[field] = {prop: item.name, 'persistent': item.persistent}
 
     if 'osd' in doc:
-        cfg['osd'] = dict(enabled=True, binary='~/.local/bin/obsosd', args=[-1, 10, 0.85]) | mapping(doc['osd'], 'osd')
+        cfg['osd'] = dict(enabled=True, binary='obsosd', args=[-1, 10, 0.85]) | mapping(doc['osd'], 'osd')
     if 'keypad' in doc:
-        pad = dict(enabled=True, binary='~/.local/bin/obskeypad', keycodes=KEYCODES.copy()) | mapping(doc['keypad'], 'keypad')
+        pad = dict(enabled=True, binary='obskeypad', keycodes=KEYCODES.copy()) | mapping(doc['keypad'], 'keypad')
         rows = pad.get('layout')
         if not isinstance(rows, list) or len(rows) != 3 or any(not isinstance(r, list) or len(r) != 4 for r in rows):
             raise ValueError('keypad.layout needs three rows of four buttons')
