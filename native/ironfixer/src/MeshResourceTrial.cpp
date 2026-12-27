@@ -344,6 +344,11 @@ bool MeshResourceTrial::Outstanding() const noexcept
     return backing && (backing->batch.has_value() || backing->bridge.has_value());
 }
 
+bool MeshResourceTrial::MultiResource() const noexcept
+{
+    return Outstanding() && backing->multiResource;
+}
+
 bool MeshResourceTrial::SessionExpired() const noexcept
 {
     return backing && backing->session.stop_requested();

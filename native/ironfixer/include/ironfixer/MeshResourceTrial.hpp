@@ -205,6 +205,9 @@ class MeshResourceTrial {
 
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] bool Outstanding() const noexcept;
+
+    /** [VerifiedEngineContext] Whether an outstanding batch uses the MRB probe. */
+    [[nodiscard]] bool MultiResource() const noexcept;
     [[nodiscard]] bool SessionExpired() const noexcept;
 
     /** [SerializedContextOwner] Release the trial on the native context; otherwise abandon

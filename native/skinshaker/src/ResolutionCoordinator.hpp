@@ -13,6 +13,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -97,6 +98,11 @@ class ResolutionCoordinator {
 
     void ProbeMeshResource(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                            ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
+
+    /** [VerifiedEngineContext] Advance at most one due automatic mesh trial step after
+     * lifecycle ingress. Idle calls do no engine reads; a stopped continuation retains
+     * exact restoration backing for the session. */
+    void ProgressMeshTrial(const LifecycleCoordinator& lifecycle);
 
     /** [VerifiedEngineContext] Current selected read-only comparison and its immutable inputs. */
     [[nodiscard]] std::shared_ptr<const IronFixer::ResolvedAppearanceReconciliation>
@@ -268,6 +274,21 @@ class ResolutionCoordinator {
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
     IronFixer::MeshResourceTrial meshTrial;
     std::optional<IronFixer::OperationHandle> meshOperation;
+
+    // [Temporary] Consumer-owned continuation; no native handles or background engine calls.
+    struct AutomaticMeshTrial {
+        std::stop_token session;
+        std::stop_token target;
+        std::shared_ptr<AppearanceQueryReply> reply;
+        std::chrono::steady_clock::time_point next;
+        std::chrono::steady_clock::time_point deadline;
+        bool restoring;
+        bool finalCheck = false;
+        std::size_t advances = 0;
+        std::size_t mutations = 0;
+    };
+
+    std::optional<AutomaticMeshTrial> automaticMeshTrial;
     std::shared_ptr<MaterialState> material = std::make_shared<MaterialState>();
     std::array<std::optional<LiveRequest>, 2> live;
     std::array<std::optional<SelectionRequest>, 2> selections;

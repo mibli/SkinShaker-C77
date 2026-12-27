@@ -419,6 +419,13 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     if (meshTrial.SessionExpired()) {
+        if (automaticMeshTrial) {
+            automaticMeshTrial->reply->Publish("[ABP] Session ended; restoration not verified.");
+            logger->info("[Temporary] [ABP] stopped; reason=session ended; outstanding={}",
+                         meshTrial.Outstanding());
+            automaticMeshTrial.reset();
+        }
+
         meshOperation.reset();
         const bool outstanding = meshTrial.Outstanding();
         meshTrial.Close(true);
@@ -682,6 +689,11 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    if (automaticMeshTrial) {
+        automaticMeshTrial->reply->Cancel();
+        automaticMeshTrial.reset();
+    }
+
     meshOperation.reset();
     const bool meshOutstanding = meshTrial.Outstanding();
     meshTrial.Close(nativeAccess);
