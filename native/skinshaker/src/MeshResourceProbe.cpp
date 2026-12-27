@@ -28,10 +28,6 @@ const char* Label(MeshTrialStatus status)
                "appearance";
     case MeshTrialStatus::OriginalAppearanceSubmitted:
         return "original appearance submitted; wait then verify";
-    case MeshTrialStatus::FallbackObserved:
-        return "donor resource observed; inspect material evidence; restore when ready";
-    case MeshTrialStatus::FallbackRecoveryRequired:
-        return "original resource observed; original appearance not verified; advance to recover";
     case MeshTrialStatus::DonorCaptured:
         return "donor captured";
     case MeshTrialStatus::ApplySubmitted:
@@ -217,7 +213,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
-        : result.fallback    ? "MGB3"
+        : result.fallback    ? "MFI"
         : result.bridgeStage ? "MGB2"
                              : "MGB";
     logger.info("[Temporary] [{}] action={}; status={}; reason={}; weapon={}; original={}; "
@@ -253,17 +249,20 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         }
     }
 
+    if (adapter) {
+        for (const auto& step : adapter->verifiedSteps) {
+            logger.info("[Temporary] [{}] adapter step verified; occurrence={}; property={}",
+                        marker, step.occurrence, static_cast<unsigned>(step.property));
+        }
+    }
+
     if (result.fallback) {
         const auto& fallback = *result.fallback;
-        logger.info(
-            "[Temporary] [MGB3] stage={}; attempted={}; accepted={}; evidence={}; "
-            "meshPresent={}; appearancePresent={}; declaredInCatalogue={}; "
-            "effectiveInCatalogue={}; effectiveCatalogueHandle={}; originalAppearanceHandle={}",
-            static_cast<unsigned>(fallback.stage), fallback.submissionAccepted.has_value(),
-            fallback.submissionAccepted ? (*fallback.submissionAccepted ? "true" : "false") : "n/a",
-            !result.components.empty(), fallback.meshPresent, fallback.appearancePresent,
-            fallback.declaredInEffectiveCatalogue, fallback.effectiveInCatalogue,
-            fallback.effectiveCatalogueHandle, fallback.originalAppearanceHandle);
+        logger.info("[Temporary] [MFI] evidence={}; meshPresent={}; appearancePresent={}; "
+                    "declaredInCatalogue={}; effectiveInCatalogue={}; effectiveCatalogueHandle={}",
+                    !result.components.empty(), fallback.meshPresent, fallback.appearancePresent,
+                    fallback.declaredInEffectiveCatalogue, fallback.effectiveInCatalogue,
+                    fallback.effectiveCatalogueHandle);
         const auto appearance = result.components.empty()
                                     ? std::string("n/a")
                                     : DescribeName(result.components.front().observedAppearance);
@@ -271,23 +270,19 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                                    ? std::string("n/a")
                                    : DescribeName(result.components.front().effectiveAppearance);
         reply.Publish(fmt::format(
-            "[MGB3] {}; stage={}; declared={}; effective={}; "
-            "observedResource={}; effectiveResource={}; catalogueHandle={}; outstanding={}",
-            Label(result.status), static_cast<unsigned>(fallback.stage), appearance, effective,
+            "[MFI] {}; adapterStatus={}; phase={}; declared={}; effective={}; "
+            "observedResource={}; effectiveResource={}; catalogueHandle={}; observedMask={}; "
+            "outstanding={}",
+            Label(result.status), adapter ? static_cast<int>(adapter->status) : -1,
+            adapter ? static_cast<int>(adapter->phase) : -1, appearance, effective,
             result.observedResource.hash, result.effectiveResource.hash,
-            fallback.effectiveCatalogueHandle, outstanding));
+            fallback.effectiveCatalogueHandle,
+            result.observedMask ? fmt::format("{}", *result.observedMask) : "n/a", outstanding));
         return;
     }
 
     if (result.comparison) {
         PublishComparison(logger, *result.comparison);
-    }
-
-    if (adapter) {
-        for (const auto& step : adapter->verifiedSteps) {
-            logger.info("[Temporary] [MGB] adapter step verified; occurrence={}; property={}",
-                        step.occurrence, static_cast<unsigned>(step.property));
-        }
     }
 
     reply.Publish(
@@ -336,6 +331,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         step = MeshTrialAction::ApplyCompatible;
     } else if (input.action == RED4ext::CName("apply_fallback")) {
         step = MeshTrialAction::ApplyFallback;
+    } else if (input.action == RED4ext::CName("apply_fallback_mask")) {
+        step = MeshTrialAction::ApplyFallbackMask;
     } else if (input.action == RED4ext::CName("advance")) {
         step = MeshTrialAction::Advance;
     } else if (input.action == RED4ext::CName("verify")) {
@@ -347,9 +344,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
-                       "apply_compatible, apply_fallback, advance, verify, restore "
-                       "or discard.");
+        reply->Publish(
+            "Expected capture, capture_more, map, list, compare, apply, "
+            "apply_compatible, apply_fallback, apply_fallback_mask, advance, verify, restore "
+            "or discard.");
         return;
     }
 

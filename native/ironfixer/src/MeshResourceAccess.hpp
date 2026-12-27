@@ -10,6 +10,8 @@
 #include <RED4ext/Scripting/Natives/Generated/mesh/MeshParameter.hpp>
 #include <RED4ext/Scripting/Natives/Generated/red/ResourceReferenceScriptToken.hpp>
 
+#include <algorithm>
+
 namespace IronFixer::Detail {
 
 using RED4ext::ent::IComponent;
@@ -65,6 +67,23 @@ inline bool EffectiveMeshMatches(const SkinnedMeshComponent& component, RED4ext:
     return component.mesh.path == path && component.meshHandle &&
            component.meshHandle->path == path && component.appearanceHandle &&
            component.appearanceHandle->name == appearance;
+}
+
+// Catalogue membership is based on the actual effective handle, not merely its name.
+inline bool CatalogueContainsAppearance(const RED4ext::CMesh& mesh, RED4ext::CName name)
+{
+    return !name.IsNone() && std::ranges::any_of(mesh.appearances, [&](const auto& entry) {
+        return entry && entry->name == name;
+    });
+}
+
+inline bool EffectiveAppearanceInCatalogue(const SkinnedMeshComponent& component)
+{
+    return component.meshHandle && component.appearanceHandle &&
+           !component.appearanceHandle->name.IsNone() &&
+           std::ranges::any_of(component.meshHandle->appearances, [&](const auto& entry) {
+               return entry && entry.GetPtr() == component.appearanceHandle.GetPtr();
+           });
 }
 
 // Validated MR3 signature. Use the actual reflected argument types, not a separately

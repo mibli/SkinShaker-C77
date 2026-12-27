@@ -17,6 +17,10 @@ struct MeshResourceWitness {
     RED4ext::ResourcePath desiredPath;
     RED4ext::WeakHandle<RED4ext::ent::IComponent> component;
     RED4ext::Handle<RED4ext::CMesh> original;
+    RED4ext::Handle<RED4ext::mesh::MeshAppearance> originalAppearance;
+    RED4ext::CName originalDeclaredAppearance;
+    RED4ext::CName visibilityAnimationParam;
+    RED4ext::CName renderingPlaneAnimationParam;
     RED4ext::Handle<RED4ext::CMesh> desired;
 };
 
@@ -517,7 +521,10 @@ bool MatchesResourceWitness(const AssemblyLifetime* lifetime, NativeLiveAssembly
     const bool resources = std::ranges::all_of(retained->resources, [&](const auto& witness) {
         const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
         const auto exact = witness.component.Lock();
-        return access && exact && exact.GetPtr() == access->handle.GetPtr();
+        return access && exact && exact.GetPtr() == access->handle.GetPtr() &&
+               access->component->visibilityAnimationParam == witness.visibilityAnimationParam &&
+               access->component->renderingPlaneAnimationParam ==
+                   witness.renderingPlaneAnimationParam;
     });
     return resources && std::ranges::all_of(retained->descriptors, [&](const auto& witness) {
                const auto access = GetRefreshAccess(live, witness.change, true);
@@ -717,20 +724,39 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
     }
 
     const auto& component = *access->component;
-    if (allowDisabledRecovery && !descriptor.enabled) {
-        // Toggle(false) may release renderer resources. Exact declared state can permit
-        // re-enabling, never a resource submission or successful terminal verification.
-        return component.mesh.path == descriptor.mesh->mesh &&
-               (!component.meshHandle ||
-                (component.meshHandle->path == descriptor.mesh->mesh &&
-                 (!handle || component.meshHandle.GetPtr() == handle.GetPtr()))) &&
-               (!component.appearanceHandle ||
-                component.appearanceHandle->name == descriptor.mesh->appearance);
+    const auto declared = descriptor.mesh->appearance;
+    if (component.mesh.path != descriptor.mesh->mesh || component.meshAppearance != declared) {
+        return false;
     }
 
-    return Detail::EffectiveMeshMatches(component, descriptor.mesh->mesh,
-                                        descriptor.mesh->appearance) &&
-           (!handle || handle.GetPtr() == component.meshHandle.GetPtr());
+    // MGB3: a missing retained request may resolve to a valid appearance on the new
+    // mesh. Do not treat an explicit new appearance selection as a fallback request.
+    const auto appearanceMatches = [&] {
+        if (!component.appearanceHandle) {
+            return false;
+        }
+
+        if (component.appearanceHandle->name == declared) {
+            return desired ||
+                   component.appearanceHandle.GetPtr() == witness.originalAppearance.GetPtr() ||
+                   Detail::EffectiveAppearanceInCatalogue(component);
+        }
+
+        return desired && declared == witness.originalDeclaredAppearance && component.meshHandle &&
+               !Detail::CatalogueContainsAppearance(*component.meshHandle, declared) &&
+               Detail::EffectiveAppearanceInCatalogue(component);
+    };
+
+    const bool meshMatches = component.meshHandle &&
+                             component.meshHandle->path == descriptor.mesh->mesh &&
+                             (!handle || handle.GetPtr() == component.meshHandle.GetPtr());
+    if (allowDisabledRecovery && !descriptor.enabled) {
+        // Toggle(false) may release renderer resources. This permits recovery only.
+        return (!component.meshHandle || meshMatches) &&
+               (!component.appearanceHandle || appearanceMatches());
+    }
+
+    return meshMatches && appearanceMatches();
 }
 
 bool EffectiveResources(const MeshResourceMutation& mutation, NativeLiveAssembly& live,
@@ -849,6 +875,10 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                                                   *path,
                                                   RED4ext::WeakHandle<IComponent>(access->handle),
                                                   access->component->meshHandle,
+                                                  access->component->appearanceHandle,
+                                                  descriptor.mesh->appearance,
+                                                  access->component->visibilityAnimationParam,
+                                                  access->component->renderingPlaneAnimationParam,
                                                   {}});
                 } else {
                     const auto access = GetRefreshAccess(live, change);
@@ -1032,8 +1062,9 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 return result;
             }
 
-            // All desired resources are effective with original descriptor state.
-            // Admit material changes only if the new mesh actually declares that appearance.
+            // An explicit appearance change on a replaced mesh is reversible by the
+            // existing descriptor-first restore only when both names exist on it.
+            // If not, leave the resource-only state restorable; no descriptor writes.
             for (const auto& entry : descriptors.changes) {
                 const auto* appearance = std::get_if<RED4ext::CName>(&entry.desired);
                 if (!appearance || !FindChange(batch, entry.occurrence,
@@ -1042,11 +1073,12 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 }
 
                 const auto access = Detail::ReadSkinnedComponent(live, entry.occurrence);
-                if (!access || !access->component->meshHandle ||
-                    std::ranges::none_of(access->component->meshHandle->appearances,
-                                         [&](const auto& candidate) {
-                                             return candidate && candidate->name == *appearance;
-                                         })) {
+                const auto& original = batch.baseline.components[entry.occurrence].descriptor;
+                if (!access || !access->component->meshHandle || !original.mesh ||
+                    !Detail::CatalogueContainsAppearance(*access->component->meshHandle,
+                                                         *appearance) ||
+                    !Detail::CatalogueContainsAppearance(*access->component->meshHandle,
+                                                         original.mesh->appearance)) {
                     MarkPhase(*retained, result, Phase::DescriptorFailure);
                     result.status = Status::RefreshUnavailable;
                     return result;

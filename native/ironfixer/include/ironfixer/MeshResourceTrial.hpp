@@ -20,7 +20,8 @@ enum class MeshTrialAction : std::uint8_t {
     List,
     Compare,
     ApplyCompatible,
-    ApplyFallback
+    ApplyFallback,
+    ApplyFallbackMask
 };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -50,9 +51,7 @@ enum class MeshTrialStatus : std::uint8_t {
     InspectionLimitExceeded,
     SharedAppearanceSubmitted,
     OriginalResourceObserved,
-    OriginalAppearanceSubmitted,
-    FallbackObserved,
-    FallbackRecoveryRequired
+    OriginalAppearanceSubmitted
 };
 
 struct MeshTrialComponentEvidence {
@@ -121,26 +120,15 @@ enum class MeshBridgeStage : std::uint8_t {
     AwaitOriginalAppearance
 };
 
-/** [Temporary] Native missing-appearance observation, not an adapter completion phase. */
-enum class MeshFallbackStage : std::uint8_t {
-    AwaitDonor,
-    DonorObserved,
-    AwaitOriginalResource,
-    AwaitOriginalAppearance
-};
-
 /** [Temporary] Read-only handle/catalogue evidence. A valid resource handle does not establish
  * rendered visibility or a completed appearance job.
  */
 struct MeshFallbackEvidence {
-    MeshFallbackStage stage;
-    std::optional<bool> submissionAccepted{};
     bool meshPresent = false;
     bool appearancePresent = false;
     bool declaredInEffectiveCatalogue = false;
     bool effectiveInCatalogue = false;
     bool effectiveCatalogueHandle = false;
-    bool originalAppearanceHandle = false;
 };
 
 struct MeshTrialResult {
@@ -177,8 +165,8 @@ class MeshResourceTrial {
      * appearance and preserving target placement/skinning. Advance and restore use separate
      * immutable adapter batches; no new observation is adopted as a restoration baseline.
      * ApplyFallback intentionally submits a single resource with an unsupported declared mesh
-     * appearance. Observe effective handles without imposing appearance equality; restore only the
-     * exact retained component, and repair its original material explicitly if required.
+     * appearance through the common adapter. ApplyFallbackMask also requests a zero chunk mask.
+     * Verify/advance/restore follow the ordinary adapter phases.
      * List observes mesh states and available skinned animation parameters. Verify is read-only and
      * releases backing only after confirmed restoration.
      */
@@ -212,9 +200,7 @@ class MeshResourceTrial {
     [[nodiscard]] MeshTrialResult ContinueCompatible(MeshTrialAction action,
                                                      const LifecycleToken& session);
     [[nodiscard]] MeshTrialResult BeginFallback(RED4ext::CName component,
-                                                const LifecycleToken& session);
-    [[nodiscard]] MeshTrialResult ContinueFallback(MeshTrialAction action,
-                                                   const LifecycleToken& session);
+                                                const LifecycleToken& session, bool changeMask);
     struct Backing;
     std::unique_ptr<Backing> backing;
 };

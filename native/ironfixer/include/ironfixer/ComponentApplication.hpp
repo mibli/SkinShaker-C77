@@ -56,8 +56,8 @@ struct AssemblyLifetimeAccess;
 /** Native-only weak witness of the exact item object captured before component mutation.
  * Does not keep the entity alive. Never send it to the worker or use it as a slot lookup.
  * Resource batches additionally retain the immutable batch, exact component weak witnesses and
- * original/observed desired mesh handles for each resource occurrence. Move-only; release on the
- * verified engine context.
+ * original mesh/appearance and observed desired mesh handles for each resource occurrence.
+ * Move-only; release on the verified engine context.
  */
 class AssemblyLifetime {
   public:
@@ -153,7 +153,9 @@ struct ComponentWriteResult {
 /** [VerifiedEngineContext] Advance a previously admitted resource batch without blocking.
  * Verify each effective resource before submitting the next; apply descriptors after all resources;
  * then verify the complete state in another invocation. Also observes pending restoration. Never
- * replay a submitted resource or an attempted descriptor stage. Retain backing on Pending or
+ * replay a submitted resource or an attempted descriptor stage. Explicit appearance changes on
+ * replaced components require both names on the new mesh for descriptor-first restoration.
+ * Retain backing on Pending or
  * failure.
  */
 [[nodiscard]] ComponentWriteResult AdvanceComponentBatch(const ComponentBatch& batch,
@@ -173,7 +175,9 @@ RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
 /** [VerifiedEngineContext] Read-only verification of the full applied or restored state.
  * Resource batches must have reached the corresponding terminal phase through Advance;
  * verify never submits or advances. Checks exact identity, copied fields, and effective
- * mesh/appearance handles. No renderer-readiness or job-fence guarantee.
+ * mesh/appearance handles. On a replacement resource, a missing unchanged declared
+ * appearance may resolve to an effective catalogue handle; explicit appearance changes
+ * and restoration remain exact. No renderer-readiness or job-fence guarantee.
  */
 [[nodiscard]] ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool restored,
                                                         const LifecycleToken& token,
