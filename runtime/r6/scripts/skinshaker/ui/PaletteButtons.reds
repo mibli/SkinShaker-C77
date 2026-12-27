@@ -322,10 +322,6 @@ public class SSPaletteTab extends CustomButton {
     this.m_root.SetOpacity(this.m_alpha);
   }
 
-  public func LeftEdge() -> Float {
-    return this.m_x + this.m_w + 4.0;
-  }
-
   public func HasTarget() -> Bool {
     return IsDefined(this.m_trackingTile);
   }
@@ -334,10 +330,6 @@ public class SSPaletteTab extends CustomButton {
     return this.m_sample
       && this.m_stable >= 0.09
       && (!this.m_showTab || this.m_alpha >= 1.0 && SSPaletteUI.Visible(this.m_root));
-  }
-
-  public func IsTabVisible() -> Bool {
-    return this.m_showTab && SSPaletteUI.Visible(this.m_root);
   }
 
   protected func ApplyHoveredState() {
@@ -530,7 +522,9 @@ public final func SSRunPalettes(host: wref<gameuiInventoryGameController>, overl
 }
 
 @addMethod(InventoryWeaponItemChooser)
-private final func SSRequestPalette(mode: Int32) -> Bool {
+public final func SSRequestPalette(mode: Int32) -> Bool {
+  // Queue the same picker for a SKIN click or the native preview action.
+
   let service = SSPaletteService.Get();
   if !IsDefined(service)
     || !service.CanOpen()
@@ -538,7 +532,7 @@ private final func SSRequestPalette(mode: Int32) -> Bool {
     return false;
   }
   let tab = this.SSTabForMode(mode);
-  if !IsDefined(tab) || !tab.IsSettled() {
+  if !IsDefined(tab) || !tab.HasTarget() {
     return false;
   }
   let command = new SSPaletteCommand();
@@ -580,29 +574,6 @@ public final func SSModeForTile(target: wref<inkWidget>) -> Int32 {
 }
 
 @addMethod(InventoryWeaponItemChooser)
-public final func SSHoveredTabMode() -> Int32 {
-  if IsDefined(this.ssMuzzlePalette)
-    && this.ssMuzzlePalette.IsSettled()
-    && this.ssMuzzlePalette.IsTabVisible()
-    && this.ssMuzzlePalette.IsHovered() {
-    return 3;
-  }
-  if IsDefined(this.ssScopePalette)
-    && this.ssScopePalette.IsSettled()
-    && this.ssScopePalette.IsTabVisible()
-    && this.ssScopePalette.IsHovered() {
-    return 2;
-  }
-  if IsDefined(this.ssWeaponPalette)
-    && this.ssWeaponPalette.IsSettled()
-    && this.ssWeaponPalette.IsTabVisible()
-    && this.ssWeaponPalette.IsHovered() {
-    return 1;
-  }
-  return 0;
-}
-
-@addMethod(InventoryWeaponItemChooser)
 public final func SSFocusIdentity(mode: Int32) -> ItemID {
   if mode == 3 {
     return this.ssMuzzleID;
@@ -621,39 +592,6 @@ public final func SSFocusMatches(mode: Int32, id: ItemID) -> Bool {
   }
   let tab = this.SSTabForMode(mode);
   return IsDefined(tab) && tab.HasTarget();
-}
-
-@addMethod(InventoryWeaponItemChooser)
-public final func SSRequestHotkey(mode: Int32) -> Bool {
-  if mode >= 1 && mode <= 3 {
-    return this.SSRequestPalette(mode);
-  }
-  return false;
-}
-
-@addMethod(InventoryWeaponItemChooser)
-public final func SSRequestReopen(command: ref<SSPaletteCommand>) -> Bool {
-  let service = SSPaletteService.Get();
-  if !IsDefined(service)
-    || !service.CanOpen()
-    || !service.IsScreenHost(this.ssPaletteHost)
-    || !IsDefined(command) {
-    return false;
-  }
-  let tab = this.SSTabForMode(command.isMuzzle ? 3 : command.isAttachment ? 2 : 1);
-  if !IsDefined(tab) || !tab.IsSettled() {
-    return false;
-  }
-  let data = this.GetModifiedItemData();
-  if data.ID != command.weapon || !SSPaletteItems.Equipped(data.ID) {
-    return false;
-  }
-  if command.isAttachment
-    && (command.isMuzzle ? SSPaletteItems.Muzzle(data) : SSPaletteItems.Scope(data))
-      != command.attachment {
-    return false;
-  }
-  return service.RequestOpen(this, command);
 }
 
 @addMethod(InventoryWeaponItemChooser)
@@ -694,8 +632,8 @@ public final func SSOpenPalette(command: ref<SSPaletteCommand>) -> Void {
   if !SSPaletteUI.Locate(root, tile, position, size) {
     return;
   }
-  // [Temporary] Share the read-only wardrobe grid between Grads and fitted scopes.
-  if command.isAttachment && !command.isMuzzle {
+
+  if command.isAttachment {
     let display = tile.GetController() as InventoryItemDisplayController;
 
     if !IsDefined(display) {
@@ -704,7 +642,7 @@ public final func SSOpenPalette(command: ref<SSPaletteCommand>) -> Void {
 
     if IsDefined(display) && display.GetItemID() == command.attachment {
       service
-        .OpenGradProbe(
+        .OpenPicker(
           this.ssPaletteHost,
           tile,
           display.GetItemData(),
@@ -718,59 +656,8 @@ public final func SSOpenPalette(command: ref<SSPaletteCommand>) -> Void {
     return;
   }
 
-  if !command.isAttachment && SSGradGridProbe.Matches(command.weapon) {
-    service
-      .OpenGradProbe(this.ssPaletteHost, tile, data, options, position, size, false);
-    return;
-  }
-
-  let tab = this.SSTabForMode(command.isMuzzle ? 3 : command.isAttachment ? 2 : 1);
-  if !IsDefined(tab) || !tab.IsSettled() {
-    return;
-  }
-  // Capture real draw-space coordinates while the inventory is still visible.
-  let tileRect = GetScreenPosition(tile);
-  let screenAnchor = Vector2(tileRect.Right, tileRect.Top);
-  let screenTileHeight = tileRect.Bottom - tileRect.Top;
-  let screenValid = false;
-  if tab.IsTabVisible() {
-    let tabRect = GetScreenPosition(tab.GetRootWidget());
-    screenAnchor = Vector2(tabRect.Left, tileRect.Top);
-    screenValid = tileRect.Right
-      > tileRect.Left
-      && screenTileHeight > 0.0
-      && tabRect.Right > tabRect.Left
-      && tabRect.Bottom > tabRect.Top
-      && tabRect.Left > 0.0
-      && tileRect.Top > 0.0;
-  } else {
-    // Match the visible tab's theoretical left edge: four local units
-    // beyond the equipped tile, transformed into the tile's screen space.
-    let tileScreenWidth = tileRect.Right - tileRect.Left;
-    screenValid = tileScreenWidth
-      > 0.0
-      && screenTileHeight > 0.0
-      && size.X > 0.0
-      && tileRect.Top > 0.0;
-    if screenValid {
-      screenAnchor = Vector2(tileRect.Right + 4.0 * tileScreenWidth / size.X, tileRect.Top);
-    }
-  }
-  let popup = new SSPalettePopup();
-  popup
-    .Setup(
-      command,
-      options,
-      position,
-      size,
-      root.GetSize(),
-      tab.LeftEdge(),
-      screenAnchor,
-      screenTileHeight,
-      screenValid
-    );
-  service.SetPopup(popup, this, command);
-  popup.Open(this.ssPaletteHost);
+  service
+    .OpenPicker(this.ssPaletteHost, tile, data, options, position, size, false);
 }
 
 @addMethod(InventoryWeaponItemChooser)
@@ -826,75 +713,35 @@ public final func SSGetButtonHints() -> wref<ButtonHints> {
   return this.m_buttonHintsController;
 }
 
-// Secondary protection: even if a native post callback is dispatched for a
-// consumed event, the inventory's own selection logic must not navigate
-// under the modal palette.
-@wrapMethod(InventoryItemModeLogicController)
-protected cb func OnPostOnRelease(evt: ref<inkPointerEvent>) -> Bool {
-  let service = SSPaletteService.Get();
-  if IsDefined(service)
-    && service.BlockInventoryNavigation(this.m_inventoryController, evt) {
-    evt.Consume();
-    evt.Handle();
-    return true;
-  }
-  return wrappedMethod(evt);
-}
-
-@wrapMethod(InventoryItemModeLogicController)
-protected cb func OnPostOnAxis(evt: ref<inkPointerEvent>) -> Bool {
-  let service = SSPaletteService.Get();
-  if IsDefined(service)
-    && service.BlockInventoryNavigation(this.m_inventoryController, evt) {
-    evt.Consume();
-    evt.Handle();
-    return true;
-  }
-  return wrappedMethod(evt);
-}
-
-// [Temporary] Match only the equipped weapon or its fitted scope. The backpack can show the same ItemID.
+// Match only the actual equipped tile. The backpack can contain the same ItemID.
 @addMethod(InventoryItemModeLogicController)
 private final func SSGridOwner(display: wref<InventoryItemDisplayController>) -> wref<InventoryWeaponItemChooser> {
   if !IsDefined(display) {
     return null;
   }
 
+  let tile = display.GetRootWidget();
   let owner = this.itemChooser as InventoryWeaponItemChooser;
 
-  let tile = display.GetRootWidget();
-
-  if !IsDefined(owner)
-    || !Equals(owner.GetModifiedItem(), display) && owner.SSModeForTile(tile) != 2 {
+  if !IsDefined(owner) || owner.SSModeForTile(tile) == 0 {
     owner = this.m_leftItemChooser as InventoryWeaponItemChooser;
   }
 
-  if !IsDefined(owner) || !SSPaletteItems.Equipped(owner.GetModifiedItemID()) {
-    return null;
-  }
-
-  let id = display.GetItemID();
-
-  if Equals(owner.GetModifiedItem(), display) && SSGradGridProbe.Matches(id) {
-    return owner;
-  }
-
-  if owner.SSModeForTile(tile) == 2 && owner.SSFocusMatches(2, id) {
+  if IsDefined(owner)
+    && owner.SSFocusMatches(owner.SSModeForTile(tile), display.GetItemID())
+    && SSPaletteItems.Equipped(owner.GetModifiedItemID()) {
     return owner;
   }
 
   return null;
 }
 
-// Vanilla removes preview_item on chooser hover-out with the rest of the contextual hints.
 @wrapMethod(InventoryItemModeLogicController)
 protected cb func OnItemChooserItemHoverOver(evt: ref<ItemChooserItemHoverOver>) -> Bool {
   let result = wrappedMethod(evt);
   let service = SSPaletteService.Get();
 
   if IsDefined(service) && IsDefined(evt) && IsDefined(evt.targetItem) {
-    service.HoverTile(this.m_inventoryController, evt.targetItem.GetRootWidget());
-
     if service.IsScreenHost(this.m_inventoryController)
       && IsDefined(this.SSGridOwner(evt.targetItem))
       && IsDefined(this.m_buttonHintsController) {
@@ -917,51 +764,12 @@ protected cb func OnItemDisplayClick(evt: ref<ItemDisplayClickEvent>) -> Bool {
       && IsDefined(service)
       && service.IsScreenHost(this.m_inventoryController)
       && evt.display.GetItemID() == evt.itemData.ID {
-      let command = new SSPaletteCommand();
-      command.weapon = owner.GetModifiedItemID();
-      command.isAttachment = owner.SSModeForTile(evt.display.GetRootWidget()) == 2;
-
-      if command.isAttachment {
-        command.attachment = evt.itemData.ID;
-      }
-
-      if service.RequestOpen(owner, command) {
+      if owner.SSRequestPalette(owner.SSModeForTile(evt.display.GetRootWidget())) {
         return true;
       }
     }
   }
 
-  return wrappedMethod(evt);
-}
-
-@wrapMethod(InventoryItemModeLogicController)
-protected cb func OnItemChooserItemHoverOut(evt: ref<ItemChooserItemHoverOut>) -> Bool {
-  let service = SSPaletteService.Get();
-  if IsDefined(service) {
-    service.HoverTile(this.m_inventoryController, null);
-  }
-  return wrappedMethod(evt);
-}
-
-@wrapMethod(InventoryItemModeLogicController)
-protected cb func OnItemDisplayHoverOver(evt: ref<ItemDisplayHoverOverEvent>) -> Bool {
-  let service = SSPaletteService.Get();
-  if IsDefined(service) && IsDefined(evt) {
-    let target = evt.widget;
-    if IsDefined(evt.display) {
-      target = evt.display.GetRootWidget();
-    }
-    service.HoverTile(this.m_inventoryController, target);
-  }
-  return wrappedMethod(evt);
-}
-
-@wrapMethod(InventoryItemModeLogicController)
-protected cb func OnItemDisplayHoverOut(evt: ref<ItemDisplayHoverOutEvent>) -> Bool {
-  let service = SSPaletteService.Get();
-  if IsDefined(service) {
-    service.HoverTile(this.m_inventoryController, null);
-  }
   return wrappedMethod(evt);
 }
 
@@ -999,33 +807,6 @@ private final func RefreshAvailableItems(opt keepCurrentFilter: Bool) -> Void {
   this.SSUpdatePalettes();
 }
 
-// Rebuild only the affected detail column after the runtime acknowledges a
-// successful selection. No equipment events, filter resets or full UI rebuild.
-@addMethod(InventoryItemModeLogicController)
-public final func SSRefreshPaletteItem(command: ref<SSPaletteCommand>) -> Void {
-  if !IsDefined(command) || !IsDefined(this.m_InventoryManager) {
-    return;
-  }
-  let right = this.itemChooser;
-  let left = this.m_leftItemChooser;
-  let refreshRight = IsDefined(right) && right.GetModifiedItemID() == command.weapon;
-  let refreshLeft = IsDefined(left) && left.GetModifiedItemID() == command.weapon;
-  if !refreshRight && !refreshLeft {
-    return;
-  }
-  this.m_InventoryManager.RemoveInventoryItemFromCache(command.weapon);
-  if command.isAttachment {
-    this.m_InventoryManager.RemoveInventoryItemFromCache(command.attachment);
-  }
-  if refreshRight {
-    right.RefreshItems();
-  }
-  if refreshLeft && !Equals(left, right) {
-    left.RefreshItems();
-  }
-  this.SSUpdatePalettes();
-}
-
 // Real attachment changes are allowed to refresh the button state; the picker
 // itself never emits this gameplay signal.
 @wrapMethod(InventoryItemModeLogicController)
@@ -1033,181 +814,6 @@ protected cb func OnItemModUpdatedEquiped(value: Variant) -> Bool {
   let result = wrappedMethod(value);
   this.SSUpdatePalettes();
   return result;
-}
-
-// Keep a real ButtonHintListItem in the native list. The private marker is
-// used only for ownership; the input display accepts the actual raw key.
-// This avoids registering a fake action or inserting a foreign canvas into
-// a native list whose lookup methods assume ButtonHintListItem controllers.
-@addMethod(ButtonHints)
-public final func SSFindAppearanceHint() -> wref<inkWidget> {
-  let holder = this.SSPickerHintHolder();
-  if !IsDefined(holder) {
-    return null;
-  }
-  let i = 0;
-  while i < holder.GetNumChildren() && i < 64 {
-    let widget = holder.GetWidget(i);
-    if IsDefined(widget) {
-      let item = widget.GetController() as ButtonHintListItem;
-      if IsDefined(item) && item.CheckAction(n"SSAppearanceOpen") {
-        return widget;
-      }
-    }
-    i += 1;
-  }
-  return null;
-}
-
-@addMethod(ButtonHints)
-public final func SSSetAppearanceHintKey(widget: wref<inkWidget>, key: EInputKey) -> Bool {
-  if !IsDefined(widget) {
-    return false;
-  }
-  let item = widget.GetController() as ButtonHintListItem;
-  if !IsDefined(item) || !IsDefined(item.m_buttonHint) {
-    return false;
-  }
-  let keyData: inkInputKeyData;
-  inkInputKeyData.SetInputKey(keyData, key);
-  item.m_buttonHint.SetInputKey(keyData);
-  return true;
-}
-
-@addMethod(ButtonHints)
-public final func SSCreateAppearanceHint(key: EInputKey) -> wref<inkWidget> {
-  let holder = this.SSPickerHintHolder();
-  if !IsDefined(holder) {
-    return null;
-  }
-  let row = this.SSFindAppearanceHint();
-  if !IsDefined(row) {
-    row = this.SpawnFromLocal(holder, n"ButtonHintListItem");
-    if !IsDefined(row) {
-      return null;
-    }
-    let item = row.GetController() as ButtonHintListItem;
-    if !IsDefined(item) {
-      holder.RemoveChild(row);
-      return null;
-    }
-    item.m_actionName = n"SSAppearanceOpen";
-    inkTextRef.SetText(item.m_label, "Change appearance");
-  }
-  if !this.SSSetAppearanceHintKey(row, key) {
-    holder.RemoveChild(row);
-    return null;
-  }
-  return row;
-}
-
-@addMethod(ButtonHints)
-public final func SSPickerHintHolder() -> wref<inkCompoundWidget> {
-  return inkCompoundRef.Get(this.m_horizontalHolder) as inkCompoundWidget;
-}
-
-// Use the very same native raw-key glyph path as Change appearance.
-@addMethod(ButtonHints)
-public final func SSCreatePickerResetHint(key: EInputKey) -> Bool {
-  let holder = this.SSPickerHintHolder();
-  if !IsDefined(holder) {
-    return false;
-  }
-  let row = this.SpawnFromLocal(holder, n"ButtonHintListItem");
-  if !IsDefined(row) {
-    return false;
-  }
-  let item = row.GetController() as ButtonHintListItem;
-  if !IsDefined(item) {
-    holder.RemoveChild(row);
-    return false;
-  }
-  item.m_actionName = n"SSAppearanceReset";
-  inkTextRef.SetText(item.m_label, "Reset");
-  if !this.SSSetAppearanceHintKey(row, key) {
-    holder.RemoveChild(row);
-    return false;
-  }
-  return true;
-}
-
-@addMethod(ButtonHints)
-public final func SSSetPickerResetHintKey(strip: wref<inkWidget>, key: EInputKey) -> Bool {
-  let canvas = strip as inkCompoundWidget;
-  if !IsDefined(canvas) || canvas.GetNumChildren() == 0 {
-    return false;
-  }
-  let nativeRoot = canvas.GetWidget(0);
-  if !IsDefined(nativeRoot) {
-    return false;
-  }
-  let native = nativeRoot.GetController() as ButtonHints;
-  if !IsDefined(native) {
-    return false;
-  }
-  let holder = native.SSPickerHintHolder();
-  if !IsDefined(holder) {
-    return false;
-  }
-  let i = 0;
-  while i < holder.GetNumChildren() {
-    let row = holder.GetWidget(i);
-    if IsDefined(row) {
-      let item = row.GetController() as ButtonHintListItem;
-      if IsDefined(item) && item.CheckAction(n"SSAppearanceReset") {
-        return native.SSSetAppearanceHintKey(row, key);
-      }
-    }
-    i += 1;
-  }
-  return false;
-}
-
-@addMethod(ButtonHints)
-public final func SSCreatePickerHints(resetKey: EInputKey) -> wref<inkWidget> {
-  let holder = this.SSPickerHintHolder();
-  if !IsDefined(holder) {
-    return null;
-  }
-  let strip = new inkCanvas();
-  strip.SetName(n"SSPickerHints");
-  strip.SetSize(Vector2(720.0, 58.0));
-  strip.SetVAlign(inkEVerticalAlign.Center);
-  strip.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
-  strip.SetInteractive(false);
-  strip.Reparent(holder);
-  // Spawn the same native hint library as the inventory. Unlike a raw key,
-  // these actions are registered with the game's device-aware input display.
-  // Keep the new controller separate from the inventory's ordinary rows.
-  let nativeRoot = this.SpawnFromLocal(strip, n"Root");
-  if IsDefined(nativeRoot) {
-    let native = ButtonHintsEx.Wrap(nativeRoot);
-    let nativeController = nativeRoot.GetController() as ButtonHints;
-    if IsDefined(native) && IsDefined(nativeController) {
-      nativeRoot.SetAnchor(inkEAnchor.Fill);
-      nativeRoot.SetInteractive(false);
-      nativeRoot.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
-      // This native holder displays the last registered hint on the left.
-      native.AddButtonHint(n"cancel", "Back");
-      native.AddButtonHint(n"proceed", "Apply");
-      if !nativeController.SSCreatePickerResetHint(resetKey) {
-        holder.RemoveChild(strip);
-        return null;
-      }
-      native.Show();
-      let nativeHolder = nativeController.SSPickerHintHolder();
-      if IsDefined(nativeHolder) {
-        nativeHolder.SetChildMargin(inkMargin(48.0, 0.0, 0.0, 0.0));
-        nativeHolder.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
-      }
-      strip.SetName(n"SSPickerHintsNative");
-      return strip;
-    }
-    strip.RemoveChild(nativeRoot);
-  }
-  // If native spawning fails, leave the game's original hints intact.
-  holder.RemoveChild(strip);
-  return null;
 }
 
 @addField(gameuiInventoryGameController)
