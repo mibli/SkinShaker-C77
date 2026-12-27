@@ -303,6 +303,31 @@ struct CompatibleMeshBridge {
     bool restoringResource = false;
 };
 
+// [Temporary] Each operation has its own immutable batch/lifetime. In particular the
+// return resource is a forward single-property operation with a projected shared-name
+// baseline, not a change to the reusable adapter's descriptor-first restoration.
+struct ResourceFirstOperation {
+    ComponentBatch batch;
+    AssemblyLifetime lifetime{};
+};
+
+struct ResourceFirstTrial {
+    ResourceFirstOperation donorResource;
+    ResourceFirstOperation donorAppearance;
+    ResourceFirstOperation originalResource;
+    ResourceFirstOperation originalAppearance;
+    Detail::ScriptWeakHandle item;
+    RED4ext::WeakHandle<RED4ext::ent::IComponent> component;
+    RED4ext::Handle<RED4ext::CMesh> originalMesh;
+    RED4ext::Handle<RED4ext::mesh::MeshAppearance> originalAppearanceHandle;
+    RED4ext::CName originalName;
+    RED4ext::CName shared;
+    RED4ext::CName visibility;
+    RED4ext::CName renderingPlane;
+    std::size_t occurrence;
+    MeshResourceFirstStage stage = MeshResourceFirstStage::AwaitDonorResource;
+};
+
 struct MeshResourceTrial::Backing {
     LifecycleToken session;
     LiveAssemblyIdentity donorIdentity;
@@ -310,6 +335,7 @@ struct MeshResourceTrial::Backing {
     std::vector<TrialDonor> donors;
     std::optional<ComponentBatch> batch;
     std::optional<CompatibleMeshBridge> bridge;
+    std::unique_ptr<ResourceFirstTrial> resourceFirst;
     bool fallback = false;
     AssemblyLifetime lifetime;
     bool restoring = false;
@@ -325,7 +351,8 @@ bool MeshResourceTrial::Active() const noexcept
 
 bool MeshResourceTrial::Outstanding() const noexcept
 {
-    return backing && (backing->batch.has_value() || backing->bridge.has_value());
+    return backing &&
+           (backing->batch.has_value() || backing->bridge.has_value() || backing->resourceFirst);
 }
 
 bool MeshResourceTrial::SessionExpired() const noexcept
@@ -495,6 +522,14 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
 
     if (action == MeshTrialAction::ApplyFallback || action == MeshTrialAction::ApplyFallbackMask) {
         return BeginFallback(name, session, action == MeshTrialAction::ApplyFallbackMask);
+    }
+
+    if (action == MeshTrialAction::ApplyResourceFirst) {
+        return BeginResourceFirst(name, session);
+    }
+
+    if (backing && backing->resourceFirst) {
+        return ContinueResourceFirst(action, session);
     }
 
     if (backing && backing->bridge) {
@@ -863,6 +898,344 @@ MeshTrialResult MeshResourceTrial::ContinueCompatible(MeshTrialAction action,
     ReadBridgeEvidence(bridge, session, result);
     if (release) {
         Close(true);
+    }
+
+    return result;
+}
+
+namespace {
+
+// Read the same component, preserve every original field except the two explicitly
+// projected properties, and require the expected stage snapshot before advancing.
+std::optional<Detail::SkinnedAccess> CheckResourceFirst(ResourceFirstTrial& trial,
+                                                        Detail::NativeLiveAssembly& live)
+{
+    const auto& original = trial.donorResource.batch.baseline;
+    const auto item = trial.item.Lock();
+    const auto component = trial.component.Lock();
+    auto access = Detail::ReadSkinnedComponent(live, trial.occurrence);
+    if (!item || !component || !access || item.GetPtr() != live.item.GetPtr() ||
+        component.GetPtr() != access->handle.GetPtr() ||
+        live.snapshot.identity != original.identity ||
+        live.snapshot.entityTemplate != original.entityTemplate ||
+        live.snapshot.entityAppearance != original.entityAppearance ||
+        live.snapshot.components.size() != original.components.size() ||
+        access->component->visibilityAnimationParam != trial.visibility ||
+        access->component->renderingPlaneAnimationParam != trial.renderingPlane) {
+        return {};
+    }
+
+    for (std::size_t index = 0; index < original.components.size(); ++index) {
+        const auto& before = original.components[index];
+        const auto& now = live.snapshot.components[index];
+        if (before.ordinal != now.ordinal || before.ownership != now.ownership ||
+            before.id.unk00 != now.id.unk00) {
+            return {};
+        }
+
+        auto expected = before.descriptor;
+        if (index == trial.occurrence) {
+            if (!expected.mesh || !now.descriptor.mesh) {
+                return {};
+            }
+
+            expected.mesh->mesh = now.descriptor.mesh->mesh;
+            expected.mesh->appearance = now.descriptor.mesh->appearance;
+        }
+
+        if (now.descriptor != expected) {
+            return {};
+        }
+    }
+
+    return access;
+}
+
+void ReadResourceFirstEvidence(ResourceFirstTrial& trial, const LifecycleToken& session,
+                               MeshTrialResult& result)
+{
+    result.resourceFirstStage = trial.stage;
+    result.weapon = trial.donorResource.batch.baseline.identity.weapon;
+    result.original = trial.originalMesh->path;
+    result.desired =
+        std::get<RED4ext::ResourcePath>(trial.donorResource.batch.changes.front().desired);
+    result.fallback.emplace();
+    ReadTrialEvidence(trial.donorResource.batch, session, result);
+}
+
+// After every adapter observation, independently require its declared/effective state
+// on the exact retained item/component. A synchronous material refresh is not a fence.
+bool EffectiveResourceFirst(ResourceFirstTrial& trial, const LifecycleToken& session,
+                            RED4ext::ResourcePath path, RED4ext::CName declared,
+                            RED4ext::CName effective)
+{
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
+    auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
+    const auto access = live ? CheckResourceFirst(trial, *live) : std::nullopt;
+    if (!access) {
+        return false;
+    }
+
+    const auto& component = *access->component;
+    if (component.meshAppearance != declared ||
+        !Detail::EffectiveMeshMatches(component, path, effective)) {
+        return false;
+    }
+
+    if (path == trial.originalMesh->path &&
+        component.meshHandle.GetPtr() != trial.originalMesh.GetPtr()) {
+        return false;
+    }
+
+    return Detail::EffectiveAppearanceInCatalogue(component) ||
+           (path == trial.originalMesh->path && effective == trial.originalName &&
+            component.appearanceHandle.GetPtr() == trial.originalAppearanceHandle.GetPtr());
+}
+
+} // namespace
+
+MeshTrialResult MeshResourceTrial::BeginResourceFirst(RED4ext::CName name,
+                                                      const LifecycleToken& session)
+{
+    MeshTrialResult result{Status::InvalidPhase};
+    result.resourceFirstStage = MeshResourceFirstStage::AwaitDonorResource;
+    result.fallback.emplace();
+    if (!backing || Outstanding() || backing->donors.size() != 1) {
+        return result;
+    }
+
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
+    auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
+    if (!live) {
+        result.status = Status::AssemblyUnavailable;
+        return result;
+    }
+
+    auto& backingState = *backing;
+    const auto& donor = backingState.donors.front();
+    result.weapon = live->snapshot.identity.weapon;
+    result.desired = donor.mesh->path;
+    if (backingState.donorIdentity == live->snapshot.identity ||
+        backingState.donorTemplate != live->snapshot.entityTemplate) {
+        result.status = Status::IncompatibleDonor;
+        return result;
+    }
+
+    const auto index = FindUnique(live->snapshot, name);
+    const auto access = index ? Detail::ReadSkinnedComponent(*live, *index) : std::nullopt;
+    if (!index || !access) {
+        result.status = Status::ComponentUnavailable;
+        return result;
+    }
+
+    const auto& target = live->snapshot.components[*index].descriptor;
+    if (!target.mesh || !donor.descriptor.mesh || target.type != donor.descriptor.type ||
+        target.mesh->mesh == donor.mesh->path) {
+        result.status = Status::IncompatibleDonor;
+        return result;
+    }
+
+    const auto& component = *access->component;
+    const auto originalPath = target.mesh->mesh;
+    const auto originalName = target.mesh->appearance;
+    const auto shared = donor.descriptor.mesh->appearance;
+    result.original = originalPath;
+    // Isolate exactly the confirmed MGB/MFI case: the original request is missing on
+    // the donor, while the donor's effective selection also exists on the original.
+    if (!Detail::EffectiveMeshMatches(component, originalPath, originalName) ||
+        target.mesh->chunkMask == 0 || !HasUniqueAppearance(*component.meshHandle, originalName) ||
+        !HasUniqueAppearance(*component.meshHandle, shared) ||
+        !HasUniqueAppearance(*donor.mesh, shared) ||
+        Detail::CatalogueContainsAppearance(*donor.mesh, originalName)) {
+        result.status = Status::AppearanceMismatch;
+        return result;
+    }
+
+    if (!Detail::FindMeshChangeMethod(*access->component)) {
+        result.status = Status::SignatureMismatch;
+        return result;
+    }
+
+    // Derive all intermediate baselines before making any change. Nothing observed
+    // after a submission becomes a baseline, and only the selected occurrence changes.
+    ComponentBatch donorResource{live->snapshot, {{*index, donor.mesh->path}}};
+    auto projected = live->snapshot;
+    auto& projectedMesh = projected.components[*index].descriptor.mesh;
+    if (!projectedMesh) {
+        result.status = Status::PlanRejected;
+        return result;
+    }
+
+    projectedMesh->mesh = donor.mesh->path;
+    ComponentBatch donorAppearance{projected, {{*index, shared}}};
+    projectedMesh->appearance = shared;
+    ComponentBatch originalResource{projected, {{*index, originalPath}}};
+    projectedMesh->mesh = originalPath;
+    ComponentBatch originalAppearance{std::move(projected), {{*index, originalName}}};
+
+    backingState.resourceFirst = std::make_unique<ResourceFirstTrial>(
+        ResourceFirstTrial{{std::move(donorResource)},
+                           {std::move(donorAppearance)},
+                           {std::move(originalResource)},
+                           {std::move(originalAppearance)},
+                           Detail::ScriptWeakHandle(live->item),
+                           RED4ext::WeakHandle<RED4ext::ent::IComponent>(access->handle),
+                           component.meshHandle,
+                           component.appearanceHandle,
+                           originalName,
+                           shared,
+                           component.visibilityAnimationParam,
+                           component.renderingPlaneAnimationParam,
+                           *index});
+    auto& trial = *backingState.resourceFirst;
+    result.adapter =
+        ApplyComponentBatch(trial.donorResource.batch, session, &trial.donorResource.lifetime);
+    ReadResourceFirstEvidence(trial, session, result);
+    if (!result.adapter->attempted) {
+        backingState.resourceFirst.reset();
+    }
+
+    result.status = result.adapter->status == WriteStatus::Pending && result.adapter->attempted
+                        ? Status::ApplySubmitted
+                        : AdapterFailure(result.adapter->status);
+    return result;
+}
+
+MeshTrialResult MeshResourceTrial::ContinueResourceFirst(MeshTrialAction action,
+                                                         const LifecycleToken& session)
+{
+    using Stage = MeshResourceFirstStage;
+    MeshTrialResult result{Status::InvalidPhase};
+    if (!backing || !backing->resourceFirst) {
+        return result;
+    }
+
+    auto& trial = *backing->resourceFirst;
+    result.resourceFirstStage = trial.stage;
+    result.fallback.emplace();
+    const auto donor =
+        std::get<RED4ext::ResourcePath>(trial.donorResource.batch.changes.front().desired);
+    const auto original = trial.originalMesh->path;
+    if (action != MeshTrialAction::Advance && action != MeshTrialAction::Verify &&
+        action != MeshTrialAction::Restore) {
+        return result;
+    }
+
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
+    auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
+    if (!live) {
+        result.status = Status::AssemblyUnavailable;
+        return result;
+    }
+
+    if (!CheckResourceFirst(trial, *live)) {
+        result.status = Status::ObservationChanged;
+        return result;
+    }
+
+    const auto verify = [&](ResourceFirstOperation& operation, bool advance) {
+        result.adapter =
+            advance ? AdvanceComponentBatch(operation.batch, session, operation.lifetime)
+                    : VerifyComponentBatch(operation.batch, false, session, &operation.lifetime);
+        result.status = AdapterFailure(result.adapter->status);
+        return result.adapter->status == WriteStatus::Verified;
+    };
+
+    const auto effective = [&](RED4ext::ResourcePath path, RED4ext::CName declared,
+                               RED4ext::CName observed) {
+        if (!EffectiveResourceFirst(trial, session, path, declared, observed)) {
+            result.status = Status::Pending;
+            return false;
+        }
+
+        return true;
+    };
+
+    const auto submit = [&](ResourceFirstOperation& operation, Stage next, Status submitted,
+                            WriteStatus expected) {
+        // Never replay an attempted mutation. Verify the resulting phase on a later
+        // invocation even when the SDK submission returns an uncertain result.
+        trial.stage = next;
+        result.adapter = ApplyComponentBatch(operation.batch, session, &operation.lifetime);
+        result.status = result.adapter->status == expected && result.adapter->attempted
+                            ? submitted
+                            : AdapterFailure(result.adapter->status);
+    };
+
+    bool release = false;
+    switch (trial.stage) {
+    case Stage::AwaitDonorResource:
+        if (action != MeshTrialAction::Restore &&
+            verify(trial.donorResource, action == MeshTrialAction::Advance) &&
+            effective(donor, trial.originalName, trial.shared)) {
+            trial.stage = Stage::DonorResourceObserved;
+            result.status = Status::DonorResourceObserved;
+        }
+        break;
+
+    case Stage::DonorResourceObserved:
+        if (action != MeshTrialAction::Restore && verify(trial.donorResource, false) &&
+            effective(donor, trial.originalName, trial.shared)) {
+            result.status = Status::DonorResourceObserved;
+            if (action == MeshTrialAction::Advance) {
+                submit(trial.donorAppearance, Stage::AwaitDonorAppearance,
+                       Status::SharedAppearanceSubmitted, WriteStatus::Verified);
+            }
+        }
+        break;
+
+    case Stage::AwaitDonorAppearance:
+    case Stage::Applied:
+        if ((trial.stage == Stage::Applied || action != MeshTrialAction::Restore) &&
+            verify(trial.donorAppearance, false) && effective(donor, trial.shared, trial.shared)) {
+            trial.stage = Stage::Applied;
+            result.status = Status::AppliedObserved;
+            if (action == MeshTrialAction::Restore) {
+                submit(trial.originalResource, Stage::AwaitOriginalResource,
+                       Status::RestoreSubmitted, WriteStatus::Pending);
+            }
+        }
+        break;
+
+    case Stage::AwaitOriginalResource:
+        if (action != MeshTrialAction::Restore &&
+            verify(trial.originalResource, action == MeshTrialAction::Advance) &&
+            effective(original, trial.shared, trial.shared)) {
+            trial.stage = Stage::OriginalResourceObserved;
+            result.status = Status::OriginalResourceObserved;
+        }
+        break;
+
+    case Stage::OriginalResourceObserved:
+        if (action != MeshTrialAction::Restore && verify(trial.originalResource, false) &&
+            effective(original, trial.shared, trial.shared)) {
+            result.status = Status::OriginalResourceObserved;
+            if (action == MeshTrialAction::Advance) {
+                submit(trial.originalAppearance, Stage::AwaitOriginalAppearance,
+                       Status::OriginalAppearanceSubmitted, WriteStatus::Verified);
+            }
+        }
+        break;
+
+    case Stage::AwaitOriginalAppearance:
+        if (action != MeshTrialAction::Restore && verify(trial.originalAppearance, false) &&
+            effective(original, trial.originalName, trial.originalName)) {
+            release = action == MeshTrialAction::Verify;
+            result.status = release ? Status::RestoredObserved : Status::RestoredAwaitingFinalCheck;
+        }
+        break;
+    }
+
+    ReadResourceFirstEvidence(trial, session, result);
+    if (release) {
+        // Last read must still prove the exact original object and original properties.
+        if (!result.components.empty() &&
+            EffectiveResourceFirst(trial, session, original, trial.originalName,
+                                   trial.originalName)) {
+            Close(true);
+        } else {
+            result.status = Status::ObservationChanged;
+        }
     }
 
     return result;

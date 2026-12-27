@@ -21,7 +21,8 @@ enum class MeshTrialAction : std::uint8_t {
     Compare,
     ApplyCompatible,
     ApplyFallback,
-    ApplyFallbackMask
+    ApplyFallbackMask,
+    ApplyResourceFirst
 };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -51,7 +52,8 @@ enum class MeshTrialStatus : std::uint8_t {
     InspectionLimitExceeded,
     SharedAppearanceSubmitted,
     OriginalResourceObserved,
-    OriginalAppearanceSubmitted
+    OriginalAppearanceSubmitted,
+    DonorResourceObserved
 };
 
 struct MeshTrialComponentEvidence {
@@ -120,6 +122,17 @@ enum class MeshBridgeStage : std::uint8_t {
     AwaitOriginalAppearance
 };
 
+/** [Temporary] Four immutable adapter operations with explicitly separated observations. */
+enum class MeshResourceFirstStage : std::uint8_t {
+    AwaitDonorResource,
+    DonorResourceObserved,
+    AwaitDonorAppearance,
+    Applied,
+    AwaitOriginalResource,
+    OriginalResourceObserved,
+    AwaitOriginalAppearance
+};
+
 /** [Temporary] Read-only handle/catalogue evidence. A valid resource handle does not establish
  * rendered visibility or a completed appearance job.
  */
@@ -145,6 +158,7 @@ struct MeshTrialResult {
     std::optional<MeshCompatibilityEvidence> comparison{};
     std::optional<MeshBridgeStage> bridgeStage{};
     std::optional<MeshFallbackEvidence> fallback{};
+    std::optional<MeshResourceFirstStage> resourceFirstStage{};
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
@@ -167,6 +181,9 @@ class MeshResourceTrial {
      * ApplyFallback intentionally submits a single resource with an unsupported declared mesh
      * appearance through the common adapter. ApplyFallbackMask also requests a zero chunk mask.
      * Verify/advance/restore follow the ordinary adapter phases.
+     * ApplyResourceFirst uses four separate immutable, single-property adapter operations
+     * derived from one original snapshot. It restores resource first, then declared appearance;
+     * no general adapter restoration-order change.
      * List observes mesh states and available skinned animation parameters. Verify is read-only and
      * releases backing only after confirmed restoration.
      */
@@ -201,6 +218,10 @@ class MeshResourceTrial {
                                                      const LifecycleToken& session);
     [[nodiscard]] MeshTrialResult BeginFallback(RED4ext::CName component,
                                                 const LifecycleToken& session, bool changeMask);
+    [[nodiscard]] MeshTrialResult BeginResourceFirst(RED4ext::CName component,
+                                                     const LifecycleToken& session);
+    [[nodiscard]] MeshTrialResult ContinueResourceFirst(MeshTrialAction action,
+                                                        const LifecycleToken& session);
     struct Backing;
     std::unique_ptr<Backing> backing;
 };
