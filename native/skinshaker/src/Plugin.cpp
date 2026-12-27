@@ -6,12 +6,12 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include <ironfixer/BuildStage.hpp>
+#include <ironfixer/ComponentApplication.hpp>
 #include <ironfixer/NativeFlightRegistry.hpp>
 
 // Common.hpp selects the SDK header-only implementation before the API headers.
@@ -42,7 +42,7 @@ struct PluginState {
     std::shared_ptr<spdlog::logger> notificationLogger;
     std::shared_ptr<spdlog::logger> resolutionLogger;
     IronFixer::NativeExecutionBoundary native;
-    SkinShaker::ExecutionHost execution;
+    std::unique_ptr<SkinShaker::ExecutionHost> execution;
     // Native flight retirement remains independent of session visibility.
     std::unique_ptr<IronFixer::NativeFlightRegistry> flights =
         std::make_unique<IronFixer::NativeFlightRegistry>();
@@ -50,7 +50,6 @@ struct PluginState {
     SkinShaker::EngineNotificationBridge notifications;
     SkinShaker::ResolutionCoordinator resolution;
     bool resolutionDirty = false;
-    bool updateObserved = false;
     bool contextWarning = false;
 };
 
@@ -73,6 +72,42 @@ std::filesystem::path GetLogPath(RED4ext::v1::PluginHandle pluginHandle)
     return std::filesystem::path(modulePath).parent_path() / L"SkinShaker.log";
 }
 
+// [MainThread] Run once before draining queued notifications or submitting any work.
+bool StartAppearanceProcessing(PluginState& state)
+{
+    try {
+        bool compatible = true;
+
+        for (const auto& finding : IronFixer::CheckComponentCalls()) {
+            if (finding.status == IronFixer::ComponentCallStatus::OptionalTail) {
+                state.resolutionLogger->debug("Optional trailing inputs for {}.{}; found {}",
+                                              finding.component, finding.expected, finding.actual);
+            } else {
+                compatible = false;
+                state.lifecycleLogger->error("Incompatible {}.{}; found {}", finding.component,
+                                             finding.expected, finding.actual);
+            }
+        }
+
+        if (compatible && state.flights->Activate()) {
+            state.execution = std::make_unique<SkinShaker::ExecutionHost>();
+            return true;
+        }
+
+        if (compatible) {
+            state.lifecycleLogger->error("Native flight context activation failed.");
+        }
+    } catch (const std::exception& error) {
+        state.lifecycleLogger->error("Appearance startup failed: {}", error.what());
+    }
+
+    state.notifications.Close(state.lifecycle);
+    state.flights->CloseAdmission();
+    state.native.Close();
+    state.lifecycleLogger->error("SkinShaker disabled for this session.");
+    return false;
+}
+
 // E01 and Qc validate reads on Running entry/update with matching thread identity.
 // Only this verified context is allowed to pump the native value-request queue.
 bool OnRunning(RED4ext::CGameApplication*)
@@ -86,9 +121,6 @@ bool OnRunning(RED4ext::CGameApplication*)
     try {
         state.lifecycleLogger->info("Native execution context activated; thread={}",
                                     GetCurrentThreadId());
-        if (!state.flights->Activate()) {
-            state.lifecycleLogger->warn("Native flight context activation failed.");
-        }
     } catch (const std::exception& error) {
         state.lifecycleLogger->error("Native context activation failed: {}", error.what());
     }
@@ -109,23 +141,34 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
         const auto result = state.native.Pump(0);
 
         if (result.status == IronFixer::NativePumpStatus::Active) {
+            if (!state.execution) {
+                if (!StartAppearanceProcessing(state)) {
+                    return false;
+                }
+
+                state.lifecycleLogger->info(
+                    "Component calls validated, appearance worker started.");
+            }
+
+            auto& execution = *state.execution;
+
             // Coalesce accepted changes until ingress is drained. No idle observation or
             // resubmission; target/demand stop callbacks invalidate accepted requests immediately.
             if (state.notifications.Drain(state.lifecycle, *state.notificationLogger,
                                           state.resolutionDirty)) {
                 if (std::exchange(state.resolutionDirty, false)) {
-                    state.resolution.Synchronize(state.lifecycle, state.execution);
+                    state.resolution.Synchronize(state.lifecycle, execution);
                 }
 
                 // [Temporary] Optional explicit CET command, consumed only after lifecycle ingress.
                 if (auto command = state.notifications.TakeSelectionCommand()) {
                     if (command->kind == SkinShaker::AppearanceCommandKind::Query) {
-                        state.resolution.QueryEquipped(command->slot, state.lifecycle,
-                                                       state.execution, command->reply);
+                        state.resolution.QueryEquipped(command->slot, state.lifecycle, execution,
+                                                       command->reply);
                     } else if (command->kind == SkinShaker::AppearanceCommandKind::Restore) {
                         state.resolution.RestoreMaterials(state.lifecycle, command->reply);
                     } else if (command->kind == SkinShaker::AppearanceCommandKind::ClearIntent) {
-                        state.resolution.ClearIntent(state.execution, command->reply);
+                        state.resolution.ClearIntent(execution, command->reply);
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;
@@ -135,7 +178,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         appearance.hash = command->meshAppearance;
                         state.resolution.SelectEquipped(
                             command->slot, RED4ext::TweakDBID(command->partSlot), definition,
-                            state.lifecycle, state.execution, command->reply,
+                            state.lifecycle, execution, command->reply,
                             command->kind == SkinShaker::AppearanceCommandKind::Apply,
                             command->kind == SkinShaker::AppearanceCommandKind::SetIntent ||
                                 command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
@@ -148,12 +191,6 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
             }
 
             static_cast<void>(state.flights->Poll(1));
-        }
-
-        if (!state.updateObserved) {
-            state.updateObserved = true;
-            state.lifecycleLogger->info("Native execution first update; thread={}",
-                                        GetCurrentThreadId());
         }
 
         if (result.status == IronFixer::NativePumpStatus::WrongThread && !state.contextWarning) {
@@ -208,7 +245,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* pluginInfo)
 }
 
 /**
- * [RED4ext lifecycle] Initializes diagnostics and the domain worker, and registers the one-shot
+ * [RED4ext lifecycle] Initializes diagnostics and registers the one-shot
  * native execution context. On unload, cancels the value-operation host, closes native admission
  * and joins the worker before draining diagnostics. Pending native backing has a temporary
  * process-exit fallback; this is not a general native-job shutdown protocol.
@@ -226,10 +263,16 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
                 state->notifications.Close(state->lifecycle);
                 state->resolution.Close(state->native.Pump(0).status ==
                                         IronFixer::NativePumpStatus::Active);
-                state->execution.RequestShutdown();
+                if (state->execution) {
+                    state->execution->RequestShutdown();
+                }
+
                 state->flights->CloseAdmission();
                 state->native.Close();
-                state->execution.Join();
+
+                if (state->execution) {
+                    state->execution->Join();
+                }
 
                 if (!state->flights->IsDrained()) {
                     // [Temporary] No proven Running-exit drain yet. Preserve at most one
@@ -251,9 +294,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         }
 
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
-        state->lifecycleLogger->info(
-            "SkinShaker native initialized; execution host running; "
-            "equipped weapon queries and event-driven world/preview appearance intent enabled.");
+        state->lifecycleLogger->info("SkinShaker initialized, awaiting component validation.");
         state->lifecycleLogger->flush();
 
         RED4ext::v1::GameState runningState{

@@ -2,9 +2,28 @@
 
 #include <ironfixer/LiveAssemblyDiscovery.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace IronFixer {
+
+/** Compatibility of an SDK call with the selected RTTI method. */
+enum class ComponentCallStatus : std::uint8_t { Compatible, OptionalTail, Incompatible };
+
+/** Startup finding for a component method. Signatures are owned, with no live RTTI pointers. */
+struct ComponentCallFinding {
+    ComponentCallStatus status;
+    std::string component;
+    std::string expected;
+    std::string actual;
+};
+
+/** [MainThread] Inspect mesh methods without invoking them. Returns only differences,
+ * including compatible trailing optional inputs. Concrete instances are checked again at use.
+ */
+[[nodiscard]] std::vector<ComponentCallFinding> CheckComponentCalls();
 
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
  * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same

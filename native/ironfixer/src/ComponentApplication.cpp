@@ -242,6 +242,87 @@ bool IsRestorable(const ComponentBatch& batch, const LiveAssemblySnapshot& actua
     return SameObservation(expected, actual);
 }
 
+enum class ComponentCall : std::uint8_t { Load, Refresh, Toggle };
+
+const char* MethodName(ComponentCall call)
+{
+    switch (call) {
+    case ComponentCall::Load:
+        return "LoadAppearance";
+    case ComponentCall::Refresh:
+        return "RefreshAppearance";
+    case ComponentCall::Toggle:
+        return "Toggle";
+    }
+
+    return "";
+}
+
+ComponentCallStatus CheckCall(ComponentCall call, const RED4ext::CBaseFunction* method,
+                              const RED4ext::rtti::IType* boolean)
+{
+    using enum ComponentCallStatus;
+    const unsigned supplied = call == ComponentCall::Refresh ? 0U : 1U;
+
+    if (!method || method->flags.isStatic || !boolean || boolean->GetSize() != sizeof(bool) ||
+        method->params.Size() < supplied) {
+        return Incompatible;
+    }
+
+    if (call == ComponentCall::Toggle
+            ? method->returnType != nullptr
+            : !method->returnType || method->returnType->type != boolean) {
+        return Incompatible;
+    }
+
+    // Only trailing optional inputs can be omitted from the positional SDK call.
+    for (unsigned index = 0; index < method->params.Size(); ++index) {
+        const auto* parameter = method->params[index];
+
+        if (!parameter || !parameter->type || parameter->flags.isOut ||
+            (index < supplied ? parameter->type != boolean : !parameter->flags.isOptional)) {
+            return Incompatible;
+        }
+    }
+
+    return method->params.Size() == supplied ? Compatible : OptionalTail;
+}
+
+std::string DescribeCall(const RED4ext::CBaseFunction* method)
+{
+    if (!method) {
+        return "missing method";
+    }
+
+    auto typeName = [](const RED4ext::CProperty* property) {
+        const auto* name =
+            property && property->type ? property->type->GetName().ToString() : nullptr;
+        return name ? name : "?";
+    };
+
+    std::string signature = method->flags.isStatic ? "static (" : "(";
+
+    for (unsigned index = 0; index < method->params.Size(); ++index) {
+        const auto* parameter = method->params[index];
+
+        if (index) {
+            signature += ", ";
+        }
+
+        if (parameter && parameter->flags.isOptional) {
+            signature += "opt ";
+        }
+
+        if (parameter && parameter->flags.isOut) {
+            signature += "out ";
+        }
+
+        signature += typeName(parameter);
+    }
+
+    return signature + ") -> " + (method->returnType ? typeName(method->returnType) : "Void");
+}
+
 struct RefreshAccess {
     RED4ext::Handle<IComponent> component;
     RED4ext::CName* appearance;
@@ -298,20 +379,14 @@ std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
         chunkMask = &static_cast<SkinnedMeshComponent&>(*component).chunkMask;
     }
 
-    // Codeware refresh methods and engine Toggle are validated at runtime. Never write isEnabled.
-    auto* method = type->GetFunction(toggle ? "Toggle"
-                                     : mask ? "RefreshAppearance"
-                                            : "LoadAppearance");
+    const auto call = toggle ? ComponentCall::Toggle
+                      : mask ? ComponentCall::Refresh
+                             : ComponentCall::Load;
+    auto* method = type->GetFunction(MethodName(call));
     auto* boolean = rtti->GetType("Bool");
-    if (!appearance || !chunkMask || !method || method->flags.isStatic || !boolean ||
-        boolean->GetSize() != sizeof(bool) || method->params.Size() != (mask ? 0U : 1U)) {
-        return {};
-    }
 
-    if ((!mask && (!method->params[0] || method->params[0]->flags.isOut ||
-                   method->params[0]->type != boolean)) ||
-        (toggle ? method->returnType != nullptr
-                : (!method->returnType || method->returnType->type != boolean))) {
+    if (!appearance || !chunkMask ||
+        CheckCall(call, method, boolean) == ComponentCallStatus::Incompatible) {
         return {};
     }
 
@@ -471,6 +546,40 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
 }
 
 } // namespace
+
+std::vector<ComponentCallFinding> CheckComponentCalls()
+{
+    std::vector<ComponentCallFinding> findings;
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    auto* boolean = rtti ? rtti->GetType("Bool") : nullptr;
+
+    if (!boolean || boolean->GetSize() != sizeof(bool)) {
+        return {{ComponentCallStatus::Incompatible, "RTTI", "Bool", "missing or invalid type"}};
+    }
+
+    for (const auto* name : {MeshComponent::NAME, SkinnedMeshComponent::NAME}) {
+        const auto* type = rtti->GetClass(name);
+
+        if (!type) {
+            findings.push_back({ComponentCallStatus::Incompatible, name, "class", "missing"});
+            continue;
+        }
+
+        for (auto call : {ComponentCall::Load, ComponentCall::Refresh, ComponentCall::Toggle}) {
+            const auto* method = type->GetFunction(MethodName(call));
+            const auto status = CheckCall(call, method, boolean);
+
+            if (status != ComponentCallStatus::Compatible) {
+                std::string expected = MethodName(call);
+                expected += call == ComponentCall::Refresh ? "()" : "(Bool)";
+                expected += call == ComponentCall::Toggle ? " -> Void" : " -> Bool";
+                findings.push_back({status, name, std::move(expected), DescribeCall(method)});
+            }
+        }
+    }
+
+    return findings;
+}
 
 ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                  bool previewPeerEvidence)

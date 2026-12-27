@@ -26,7 +26,9 @@ Start with one domain worker hosted by the SkinShaker plugin; IronFixer owns its
 
 ## Execution host
 
-`SkinShaker::ExecutionHost` owns the dedicated `std::jthread`, worker execution queue, and plugin-wide stop source. The plugin starts it on load and joins it before destroying diagnostics. The serialized lifecycle owner submits typed operations through `Submit(pipeline, recipe, payload, completion)`; individual consumers retain their own operation handles and receive typed outcomes on the worker. Consumer relevance and delivery to other contexts remain consumer policy.
+`SkinShaker::ExecutionHost` owns the dedicated `std::jthread`, worker execution queue, and plugin-wide stop source. The plugin starts it on the first verified Running update after component validation succeeds and joins it before destroying diagnostics. The serialized lifecycle owner submits typed operations through `Submit(pipeline, recipe, payload, completion)`; individual consumers retain their own operation handles and receive typed outcomes on the worker. Consumer relevance and delivery to other contexts remain consumer policy.
+
+Before draining notifications, `IronFixer::CheckComponentCalls()` checks `LoadAppearance`, `RefreshAppearance` and `Toggle` on both mesh classes. Trailing optional inputs are accepted and logged at debug level. An incompatible signature closes notification ingress, flight admission and native execution for the session. The redscript wrappers stay installed. Live calls repeat the check on the concrete component.
 
 `RequestShutdown()` rejects new recipes and invalidates the parent scope without joining. Accepted value operations continue to deliver terminal outcomes; an admission hold and one count per accepted operation keep the queue open until both admission and all operations are retired. `Join()` drains the worker without requesting premature thread stop. This is safe only while stages and completion callbacks can finish without engine progress; it is not a native-job or DLL-unload fence.
 
