@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -198,6 +199,130 @@ void LogAuthoredComparison(spdlog::logger& sink, std::uint64_t request,
         const auto& descriptor = current[ordinal].descriptor;
         if (descriptor.mesh) {
             LogAuthoredDescriptor(sink, request, "preserved-current", ordinal, descriptor);
+        }
+    }
+}
+
+// [Temporary, VerifiedEngineContext] Lexical hints are diagnostic, never match criteria.
+std::vector<std::string> NameTokens(RED4ext::CName name)
+{
+    std::vector<std::string> tokens;
+    const auto* text = name.ToString();
+    if (!text) {
+        return tokens;
+    }
+
+    std::string token;
+    const auto finish = [&] {
+        if (token.size() >= 2 && std::ranges::find(tokens, token) == tokens.end()) {
+            tokens.push_back(token);
+        }
+
+        token.clear();
+    };
+
+    for (const char* cursor = text; *cursor; ++cursor) {
+        const auto character = static_cast<unsigned char>(*cursor);
+        if (std::isalpha(character)) {
+            token += static_cast<char>(std::tolower(character));
+        } else {
+            finish();
+        }
+    }
+
+    finish();
+    return tokens;
+}
+
+std::string SharedNameTokens(const std::array<RED4ext::CName, 2>& names)
+{
+    const auto left = NameTokens(names[0]);
+    const auto right = NameTokens(names[1]);
+    std::string common;
+    for (const auto& token : left) {
+        if (std::ranges::find(right, token) == right.end()) {
+            continue;
+        }
+
+        if (!common.empty()) {
+            common += ',';
+        }
+
+        common += token;
+    }
+
+    return common.empty() ? "none" : common;
+}
+
+const char* ReferenceText(CrossNameReference reference)
+{
+    switch (reference) {
+    case CrossNameReference::Neither:
+        return "neither";
+    case CrossNameReference::OneSided:
+        return "one-sided";
+    case CrossNameReference::SameName:
+        return "same-name";
+    case CrossNameReference::ExactPair:
+        return "exact-pair";
+    case CrossNameReference::CandidatePair:
+        return "candidate-pair";
+    case CrossNameReference::Different:
+        return "different";
+    case CrossNameReference::Ambiguous:
+        return "ambiguous";
+    }
+
+    return "unknown";
+}
+
+void LogCrossNameComparison(spdlog::logger& sink, std::uint64_t request,
+                            const ResolvedAppearanceReconciliation& resolved,
+                            std::span<const CrossNameGroupEvidence> evidence)
+{
+    const auto& current = resolved.observation->assembly.components;
+    for (std::size_t index = 0; index < evidence.size(); ++index) {
+        const auto& group = evidence[index];
+        sink.info("[Temporary] [CCC] group; request={}; target={}; status={}; candidates={}; "
+                  "currentWithoutCandidates={}; desiredWithoutCandidates={}; accepted=0",
+                  request, index, static_cast<unsigned>(group.status), group.candidates.size(),
+                  group.currentWithoutCandidates.size(), group.desiredWithoutCandidates.size());
+        if (group.status != CrossNameStatus::Enumerated) {
+            continue;
+        }
+
+        const auto& desired = *resolved.targets[index].components;
+        for (const auto& candidate : group.candidates) {
+            const auto& left = current[candidate.currentIndex].descriptor;
+            const auto& right = desired[candidate.desiredIndex];
+            sink.info("[Temporary] [CCC] candidate; request={}; current={}; desired={}; "
+                      "currentName={}; desiredName={}; type={}; mesh={}; "
+                      "currentOptions={}; desiredOptions={}; sharedNameTokens={}; "
+                      "sameResource={}; sameMeshAppearance={}; sameChunkMask={}; "
+                      "sameEnabled={}; sameLocalPose={}; parentReference={}; "
+                      "parentMetadataEqual={}; skinningReference={}; skinningMetadataEqual={}; "
+                      "currentChildren={}; desiredChildren={}",
+                      request, candidate.currentIndex, candidate.desiredIndex,
+                      DisplayName(left.name), DisplayName(right.name), DisplayName(left.type),
+                      left.mesh.has_value(), candidate.currentOptions, candidate.desiredOptions,
+                      SharedNameTokens({left.name, right.name}), candidate.sameResource,
+                      candidate.sameMeshAppearance, candidate.sameChunkMask, candidate.sameEnabled,
+                      candidate.sameLocalPose, ReferenceText(candidate.parent.reference),
+                      candidate.parent.metadataEqual, ReferenceText(candidate.skinning.reference),
+                      candidate.skinning.metadataEqual, candidate.currentChildren,
+                      candidate.desiredChildren);
+        }
+
+        for (auto ordinal : group.currentWithoutCandidates) {
+            sink.info(
+                "[Temporary] [CCC] no candidate; request={}; side=current; occurrence={}; name={}",
+                request, ordinal, DisplayName(current[ordinal].descriptor.name));
+        }
+
+        for (auto ordinal : group.desiredWithoutCandidates) {
+            sink.info(
+                "[Temporary] [CCC] no candidate; request={}; side=desired; occurrence={}; name={}",
+                request, ordinal, DisplayName(desired[ordinal].name));
         }
     }
 }
@@ -1293,7 +1418,37 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; appearance=" << properties[0] << "; mask=" << properties[1]
                                 << "; enabled=" << properties[2] << "; resource=" << properties[3]
                                 << ". No write; see log.";
+                        auto crossName = InspectCrossNameCandidates(*result);
+                        std::size_t candidateCount = 0;
+                        std::size_t competing = 0;
+                        std::size_t withoutCurrent = 0;
+                        std::size_t withoutDesired = 0;
+                        std::size_t skipped = 0;
+                        for (const auto& group : crossName) {
+                            candidateCount += group.candidates.size();
+                            competing +=
+                                std::ranges::count_if(group.candidates, [](const auto& candidate) {
+                                    return candidate.currentOptions > 1 ||
+                                           candidate.desiredOptions > 1;
+                                });
+                            withoutCurrent += group.currentWithoutCandidates.size();
+                            withoutDesired += group.desiredWithoutCandidates.size();
+                            skipped += group.status != CrossNameStatus::Enumerated ? 1 : 0;
+                        }
+
+                        sink->info("[Temporary] [CCC] worker evidence; request={}; candidates={}; "
+                                   "competing={}; currentWithoutCandidates={}; "
+                                   "desiredWithoutCandidates={}; "
+                                   "skippedGroups={}; accepted=0; attempted=0; workerThread={}",
+                                   id, candidateCount, competing, withoutCurrent, withoutDesired,
+                                   skipped, GetCurrentThreadId());
+                        display << "\n[CCC] Hypotheses: " << candidateCount
+                                << "; competing=" << competing
+                                << "; without candidates current/desired=" << withoutCurrent << "/"
+                                << withoutDesired << "; skippedGroups=" << skipped
+                                << "; accepted=0. No write; see log.";
                         if (!post([sink, reply, result, relevance, demand, session, id,
+                                   crossName = std::move(crossName),
                                    text = display.str()](NativeAccess access) noexcept {
                                 try {
                                     if (relevance.stop_requested() || demand.stop_requested() ||
@@ -1309,6 +1464,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     }
 
                                     LogAuthoredComparison(*sink, id, *result);
+                                    LogCrossNameComparison(*sink, id, *result, crossName);
                                     reply->Publish(text);
                                 } catch (...) {
                                     reply->Cancel();

@@ -62,6 +62,56 @@ struct ResolvedAppearanceReconciliation {
     AppearanceReconciliation comparison;
 };
 
+/** [Temporary] A graph link is evidence about names within the selected provider only.
+ * SameName does not establish an engine binding; CandidatePair is an unverified hypothesis. */
+enum class CrossNameReference : std::uint8_t {
+    Neither,
+    OneSided,
+    SameName,
+    ExactPair,
+    CandidatePair,
+    Different,
+    Ambiguous
+};
+
+struct CrossNameBindingEvidence {
+    CrossNameReference reference;
+    bool metadataEqual;
+};
+
+struct CrossNameCandidate {
+    std::size_t currentIndex;
+    std::size_t desiredIndex;
+    std::size_t currentOptions;
+    std::size_t desiredOptions;
+    bool sameResource;
+    bool sameMeshAppearance;
+    bool sameChunkMask;
+    bool sameEnabled;
+    bool sameLocalPose;
+    CrossNameBindingEvidence parent;
+    CrossNameBindingEvidence skinning;
+    std::size_t currentChildren;
+    std::size_t desiredChildren;
+};
+
+enum class CrossNameStatus : std::uint8_t { Enumerated, NotCompared, LimitExceeded };
+
+struct CrossNameGroupEvidence {
+    CrossNameStatus status;
+    std::vector<CrossNameCandidate> candidates;
+    std::vector<std::size_t> currentWithoutCandidates;
+    std::vector<std::size_t> desiredWithoutCandidates;
+};
+
+/** [Temporary, WorkerThread] Enumerate differently named, same-class unmatched candidates
+ * in each successfully compared provider. Preserve all competition, do not rank, select
+ * or add pairs to the reconciliation. Bound the raw cross product per group; skip oversized
+ * groups instead of returning partial evidence. No resource loading or engine calls.
+ * Result groups and indices refer to the unchanged resolved input. */
+[[nodiscard]] std::vector<CrossNameGroupEvidence>
+InspectCrossNameCandidates(const ResolvedAppearanceReconciliation& resolved);
+
 struct AppearanceReconciliationPayload {
     std::shared_ptr<const ResolvedLiveAppearance> observation;
     std::vector<AppearanceGroupTarget> targets;
