@@ -637,10 +637,8 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
 // [Temporary, WorkerThread] Keep names as hashes on the worker; ARR logs resolve their text.
 std::string LogUnmatchedComponents(spdlog::logger& sink, std::uint64_t request,
                                    const ResolvedAppearanceReconciliation& resolved,
-                                   const CorrespondenceInspection& inspection,
-                                   const CorrespondencePlanInspection& projection)
+                                   std::span<const UnmatchedComponentEvidence> evidence)
 {
-    const auto evidence = InspectUnmatchedComponents(resolved, inspection, projection);
     std::array<std::array<std::size_t, 5>, 2> counts{};
     std::array<std::size_t, 2> referenced{};
     std::array<std::array<std::size_t, 4>, 2> kinds{};
@@ -697,6 +695,67 @@ std::string LogUnmatchedComponents(spdlog::logger& sink, std::uint64_t request,
         counts[0][3], counts[1][3], counts[0][4], counts[1][4], kinds[0][0], kinds[1][0],
         kinds[0][1], kinds[1][1], kinds[0][2], kinds[1][2], kinds[0][3], kinds[1][3], referenced[0],
         referenced[1], outsideReferences);
+    sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
+    return summary;
+}
+
+// [Temporary, WorkerThread] Region topology only; preserve both directions of boundary evidence.
+std::string LogComponentSubtrees(spdlog::logger& sink, std::uint64_t request,
+                                 std::span<const ComponentSubtreeEvidence> regions)
+{
+    std::array<std::array<std::size_t, 3>, 2> shapes{};
+    std::array<std::size_t, 2> nodes{}, largest{}, internal{}, incoming{}, outgoing{}, missing{};
+    constexpr std::array shapeNames{"singleton", "tree", "complex"};
+    constexpr std::array linkNames{"internal",      "matched",      "unsupported-pair",
+                                   "outside-group", "unclassified", "unrepresented"};
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        const auto& region = regions[index];
+        const auto side = region.desired ? 1U : 0U;
+        const auto shape = static_cast<std::size_t>(region.shape);
+        ++shapes[side][shape];
+        nodes[side] += region.members.size();
+        largest[side] = std::max(largest[side], region.members.size());
+        const auto sideName = region.desired ? "desired" : "current";
+        sink.info("[Temporary] [CSC] region; request={}; target={}; side={}; region={}; "
+                  "shape={}; members={}; roots={}; nonMesh={}; uncertain={}",
+                  request, region.target, sideName, index, shapeNames[shape], region.members.size(),
+                  region.roots.size(), region.nonMesh, region.uncertain);
+
+        for (const auto member : region.members) {
+            sink.info("[Temporary] [CSC] member; request={}; target={}; side={}; region={}; "
+                      "occurrence={}; root={}",
+                      request, region.target, sideName, index, member,
+                      std::ranges::find(region.roots, member) != region.roots.end());
+        }
+
+        for (const auto& link : region.links) {
+            if (link.kind == ComponentSubtreeLinkKind::Internal) {
+                ++internal[side];
+            } else if (link.kind == ComponentSubtreeLinkKind::Unrepresented) {
+                ++missing[side];
+            } else if (link.incoming) {
+                ++incoming[side];
+            } else {
+                ++outgoing[side];
+            }
+
+            sink.info("[Temporary] [CSC] declared link; request={}; target={}; side={}; "
+                      "region={}; dependent={}; anchor={}; nameHash={}; parent={}; skinning={}; "
+                      "kind={}; incoming={}",
+                      request, region.target, sideName, index, link.dependent,
+                      link.anchor ? std::to_string(*link.anchor) : "n/a", link.name.hash,
+                      link.parent, link.skinning, linkNames[static_cast<std::size_t>(link.kind)],
+                      link.incoming);
+        }
+    }
+
+    const auto summary = fmt::format(
+        "[CSC] Component subtrees: current/desired singleton={}/{}; trees={}/{}; complex={}/{}; "
+        "members={}/{}; largest={}/{}; internal links={}/{}; incoming={}/{}; outgoing={}/{}; "
+        "unrepresented={}/{}; accepted=0. No write; see log.",
+        shapes[0][0], shapes[1][0], shapes[0][1], shapes[1][1], shapes[0][2], shapes[1][2],
+        nodes[0], nodes[1], largest[0], largest[1], internal[0], internal[1], incoming[0],
+        incoming[1], outgoing[0], outgoing[1], missing[0], missing[1]);
     sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
     return summary;
 }
@@ -2170,9 +2229,13 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; resource=" << projectedProperties[3]
                                 << ". No write; see log.";
                         if (!applyCorrespondence) {
+                            const auto unmatched =
+                                InspectUnmatchedComponents(*result, inspection, projected);
                             display << '\n'
-                                    << LogUnmatchedComponents(*sink, id, *result, inspection,
-                                                              projected);
+                                    << LogUnmatchedComponents(*sink, id, *result, unmatched) << '\n'
+                                    << LogComponentSubtrees(
+                                           *sink, id,
+                                           InspectComponentSubtrees(*result, projected, unmatched));
                         }
                         if (applyCorrespondence) {
                             sink->info("[Temporary] [RCA] worker admission; request={}; "

@@ -208,6 +208,51 @@ InspectUnmatchedComponents(const ResolvedAppearanceReconciliation& resolved,
                            const CorrespondenceInspection& inspection,
                            const CorrespondencePlanInspection& projection);
 
+/** [Temporary] Shape of an unmatched region in the declared name-reference graph,
+ * not a runtime dependency or a removal/construction policy. */
+enum class ComponentSubtreeShape : std::uint8_t { Singleton, Tree, Complex };
+
+enum class ComponentSubtreeLinkKind : std::uint8_t {
+    Internal,
+    Matched,
+    UnsupportedPair,
+    OutsideGroup,
+    Unclassified,
+    Unrepresented
+};
+
+/** Declared link from dependent to binding target. Missing target means the name was not
+ * represented in the inspected descriptors. Parent and skinning can share one link. */
+struct ComponentSubtreeLink {
+    std::size_t dependent;
+    std::optional<std::size_t> anchor;
+    RED4ext::CName name;
+    bool parent;
+    bool skinning;
+    ComponentSubtreeLinkKind kind;
+    bool incoming;
+};
+
+struct ComponentSubtreeEvidence {
+    std::size_t target;
+    bool desired;
+    ComponentSubtreeShape shape;
+    std::vector<std::size_t> members;
+    std::vector<std::size_t> roots;
+    std::vector<ComponentSubtreeLink> links;
+    std::size_t nonMesh;
+    std::size_t uncertain;
+};
+
+/** [Temporary, WorkerThread] Partition UCC endpoints into weakly connected regions of
+ * declared parent/skinning links. Shared external anchors do not merge regions. Preserve
+ * ambiguous links and boundaries (including unsupported pairs and outside-group dependents).
+ * Tree describes internal topology only; no native access or executable admission. */
+[[nodiscard]] std::vector<ComponentSubtreeEvidence>
+InspectComponentSubtrees(const ResolvedAppearanceReconciliation& resolved,
+                         const CorrespondencePlanInspection& projection,
+                         std::span<const UnmatchedComponentEvidence> unmatched);
+
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,
     InvalidBatch,

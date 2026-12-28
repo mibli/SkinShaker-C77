@@ -1873,6 +1873,169 @@ InspectUnmatchedComponents(const ResolvedAppearanceReconciliation& resolved,
     return result;
 }
 
+std::vector<ComponentSubtreeEvidence>
+InspectComponentSubtrees(const ResolvedAppearanceReconciliation& resolved,
+                         const CorrespondencePlanInspection& projection,
+                         std::span<const UnmatchedComponentEvidence> unmatched)
+{
+    std::vector<ComponentSubtreeEvidence> result;
+    if (!resolved.observation || projection.groups.size() != resolved.targets.size() ||
+        resolved.comparison.comparisons.size() != resolved.targets.size()) {
+        return result;
+    }
+
+    const auto& assembly = resolved.observation->assembly.components;
+    for (std::size_t target = 0; target < resolved.targets.size(); ++target) {
+        const auto& definition = resolved.targets[target].components;
+        if (!definition) {
+            continue;
+        }
+
+        const auto& groupPlan = projection.groups[target];
+        const auto& comparison = resolved.comparison.comparisons[target];
+        const auto* group = comparison.observedGroupIndex && *comparison.observedGroupIndex <
+                                                                 resolved.observation->groups.size()
+                                ? &resolved.observation->groups[*comparison.observedGroupIndex]
+                                : nullptr;
+        for (const bool desired : {false, true}) {
+            const auto size = desired ? definition->size() : assembly.size();
+            const auto descriptorAt = [&](std::size_t index) -> const ComponentDescriptor& {
+                return desired ? (*definition)[index] : assembly[index].descriptor;
+            };
+            std::vector<const UnmatchedComponentEvidence*> endpoints(size, nullptr);
+            for (const auto& entry : unmatched) {
+                if (entry.target == target && entry.desired == desired && entry.occurrence < size) {
+                    endpoints[entry.occurrence] = &entry;
+                }
+            }
+
+            const auto boundaryKind = [&](std::size_t index) {
+                if (!desired && group &&
+                    std::ranges::find(group->componentIndices, index) ==
+                        group->componentIndices.end()) {
+                    return ComponentSubtreeLinkKind::OutsideGroup;
+                }
+
+                for (const auto& pair : groupPlan.pairs) {
+                    if ((desired ? pair.desired : pair.current) == index) {
+                        return pair.status == CorrespondencePlanStatus::Unchanged ||
+                                       pair.status == CorrespondencePlanStatus::Proposed
+                                   ? ComponentSubtreeLinkKind::Matched
+                                   : ComponentSubtreeLinkKind::UnsupportedPair;
+                    }
+                }
+
+                return ComponentSubtreeLinkKind::Unclassified;
+            };
+
+            std::vector<std::vector<std::size_t>> neighbours(size);
+            std::vector<std::vector<ComponentSubtreeLink>> links(size);
+            std::vector<std::size_t> internalParents(size);
+            for (std::size_t index = 0; index < size; ++index) {
+                if (!endpoints[index]) {
+                    continue;
+                }
+
+                const auto& descriptor = descriptorAt(index);
+                const auto parent = descriptor.placement && descriptor.placement->parent
+                                        ? descriptor.placement->parent->name
+                                        : RED4ext::CName{};
+                const auto skinning =
+                    descriptor.skinning ? descriptor.skinning->name : RED4ext::CName{};
+                // Enumerate all declared targets, including duplicate names and self-links.
+                for (const auto name : {parent, skinning == parent ? RED4ext::CName{} : skinning}) {
+                    if (name.IsNone()) {
+                        continue;
+                    }
+
+                    bool found = false;
+                    for (std::size_t anchor = 0; anchor < size; ++anchor) {
+                        if (descriptorAt(anchor).name != name) {
+                            continue;
+                        }
+
+                        found = true;
+                        const bool internal = endpoints[anchor] != nullptr;
+                        links[index].push_back(
+                            {index, anchor, name, name == parent, name == skinning,
+                             internal ? ComponentSubtreeLinkKind::Internal : boundaryKind(anchor),
+                             false});
+                        if (internal) {
+                            neighbours[index].push_back(anchor);
+                            neighbours[anchor].push_back(index);
+                            ++internalParents[index];
+                        }
+                    }
+
+                    if (!found) {
+                        links[index].push_back({index, std::nullopt, name, name == parent,
+                                                name == skinning,
+                                                ComponentSubtreeLinkKind::Unrepresented, false});
+                    }
+                }
+
+                for (const auto& reference : endpoints[index]->referrers) {
+                    if (!endpoints[reference.occurrence]) {
+                        links[index].push_back({reference.occurrence, index, descriptor.name,
+                                                reference.parent, reference.skinning,
+                                                boundaryKind(reference.occurrence), true});
+                    }
+                }
+            }
+
+            std::vector<bool> visited(size);
+            for (std::size_t index = 0; index < size; ++index) {
+                if (!endpoints[index] || visited[index]) {
+                    continue;
+                }
+
+                ComponentSubtreeEvidence region{
+                    target, desired, ComponentSubtreeShape::Complex, {index}, {}, {}, 0, 0};
+                visited[index] = true;
+                std::size_t internalLinks = 0;
+                bool multipleParents = false;
+                for (std::size_t member = 0; member < region.members.size(); ++member) {
+                    const auto occurrence = region.members[member];
+                    const auto& entry = *endpoints[occurrence];
+                    region.nonMesh += entry.kind == UnmatchedComponentKind::NonMesh;
+                    region.uncertain +=
+                        entry.nameMatches != 1 || entry.parentTargets.value_or(0) > 1 ||
+                        entry.skinningTargets.value_or(0) > 1 ||
+                        entry.disposition == UnmatchedDisposition::Ambiguous ||
+                        entry.disposition == UnmatchedDisposition::EvidenceUnavailable;
+                    multipleParents |= internalParents[occurrence] > 1;
+                    if (internalParents[occurrence] == 0) {
+                        region.roots.push_back(occurrence);
+                    }
+
+                    for (const auto& link : links[occurrence]) {
+                        internalLinks += link.kind == ComponentSubtreeLinkKind::Internal;
+                        region.links.push_back(link);
+                    }
+
+                    for (const auto neighbour : neighbours[occurrence]) {
+                        if (!visited[neighbour]) {
+                            visited[neighbour] = true;
+                            region.members.push_back(neighbour);
+                        }
+                    }
+                }
+
+                if (!region.uncertain && !multipleParents && region.roots.size() == 1 &&
+                    internalLinks == region.members.size() - 1) {
+                    region.shape = region.members.size() == 1 ? ComponentSubtreeShape::Singleton
+                                                              : ComponentSubtreeShape::Tree;
+                }
+
+                std::ranges::sort(region.members);
+                result.push_back(std::move(region));
+            }
+        }
+    }
+
+    return result;
+}
+
 ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                          AssemblyLifetime* lifetime)
 {
