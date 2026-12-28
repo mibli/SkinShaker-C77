@@ -1526,12 +1526,12 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
         return result;
     }
 
-    const bool projectResidual = mode == CorrespondencePlanningMode::Inspect && !residual.empty();
-    if (projectResidual && residual.size() != count) {
+    if (residual.size() != count) {
         return result;
     }
 
     ComponentBatch projection{resolved.observation->assembly, {}};
+    bool correspondenceValid = true;
     result.complete = true;
     const auto hasAppearance = [&](RED4ext::ResourcePath path, RED4ext::CName appearance) {
         const auto found =
@@ -1651,6 +1651,7 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
             refined.inconsistentLinks.empty()) {
             const auto projectEdge = [&](std::size_t candidateIndex, bool residualPair) {
                 if (candidateIndex >= candidates.size()) {
+                    correspondenceValid = false;
                     result.complete = false;
                     return;
                 }
@@ -1660,6 +1661,7 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                 const auto desired = std::ranges::find(report.unmatchedDesired, edge.desiredIndex);
                 if (current == report.unmatchedCurrent.end() ||
                     desired == report.unmatchedDesired.end()) {
+                    correspondenceValid = false;
                     result.complete = false;
                     return;
                 }
@@ -1674,9 +1676,9 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                 projectEdge(hypothesis.candidateIndex, false);
             }
 
-            // RCP is read-only: retain exact/CCR pairs and use only already supported residual
-            // edges, without propagating or admitting these hypotheses into a native batch.
-            if (projectResidual && residual[groupIndex].status == CrossNameStatus::Enumerated) {
+            // Both planning and application consume the same disjoint, corroborated residual
+            // pairs. Do not propagate additional hypotheses during projection.
+            if (residual[groupIndex].status == CrossNameStatus::Enumerated) {
                 for (const auto& candidate : residual[groupIndex].candidates) {
                     if (candidate.refinement.Supported()) {
                         projectEdge(candidate.candidateIndex, true);
@@ -1694,9 +1696,10 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
             });
     }
 
-    result.projectionStatus = projection.changes.empty() ? ProjectionStatus::NoChanges
-                              : ValidBatch(projection)   ? ProjectionStatus::Valid
-                                                         : ProjectionStatus::Invalid;
+    result.projectionStatus = !correspondenceValid         ? ProjectionStatus::Invalid
+                              : projection.changes.empty() ? ProjectionStatus::NoChanges
+                              : ValidBatch(projection)     ? ProjectionStatus::Valid
+                                                           : ProjectionStatus::Invalid;
     result.complete = result.complete && result.projectionStatus != ProjectionStatus::Invalid;
     std::ranges::sort(projection.changes, {}, ChangeKey);
     // Incomplete authored coverage is permitted, incomplete evidence is not.
@@ -1713,6 +1716,9 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                                        group.ambiguousCurrent.empty() &&
                                        group.ambiguousDesired.empty();
                             }) &&
+        std::ranges::all_of(
+            residual,
+            [](const auto& group) { return group.status == CrossNameStatus::Enumerated; }) &&
         std::ranges::all_of(inspection.combined, [](const auto& group) {
             return group.status == CrossNameStatus::Enumerated &&
                    group.competingProposals.empty() && group.inconsistentLinks.empty();

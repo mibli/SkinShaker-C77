@@ -2085,7 +2085,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 id, residualPairs);
                         }
 
-                        display << (applyCorrespondence ? "\n[CRP] Projection: "
+                        display << (applyCorrespondence ? "\n[RCA] Projection: "
                                                         : "\n[RCP] Projection: ")
                                 << projectionStatus
                                 << "; complete=" << (projected.complete ? "true" : "false")
@@ -2103,13 +2103,14 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; resource=" << projectedProperties[3]
                                 << ". No write; see log.";
                         if (applyCorrespondence) {
-                            sink->info(
-                                "[Temporary] [DFI] worker admission; request={}; "
-                                "admitted={}; noOp={}; complete={}; changes={}; resource={}; "
-                                "attempted=0; workerThread={}",
-                                id, projected.admittedBatch.has_value(), projected.admittedNoOp,
-                                projected.complete, projected.changes.size(),
-                                projectedProperties[3], GetCurrentThreadId());
+                            sink->info("[Temporary] [RCA] worker admission; request={}; "
+                                       "admitted={}; noOp={}; complete={}; residualPairs={}; "
+                                       "changes={}; resource={}; "
+                                       "attempted=0; workerThread={}",
+                                       id, projected.admittedBatch.has_value(),
+                                       projected.admittedNoOp, projected.complete, residualPairs,
+                                       projected.changes.size(), projectedProperties[3],
+                                       GetCurrentThreadId());
                         }
 
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,

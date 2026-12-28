@@ -148,8 +148,8 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
  * skinned class and observed source/target catalogue evidence. The result is a diagnostic
- * projection. Inspect optionally projects supported residual evidence from the same inspection;
- * ExperimentalPartialBatch ignores residual evidence and returns a value-only batch if
+ * projection. Both modes project supported residual evidence from the same inspection.
+ * ExperimentalPartialBatch returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
  * proposed properties are included, even when authored coverage is incomplete. A complete
  * zero-change projection is admitted as a no-op, not an empty batch. Native
@@ -157,7 +157,7 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  */
 [[nodiscard]] CorrespondencePlanInspection InspectCorrespondencePlan(
     const ResolvedAppearanceReconciliation& resolved, const CorrespondenceInspection& inspection,
-    CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual = {});
+    CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual);
 
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,
