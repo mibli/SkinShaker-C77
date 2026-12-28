@@ -12,9 +12,10 @@ WOLVENKIT ?= wolvenkit-cli
 GAME_DIR ?=
 REDSCRIPT_BASELINE ?= $(wildcard $(GAME_DIR)/r6/cache/final.redscripts)
 
-.PHONY: sss scp runtime all
+.PHONY: sss ssm scp runtime all
 all: sss scp runtime
 sss: dist/SkinShaker-SSM.zip dist/SkinShaker-SSS.zip
+ssm: dist/SkinShaker-SSM.zip
 scp: dist/SkinShaker-SCP.zip
 runtime: dist/SkinShaker.zip
 
@@ -33,18 +34,21 @@ dist/SkinShaker-SCP.zip:
 	mkdir -p dist
 	(cd packs/scp/ && zip -r "../../$@" .)
 dist/SkinShaker-SSS.zip: packs/sss/build.stamp
-	mkdir -p dist
-	(cd packs/sss/build/ && zip -r "../../$@" .)
 dist/SkinShaker-SSM.zip: packs/ssm/build.stamp
-	$(warning "Target is currently broken. Fix deferred until native reimplementation.")
-	mkdir -p dist
-	(cd packs/ssm/build/ && zip -r "../../$@" .)
+dist/SkinShaker-SSS.zip dist/SkinShaker-SSM.zip:
+	mkdir -p "$(@D)"
+	@set -e; \
+	temporary_dir=$$(mktemp -d "$(abspath $(@D))/.pack-zip.XXXXXX"); \
+	trap 'rm -f "$$temporary_dir/$(@F)"; rmdir "$$temporary_dir"' 0; \
+	(cd "$(dir $<)build" && zip -r "$$temporary_dir/$(@F)" .); \
+	mv -f "$$temporary_dir/$(@F)" "$@"
 
 # Build resources
-packs/sss/build.stamp: packs/sss/generate.py packs/sss/presets.yaml
-	$(PYTHON) "$<" --game "$(GAME_DIR)" --cli "$(WOLVENKIT)" --config "packs/sss/presets.yaml"
+PACK_LIB_SRCS := $(wildcard packs/packlib/*.py)
+packs/sss/build.stamp: packs/sss/generate.py packs/sss/resources.py packs/sss/inspection.py packs/sss/presets.yaml packs/sss/icons.json $(PACK_LIB_SRCS)
+	$(PYTHON) "$<" --game "$(GAME_DIR)" --cli "$(WOLVENKIT)"
 	touch packs/sss/build.stamp
 
-packs/ssm/build.stamp: packs/ssm/generate.py
+packs/ssm/build.stamp: packs/ssm/generate.py packs/ssm/resources.py packs/ssm/presets.yaml packs/ssm/icons.json $(PACK_LIB_SRCS)
 	$(PYTHON) "$<" --game "$(GAME_DIR)" --cli "$(WOLVENKIT)" --models "all"
 	touch packs/ssm/build.stamp

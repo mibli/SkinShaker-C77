@@ -64,19 +64,21 @@ make scp
 
 ### SSS - Skin Shaker Scopes
 
-Provides Matte Black appearances for scopes
+Provides Matte Black appearances for scopes.
 
 ```sh
-make sss GAME="/path/to/Cyberpunk 2077"
+make dist/SkinShaker-SSS.zip GAME_DIR="/path/to/Cyberpunk 2077"
 ```
 
 ### SSM - Skin Shaker Muzzles
 
-Exercise on skinning Muzzle attachments
+Provides experimental gold finishes for silencers.
 
 ```sh
-make sss GAME="/path/to/Cyberpunk 2077"
+make ssm GAME_DIR="/path/to/Cyberpunk 2077"
 ```
+
+See the [pack authoring guide](packs/README.md) for generator options and presets.
 
 ## Debugging
 
