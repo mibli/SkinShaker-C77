@@ -634,6 +634,73 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
     return summary + "\n" + refined;
 }
 
+// [Temporary, WorkerThread] Keep names as hashes on the worker; ARR logs resolve their text.
+std::string LogUnmatchedComponents(spdlog::logger& sink, std::uint64_t request,
+                                   const ResolvedAppearanceReconciliation& resolved,
+                                   const CorrespondenceInspection& inspection,
+                                   const CorrespondencePlanInspection& projection)
+{
+    const auto evidence = InspectUnmatchedComponents(resolved, inspection, projection);
+    std::array<std::array<std::size_t, 5>, 2> counts{};
+    std::array<std::size_t, 2> referenced{};
+    std::array<std::array<std::size_t, 4>, 2> kinds{};
+    std::size_t outsideReferences = 0;
+    const auto countText = [](std::optional<std::size_t> value) {
+        return value ? std::to_string(*value) : "n/a";
+    };
+    constexpr std::array dispositions{"no-original-candidates", "alternatives-consumed",
+                                      "unresolved-alternatives", "ambiguous", "unavailable"};
+    constexpr std::array kindNames{"skinned-mesh", "rigid-mesh", "other-mesh", "non-mesh"};
+    for (const auto& entry : evidence) {
+        const auto side = entry.desired ? 1U : 0U;
+        const auto descriptorAt = [&](std::size_t occurrence) -> const ComponentDescriptor& {
+            return entry.desired ? (*resolved.targets[entry.target].components)[occurrence]
+                                 : resolved.observation->assembly.components[occurrence].descriptor;
+        };
+        const auto& descriptor = descriptorAt(entry.occurrence);
+        const auto disposition = static_cast<std::size_t>(entry.disposition);
+        const auto kind = static_cast<std::size_t>(entry.kind);
+        ++counts[side][disposition];
+        ++kinds[side][kind];
+        referenced[side] += !entry.referrers.empty();
+        sink.info("[Temporary] [UCC] occurrence; request={}; target={}; side={}; occurrence={}; "
+                  "nameHash={}; typeHash={}; disposition={}; kind={}; ownership={}; enabled={}; "
+                  "mask={}; originalCandidates={}; remainingCandidates={}; nameMatches={}; "
+                  "parentTargets={}; skinningTargets={}; referrers={}",
+                  request, entry.target, entry.desired ? "desired" : "current", entry.occurrence,
+                  descriptor.name.hash, descriptor.type.hash, dispositions[disposition],
+                  kindNames[kind],
+                  entry.ownership ? std::to_string(static_cast<unsigned>(*entry.ownership)) : "n/a",
+                  entry.enabled, entry.chunkMask ? std::to_string(*entry.chunkMask) : "n/a",
+                  entry.originalCandidates, entry.remainingCandidates, entry.nameMatches,
+                  countText(entry.parentTargets), countText(entry.skinningTargets),
+                  entry.referrers.size());
+        for (const auto& reference : entry.referrers) {
+            outsideReferences += reference.outsideGroup;
+            const auto& referrer = descriptorAt(reference.occurrence);
+            sink.info("[Temporary] [UCC] declared name reference; request={}; target={}; side={}; "
+                      "occurrence={}; referrer={}; referrerNameHash={}; referrerTypeHash={}; "
+                      "parent={}; skinning={}; outsideGroup={}; enabled={}",
+                      request, entry.target, entry.desired ? "desired" : "current",
+                      entry.occurrence, reference.occurrence, referrer.name.hash,
+                      referrer.type.hash, reference.parent, reference.skinning,
+                      reference.outsideGroup, referrer.enabled);
+        }
+    }
+
+    const auto summary = fmt::format(
+        "[UCC] Unmatched classification: current/desired no original={}/{}; consumed={}/{}; "
+        "unresolved={}/{}; ambiguous={}/{}; unavailable={}/{}; "
+        "skinned={}/{}; rigid={}/{}; other mesh={}/{}; non-mesh={}/{}; "
+        "referenced={}/{}; outside referrers={}; accepted=0. No write; see log.",
+        counts[0][0], counts[1][0], counts[0][1], counts[1][1], counts[0][2], counts[1][2],
+        counts[0][3], counts[1][3], counts[0][4], counts[1][4], kinds[0][0], kinds[1][0],
+        kinds[0][1], kinds[1][1], kinds[0][2], kinds[1][2], kinds[0][3], kinds[1][3], referenced[0],
+        referenced[1], outsideReferences);
+    sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
+    return summary;
+}
+
 std::string InspectionNames(std::span<const RED4ext::CName> names)
 {
     std::string result;
@@ -2102,6 +2169,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; enabled=" << projectedProperties[2]
                                 << "; resource=" << projectedProperties[3]
                                 << ". No write; see log.";
+                        if (!applyCorrespondence) {
+                            display << '\n'
+                                    << LogUnmatchedComponents(*sink, id, *result, inspection,
+                                                              projected);
+                        }
                         if (applyCorrespondence) {
                             sink->info("[Temporary] [RCA] worker admission; request={}; "
                                        "admitted={}; noOp={}; complete={}; residualPairs={}; "

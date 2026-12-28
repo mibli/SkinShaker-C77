@@ -159,6 +159,55 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
     const ResolvedAppearanceReconciliation& resolved, const CorrespondenceInspection& inspection,
     CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual);
 
+/** [Temporary] Classification of remaining endpoints, not evidence that an occurrence
+ * can be safely suppressed or constructed. */
+enum class UnmatchedDisposition : std::uint8_t {
+    NoOriginalCandidates,
+    AlternativesConsumed,
+    UnresolvedAlternatives,
+    Ambiguous,
+    EvidenceUnavailable
+};
+
+enum class UnmatchedComponentKind : std::uint8_t { SkinnedMesh, RigidMesh, OtherMesh, NonMesh };
+
+/** A declared name reference, not a resolved runtime dependency. */
+struct UnmatchedNameReference {
+    std::size_t occurrence;
+    bool parent;
+    bool skinning;
+    bool outsideGroup;
+};
+
+/** [Temporary] Occurrence-level evidence after projection. Current indices are assembly-wide;
+ * desired indices are local to the selected authored group. Counts of matching declared names
+ * include duplicates; zero does not establish that an engine binding is absent. */
+struct UnmatchedComponentEvidence {
+    std::size_t target;
+    std::size_t occurrence;
+    bool desired;
+    UnmatchedDisposition disposition;
+    UnmatchedComponentKind kind;
+    std::optional<ComponentOwnership> ownership;
+    bool enabled;
+    std::optional<std::uint64_t> chunkMask;
+    std::size_t originalCandidates;
+    std::size_t remainingCandidates;
+    std::size_t nameMatches;
+    std::optional<std::size_t> parentTargets;
+    std::optional<std::size_t> skinningTargets;
+    std::vector<UnmatchedNameReference> referrers;
+};
+
+/** [Temporary, WorkerThread] Classify unmatched and ambiguous endpoints using the existing
+ * inspection and projection. Current name references cover the entire observed assembly;
+ * desired references cover only the selected definition. No new resource loads, native
+ * access, suppression, injection, pairing or admission. */
+[[nodiscard]] std::vector<UnmatchedComponentEvidence>
+InspectUnmatchedComponents(const ResolvedAppearanceReconciliation& resolved,
+                           const CorrespondenceInspection& inspection,
+                           const CorrespondencePlanInspection& projection);
+
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,
     InvalidBatch,

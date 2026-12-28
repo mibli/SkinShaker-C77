@@ -1734,6 +1734,145 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
     return result;
 }
 
+std::vector<UnmatchedComponentEvidence>
+InspectUnmatchedComponents(const ResolvedAppearanceReconciliation& resolved,
+                           const CorrespondenceInspection& inspection,
+                           const CorrespondencePlanInspection& projection)
+{
+    std::vector<UnmatchedComponentEvidence> result;
+    const auto count = resolved.targets.size();
+    if (!resolved.observation || projection.groups.size() != count ||
+        inspection.crossName.size() != count || resolved.comparison.comparisons.size() != count) {
+        return result;
+    }
+
+    const auto& assembly = resolved.observation->assembly.components;
+    for (std::size_t target = 0; target < count; ++target) {
+        const auto& report = projection.groups[target];
+        const auto& original = inspection.crossName[target];
+        const auto& definition = resolved.targets[target].components;
+        if (!definition) {
+            continue;
+        }
+
+        const auto& comparison = resolved.comparison.comparisons[target];
+        const auto* group = comparison.observedGroupIndex && *comparison.observedGroupIndex <
+                                                                 resolved.observation->groups.size()
+                                ? &resolved.observation->groups[*comparison.observedGroupIndex]
+                                : nullptr;
+        const auto inspect = [&](std::size_t index, bool desired, bool ambiguous) {
+            const auto size = desired ? definition->size() : assembly.size();
+            if (index >= size) {
+                return;
+            }
+
+            const auto descriptorAt = [&](std::size_t occurrence) -> const ComponentDescriptor& {
+                return desired ? (*definition)[occurrence] : assembly[occurrence].descriptor;
+            };
+            const auto& descriptor = descriptorAt(index);
+            const auto kind = !descriptor.mesh ? UnmatchedComponentKind::NonMesh
+                              : descriptor.type == RED4ext::CName(SkinnedMeshComponent::NAME)
+                                  ? UnmatchedComponentKind::SkinnedMesh
+                              : descriptor.type == RED4ext::CName(MeshComponent::NAME)
+                                  ? UnmatchedComponentKind::RigidMesh
+                                  : UnmatchedComponentKind::OtherMesh;
+            auto& evidence = result.emplace_back(UnmatchedComponentEvidence{
+                target,
+                index,
+                desired,
+                UnmatchedDisposition::EvidenceUnavailable,
+                kind,
+                desired ? std::nullopt : std::optional{assembly[index].ownership},
+                descriptor.enabled,
+                descriptor.mesh ? std::optional{descriptor.mesh->chunkMask} : std::nullopt,
+                0,
+                0,
+                0,
+                std::nullopt,
+                std::nullopt,
+                {}});
+            const auto& opposite = desired ? report.unmatchedCurrent : report.unmatchedDesired;
+            const auto& oppositeAmbiguous =
+                desired ? report.ambiguousCurrent : report.ambiguousDesired;
+            for (const auto& candidate : original.candidates) {
+                if ((desired ? candidate.desiredIndex : candidate.currentIndex) != index) {
+                    continue;
+                }
+
+                ++evidence.originalCandidates;
+                const auto other = desired ? candidate.currentIndex : candidate.desiredIndex;
+                if (std::ranges::find(opposite, other) != opposite.end() ||
+                    std::ranges::find(oppositeAmbiguous, other) != oppositeAmbiguous.end()) {
+                    ++evidence.remainingCandidates;
+                }
+            }
+
+            if (ambiguous) {
+                evidence.disposition = UnmatchedDisposition::Ambiguous;
+            } else if (original.status == CrossNameStatus::Enumerated &&
+                       projection.projectionStatus != ProjectionStatus::Invalid &&
+                       projection.projectionStatus != ProjectionStatus::Unavailable) {
+                evidence.disposition = evidence.originalCandidates == 0
+                                           ? UnmatchedDisposition::NoOriginalCandidates
+                                       : evidence.remainingCandidates == 0
+                                           ? UnmatchedDisposition::AlternativesConsumed
+                                           : UnmatchedDisposition::UnresolvedAlternatives;
+            }
+
+            const auto countNames = [&](RED4ext::CName name) {
+                std::size_t matches = 0;
+                if (!name.IsNone()) {
+                    for (std::size_t other = 0; other < size; ++other) {
+                        matches += descriptorAt(other).name == name;
+                    }
+                }
+                return matches;
+            };
+            evidence.nameMatches = countNames(descriptor.name);
+            if (descriptor.placement && descriptor.placement->parent) {
+                evidence.parentTargets = countNames(descriptor.placement->parent->name);
+            }
+            if (descriptor.skinning) {
+                evidence.skinningTargets = countNames(descriptor.skinning->name);
+            }
+
+            if (descriptor.name.IsNone()) {
+                return;
+            }
+            for (std::size_t other = 0; other < size; ++other) {
+                if (other == index) {
+                    continue;
+                }
+                const auto& referrer = descriptorAt(other);
+                const bool parent = referrer.placement && referrer.placement->parent &&
+                                    referrer.placement->parent->name == descriptor.name;
+                const bool skinning =
+                    referrer.skinning && referrer.skinning->name == descriptor.name;
+                if (parent || skinning) {
+                    const bool outside = !desired && group &&
+                                         std::ranges::find(group->componentIndices, other) ==
+                                             group->componentIndices.end();
+                    evidence.referrers.push_back({other, parent, skinning, outside});
+                }
+            }
+        };
+        for (auto index : report.unmatchedCurrent) {
+            inspect(index, false, false);
+        }
+        for (auto index : report.unmatchedDesired) {
+            inspect(index, true, false);
+        }
+        for (auto index : report.ambiguousCurrent) {
+            inspect(index, false, true);
+        }
+        for (auto index : report.ambiguousDesired) {
+            inspect(index, true, true);
+        }
+    }
+
+    return result;
+}
+
 ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                          AssemblyLifetime* lifetime)
 {
