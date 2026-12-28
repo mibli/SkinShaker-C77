@@ -2,6 +2,7 @@
 
 #include <ironfixer/AppearanceComparison.hpp>
 #include <ironfixer/AppearancePackage.hpp>
+#include <ironfixer/MeshResourceEvidence.hpp>
 
 #include <ironfixer/LiveAppearanceResolution.hpp>
 #include <memory>
@@ -53,14 +54,10 @@ ReconcileAppearance(const ResolvedLiveAppearance& current,
 struct AppearanceReconciliationRecipe {
     std::shared_ptr<const ResolvedLiveAppearance> observation;
     std::vector<AppearanceGroupTarget> targets;
+    bool inspectResourceCorrespondence = false;
 };
 
-/** Owns both inputs for the reported comparison indices. */
-struct ResolvedAppearanceReconciliation {
-    std::shared_ptr<const ResolvedLiveAppearance> observation;
-    std::vector<AppearanceGroupTarget> targets;
-    AppearanceReconciliation comparison;
-};
+struct ResolvedAppearanceReconciliation;
 
 /** [Temporary] A graph link is evidence about names within the selected provider only.
  * SameName does not establish an engine binding; CandidatePair is an unverified hypothesis. */
@@ -151,10 +148,44 @@ struct StructuralGroupEvidence {
 RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
                                std::span<const CrossNameGroupEvidence> crossName);
 
+/** [Temporary] Classification preserves the CCC/SCR provenance, not admission. */
+enum class ResourcePairKind : std::uint8_t { Supported, Residual, Eliminated, ExactName };
+
+struct ResourcePairEvidence {
+    std::size_t target;
+    std::optional<std::size_t> candidate;
+    std::size_t current;
+    std::size_t desired;
+    ResourcePairKind kind;
+    RED4ext::ResourcePath currentPath;
+    RED4ext::ResourcePath desiredPath;
+    std::optional<MeshResourceComparison> comparison;
+};
+
+/** [Temporary] One operation-local evidence graph and deduplicated resource snapshot set. */
+struct CorrespondenceInspection {
+    std::vector<CrossNameGroupEvidence> crossName;
+    std::vector<StructuralGroupEvidence> structural;
+    std::vector<ResourcePairEvidence> pairs;
+    std::size_t distinctPaths{};
+    bool resourceLimitExceeded{};
+    std::optional<NativeRequestError> requestError;
+    MeshResourcesRead resources;
+};
+
+/** Owns both inputs for the reported comparison indices. Optional inspection is read-only. */
+struct ResolvedAppearanceReconciliation {
+    std::shared_ptr<const ResolvedLiveAppearance> observation;
+    std::vector<AppearanceGroupTarget> targets;
+    AppearanceReconciliation comparison;
+    std::optional<CorrespondenceInspection> inspection{};
+};
+
 struct AppearanceReconciliationPayload {
     std::shared_ptr<const ResolvedLiveAppearance> observation;
     std::vector<AppearanceGroupTarget> targets;
     std::optional<AppearanceReconciliation> comparison;
+    std::optional<ResolvedAppearanceReconciliation> resolved;
 };
 
 enum class ReconciliationRecipeError : std::uint8_t { MissingObservation, UnexpectedPackage };
@@ -168,7 +199,9 @@ using AppearanceReconciliationPipeline =
 
 /** [ConsumerThread] Compare explicit targets, resolve only missing exact keys identified
  * by RC, then compare again. The caller retains relevance and supplies the verified context
- * and flight lifetime protection. No selection policy, application, cache or native mutation.
+ * and flight lifetime protection. Optional read-only correspondence inspection extends the same
+ * operation with deduplicated asynchronous mesh reads. No selection policy, application, cache
+ * or native mutation.
  */
 [[nodiscard]] AppearanceReconciliationPipeline
 MakeAppearanceReconciliationPipeline(const NativeFlightRegistry::RequestFactory& factory,

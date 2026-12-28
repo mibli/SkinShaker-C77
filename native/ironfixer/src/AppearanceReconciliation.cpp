@@ -525,6 +525,143 @@ Step ResolveMissing(Context& context, const NativeFlightRegistry::RequestFactory
         });
 }
 
+// [Temporary] Include structurally supported, residual, and eliminated edges; the latter
+// supply negative controls, not known-invalid pairs. Exact-name resource changes are a
+// separate control. Do not fetch resources for unchanged same-name material-only pairs.
+std::vector<RED4ext::ResourcePath>
+PrepareResourceInspection(ResolvedAppearanceReconciliation& resolved)
+{
+    auto& inspection = resolved.inspection.emplace();
+    inspection.crossName = InspectCrossNameCandidates(resolved);
+    inspection.structural = RefineStructuralCorrespondence(resolved, inspection.crossName);
+    std::vector<RED4ext::ResourcePath> paths;
+    const auto& observed = resolved.observation->assembly.components;
+    const auto addPair = [&](std::size_t target, std::optional<std::size_t> candidate,
+                             std::size_t current, std::size_t desired, ResourcePairKind kind) {
+        const auto& left = observed[current].descriptor.mesh;
+        const auto& right = (*resolved.targets[target].components)[desired].mesh;
+        if (!left || !right) {
+            return;
+        }
+
+        inspection.pairs.push_back(
+            {target, candidate, current, desired, kind, left->mesh, right->mesh, {}});
+        for (auto path : {left->mesh, right->mesh}) {
+            if (!path.IsEmpty() && std::ranges::find(paths, path) == paths.end()) {
+                paths.push_back(path);
+            }
+        }
+    };
+
+    for (std::size_t target = 0; target < inspection.crossName.size(); ++target) {
+        const auto& group = inspection.crossName[target];
+        const auto& structural = inspection.structural[target];
+        for (std::size_t index = 0; index < group.candidates.size(); ++index) {
+            const auto& edge = group.candidates[index];
+            const bool supported = std::ranges::find(structural.hypotheses, index,
+                                                     &StructuralHypothesis::candidateIndex) !=
+                                   structural.hypotheses.end();
+            const bool residual = std::ranges::find(structural.residualCandidates, index) !=
+                                  structural.residualCandidates.end();
+            const auto kind = supported  ? ResourcePairKind::Supported
+                              : residual ? ResourcePairKind::Residual
+                                         : ResourcePairKind::Eliminated;
+            addPair(target, index, edge.currentIndex, edge.desiredIndex, kind);
+        }
+
+        if (resolved.comparison.comparisons[target].status != ReconciliationGroupStatus::Compared) {
+            continue;
+        }
+
+        for (const auto& pair : resolved.comparison.comparisons[target].pairs) {
+            const auto& left = observed[pair.currentIndex].descriptor.mesh;
+            const auto& right = (*resolved.targets[target].components)[pair.desiredIndex].mesh;
+            if (left && right && left->mesh != right->mesh) {
+                addPair(target, {}, pair.currentIndex, pair.desiredIndex,
+                        ResourcePairKind::ExactName);
+            }
+        }
+    }
+
+    inspection.distinctPaths = paths.size();
+    return paths;
+}
+
+void CompareResourceInspection(ResolvedAppearanceReconciliation& resolved)
+{
+    auto& inspection = *resolved.inspection;
+    const auto find = [&](RED4ext::ResourcePath path) -> const MeshResourceSnapshot* {
+        const auto it =
+            std::ranges::find(inspection.resources, path, &MeshResourceObservation::path);
+        return it == inspection.resources.end() ? nullptr
+                                                : std::get_if<MeshResourceSnapshot>(&it->read);
+    };
+
+    for (auto& pair : inspection.pairs) {
+        const auto* left = find(pair.currentPath);
+        const auto* right = find(pair.desiredPath);
+        if (left && right) {
+            const auto& current =
+                resolved.observation->assembly.components[pair.current].descriptor;
+            const auto& desired = (*resolved.targets[pair.target].components)[pair.desired];
+            if (current.mesh && desired.mesh) {
+                pair.comparison = CompareMeshResources(*left, current.mesh->appearance, *right,
+                                                       desired.mesh->appearance);
+            }
+        }
+    }
+}
+
+Step InspectResources(Context& context, const NativeFlightRegistry::RequestFactory& factory,
+                      const PostNativeTask& native)
+{
+    auto& payload = context.GetPayload();
+    if (!payload.comparison) {
+        return PipelineError::InvalidStageResult;
+    }
+
+    auto& resolved = payload.resolved.emplace(
+        ResolvedAppearanceReconciliation{std::move(payload.observation), std::move(payload.targets),
+                                         std::move(*payload.comparison)});
+    payload.comparison.reset();
+    if (!context.GetRecipe().inspectResourceCorrespondence) {
+        return Advance{};
+    }
+
+    auto paths = PrepareResourceInspection(resolved);
+    if (!resolved.inspection) {
+        return PipelineError::InvalidStageResult;
+    }
+
+    if (paths.size() > meshResourceInspectionLimit) {
+        resolved.inspection->resourceLimitExceeded = true;
+        return Advance{};
+    }
+
+    if (paths.empty()) {
+        return Advance{};
+    }
+
+    return context.Await<MeshResourcesResult>(
+        MakeMeshResourcesRequest(factory, native, std::move(paths)),
+        [](Context& resumed, MeshResourcesResult result) -> Step {
+            auto& completed = resumed.GetPayload().resolved;
+            if (!completed || !completed->inspection) {
+                return PipelineError::InvalidStageResult;
+            }
+
+            auto& resolved = *completed;
+            if (auto* error = std::get_if<NativeRequestError>(&result)) {
+                resolved.inspection->requestError = *error;
+            } else {
+                resolved.inspection->resources = std::move(std::get<MeshResourcesRead>(result));
+                CompareResourceInspection(resolved);
+            }
+
+            return Advance{};
+        });
+}
+
 } // namespace
 
 AppearanceReconciliationPipeline
@@ -542,15 +679,15 @@ MakeAppearanceReconciliationPipeline(const NativeFlightRegistry::RequestFactory&
         return ResolveMissing(context, factory, native, 0);
     });
     stages.emplace_back(CompareTargets);
+    stages.emplace_back(
+        [factory, native](Context& context) { return InspectResources(context, factory, native); });
 
     return {std::move(stages), [](AppearanceReconciliationPayload&& payload) {
-                if (!payload.comparison) {
+                if (!payload.resolved) {
                     throw std::logic_error("Reconciliation completed without comparison");
                 }
 
-                return ResolvedAppearanceReconciliation{std::move(payload.observation),
-                                                        std::move(payload.targets),
-                                                        std::move(*payload.comparison)};
+                return std::move(*payload.resolved);
             }};
 }
 

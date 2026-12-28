@@ -3,6 +3,8 @@
 #include "ComponentDescriptorReader.hpp"
 #include "NativeLiveAssemblyAccess.hpp"
 
+#include <ironfixer/MeshResourceEvidence.hpp>
+
 #include <RED4ext/Scripting/Natives/Generated/CMaterialInstance.hpp>
 #include <RED4ext/Scripting/Natives/Generated/CMesh.hpp>
 #include <RED4ext/Scripting/Natives/Generated/IRenderResourceBlob.hpp>
@@ -16,6 +18,10 @@ namespace IronFixer::Detail {
 
 using RED4ext::ent::IComponent;
 using RED4ext::ent::SkinnedMeshComponent;
+
+// [VerifiedEngineContext] Copy bounded owned resource metadata while the caller retains
+// the mesh. Shared by the live inspection probe and asynchronous authored inspection.
+[[nodiscard]] std::optional<MeshResourceSnapshot> CaptureMeshResource(const RED4ext::CMesh& mesh);
 
 struct SkinnedAccess {
     RED4ext::Handle<IComponent> handle;

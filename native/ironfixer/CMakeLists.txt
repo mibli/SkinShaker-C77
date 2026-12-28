@@ -34,6 +34,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/FactoryDiscovery.cpp
         include/ironfixer/ResourceFlight.hpp
         src/ResourceFlight.cpp
+        include/ironfixer/MeshResourceEvidence.hpp
+        src/MeshResourceEvidence.cpp
         include/ironfixer/AppearanceDefinitionKey.hpp
         include/ironfixer/AppearanceCatalogue.hpp
         src/AppearanceCatalogue.cpp

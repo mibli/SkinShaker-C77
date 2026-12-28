@@ -429,6 +429,130 @@ void LogStructuralRefinement(spdlog::logger& sink, std::uint64_t request,
     }
 }
 
+const char* ResourcePairKindText(ResourcePairKind kind)
+{
+    switch (kind) {
+    case ResourcePairKind::Supported:
+        return "supported";
+    case ResourcePairKind::Residual:
+        return "residual";
+    case ResourcePairKind::Eliminated:
+        return "eliminated";
+    case ResourcePairKind::ExactName:
+        return "exact-name";
+    }
+
+    return "unknown";
+}
+
+std::string OverlapText(const MeshNameOverlap& overlap)
+{
+    return std::to_string(overlap.shared) + "/" + std::to_string(overlap.current) + "/" +
+           std::to_string(overlap.desired);
+}
+
+const char* OptionalBoolText(std::optional<bool> value)
+{
+    return !value ? "n/a" : *value ? "true" : "false";
+}
+
+// [Temporary, WorkerThread] Compare results are already owned values. Do not resolve CNames here.
+std::size_t LogResourcePairs(spdlog::logger& sink, std::uint64_t request,
+                             const CorrespondenceInspection& inspection)
+{
+    std::size_t compared = 0;
+    for (const auto& pair : inspection.pairs) {
+        const auto candidate = pair.candidate ? std::to_string(*pair.candidate) : "n/a";
+        if (!pair.comparison) {
+            sink.info("[Temporary] [RCE] pair unavailable; request={}; target={}; candidate={}; "
+                      "kind={}; current={}; desired={}; currentPath={}; desiredPath={}",
+                      request, pair.target, candidate, ResourcePairKindText(pair.kind),
+                      pair.current, pair.desired, pair.currentPath.hash, pair.desiredPath.hash);
+            continue;
+        }
+
+        ++compared;
+        const auto& evidence = *pair.comparison;
+        sink.info("[Temporary] [RCE] pair; request={}; target={}; candidate={}; kind={}; "
+                  "current={}; desired={}; currentPath={}; desiredPath={}; bones={}; "
+                  "floatTracks={}; materials={}; appearances={}; sameOrderedBones={}; "
+                  "sameOrderedFloatTracks={}; sameRigMatrixCount={}; sameMaterialEntries={}; "
+                  "currentAppearanceOnDesired={}; desiredAppearanceOnCurrent={}; "
+                  "selectedChunkMaterials={}; sameOrderedSelectedChunkMaterials={}; sameBounds={}",
+                  request, pair.target, candidate, ResourcePairKindText(pair.kind), pair.current,
+                  pair.desired, pair.currentPath.hash, pair.desiredPath.hash,
+                  OverlapText(evidence.bones), OverlapText(evidence.floatTracks),
+                  OverlapText(evidence.materials), OverlapText(evidence.appearances),
+                  evidence.sameOrderedBones, evidence.sameOrderedFloatTracks,
+                  evidence.sameRigMatrixCount, evidence.sameMaterialEntries,
+                  evidence.currentAppearanceOnDesired, evidence.desiredAppearanceOnCurrent,
+                  evidence.selectedChunkMaterials ? OverlapText(*evidence.selectedChunkMaterials)
+                                                  : "n/a",
+                  OptionalBoolText(evidence.sameOrderedSelectedChunkMaterials),
+                  OptionalBoolText(evidence.sameBounds));
+    }
+
+    return compared;
+}
+
+std::string InspectionNames(std::span<const RED4ext::CName> names)
+{
+    std::string result;
+    for (auto name : names) {
+        if (!result.empty()) {
+            result += ",";
+        }
+
+        result += DisplayName(name);
+        result += "(" + std::to_string(name.hash) + ")";
+    }
+
+    return result;
+}
+
+// [Temporary, VerifiedEngineContext] Display each resource once, not once per candidate.
+void LogResourceSnapshots(spdlog::logger& sink, std::uint64_t request,
+                          const MeshResourcesRead& resources)
+{
+    for (const auto& observation : resources) {
+        const auto path = observation.path.hash;
+        const auto* mesh = std::get_if<MeshResourceSnapshot>(&observation.read);
+        if (!mesh) {
+            const auto* error = std::get_if<ResourceReadError>(&observation.read);
+            sink.info("[Temporary] [RCE] resource unavailable; request={}; path={}; "
+                      "readError={}; inspectionLimit={}",
+                      request, path, error ? static_cast<int>(*error) : -1, !error);
+            continue;
+        }
+
+        sink.info("[Temporary] [RCE] resource; request={}; path={}; bones=[{}]; rigMatrixCount={}; "
+                  "floatTracks=[{}]; materials={}; appearances={}; nullAppearances={}",
+                  request, path, InspectionNames(mesh->bones), mesh->boneRigMatrixCount,
+                  InspectionNames(mesh->floatTracks), mesh->materials.size(),
+                  mesh->appearances.size(), mesh->nullAppearances);
+        if (mesh->bounds) {
+            const auto& bounds = *mesh->bounds;
+            sink.info(
+                "[Temporary] [RCE] bounds; request={}; path={}; min=[{},{},{}]; max=[{},{},{}]",
+                request, path, bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
+        }
+
+        for (const auto& material : mesh->materials) {
+            sink.info(
+                "[Temporary] [RCE] material; request={}; path={}; name={}({}); index={}; local={}",
+                request, path, DisplayName(material.name), material.name.hash, material.index,
+                material.local);
+        }
+
+        for (const auto& appearance : mesh->appearances) {
+            sink.info("[Temporary] [RCE] appearance; request={}; path={}; name={}({}); "
+                      "chunkMaterials=[{}]; tags=[{}]",
+                      request, path, DisplayName(appearance.name), appearance.name.hash,
+                      InspectionNames(appearance.chunkMaterials), InspectionNames(appearance.tags));
+        }
+    }
+}
+
 void DescribeRecord(std::ostringstream& display, const EquippedWeaponAppearance& query,
                     RED4ext::TweakDBID recordID)
 {
@@ -1406,7 +1530,8 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                  definition.hash);
     selection->operation = host.Submit(
         reconciliationPipeline,
-        AppearanceReconciliationRecipe{std::move(observation), {{*key, desired, {}, resourcePlan}}},
+        AppearanceReconciliationRecipe{
+            std::move(observation), {{*key, desired, {}, resourcePlan}}, resourcePlan},
         {},
         [sink = logger, publication = selection->publication, reply, relevance, targetToken, demand,
          session, id, observationId, path, record, apply, equipmentSlot, resourcePlan,
@@ -1421,6 +1546,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                 }
 
                 if (auto* resolved = std::get_if<ResolvedAppearanceReconciliation>(&outcome)) {
+                    // Diagnostic metadata belongs to this delivery, not the retained selection.
+                    auto diagnostic = std::move(resolved->inspection);
+                    resolved->inspection.reset();
                     auto result = std::make_shared<const ResolvedAppearanceReconciliation>(
                         std::move(*resolved));
                     if (relevance.stop_requested() || targetToken.stop_requested() ||
@@ -1520,7 +1648,13 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; appearance=" << properties[0] << "; mask=" << properties[1]
                                 << "; enabled=" << properties[2] << "; resource=" << properties[3]
                                 << ". No write; see log.";
-                        auto crossName = InspectCrossNameCandidates(*result);
+                        if (!diagnostic) {
+                            reply->Publish("Correspondence inspection unavailable; no write.");
+                            return;
+                        }
+
+                        const auto& inspection = *diagnostic;
+                        const auto& crossName = inspection.crossName;
                         std::size_t candidateCount = 0;
                         std::size_t competing = 0;
                         std::size_t withoutCurrent = 0;
@@ -1549,7 +1683,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; without candidates current/desired=" << withoutCurrent << "/"
                                 << withoutDesired << "; skippedGroups=" << skipped
                                 << "; accepted=0. No write; see log.";
-                        auto structural = RefineStructuralCorrespondence(*result, crossName);
+                        const auto& structural = inspection.structural;
                         std::size_t resourceAnchors = 0;
                         std::size_t singletons = 0;
                         std::size_t propagated = 0;
@@ -1597,12 +1731,35 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; unresolved current/desired=" << unresolvedCurrent << "/"
                                 << unresolvedDesired << "; proposal/link conflicts=" << conflicts
                                 << "/" << linkConflicts << "; accepted=0. No write; see log.";
-                        if (!post([sink, reply, result, relevance, demand, session, id,
-                                   crossName = std::move(crossName),
-                                   structural = std::move(structural),
-                                   text = display.str()](NativeAccess access) noexcept {
+                        const auto compared = LogResourcePairs(*sink, id, inspection);
+                        const auto loaded =
+                            std::ranges::count_if(inspection.resources, [](const auto& entry) {
+                                return std::holds_alternative<MeshResourceSnapshot>(entry.read);
+                            });
+                        sink->info(
+                            "[Temporary] [RCE] worker evidence; request={}; distinctPaths={}; "
+                            "observedPaths={}; loaded={}; pairs={}; compared={}; limitExceeded={}; "
+                            "requestError={}; accepted=0; attempted=0; workerThread={}",
+                            id, inspection.distinctPaths, inspection.resources.size(), loaded,
+                            inspection.pairs.size(), compared, inspection.resourceLimitExceeded,
+                            inspection.requestError ? static_cast<int>(*inspection.requestError)
+                                                    : -1,
+                            GetCurrentThreadId());
+                        display << "\n[RCE] Resource evidence: paths=" << inspection.distinctPaths
+                                << "; loaded=" << loaded << "; pairs=" << inspection.pairs.size()
+                                << "; compared=" << compared
+                                << "; limitExceeded=" << inspection.resourceLimitExceeded
+                                << "; requestError="
+                                << (inspection.requestError
+                                        ? static_cast<int>(*inspection.requestError)
+                                        : -1)
+                                << "; accepted=0. No write; see log.";
+                        if (!post([sink, reply, result, relevance, targetToken, demand, session, id,
+                                   text = display.str(), evidence = std::move(*diagnostic)](
+                                      NativeAccess access) noexcept {
                                 try {
-                                    if (relevance.stop_requested() || demand.stop_requested() ||
+                                    if (relevance.stop_requested() ||
+                                        targetToken.stop_requested() || demand.stop_requested() ||
                                         session.stop_requested() ||
                                         reply->Token().stop_requested()) {
                                         return;
@@ -1615,9 +1772,10 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     }
 
                                     LogAuthoredComparison(*sink, id, *result);
-                                    LogCrossNameComparison(*sink, id, *result, crossName);
-                                    LogStructuralRefinement(*sink, id, *result, crossName,
-                                                            structural);
+                                    LogCrossNameComparison(*sink, id, *result, evidence.crossName);
+                                    LogStructuralRefinement(*sink, id, *result, evidence.crossName,
+                                                            evidence.structural);
+                                    LogResourceSnapshots(*sink, id, evidence.resources);
                                     reply->Publish(text);
                                 } catch (...) {
                                     reply->Cancel();

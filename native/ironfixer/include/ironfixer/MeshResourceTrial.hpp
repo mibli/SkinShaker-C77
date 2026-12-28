@@ -2,6 +2,7 @@
 
 #include <ironfixer/AppearanceReconciliation.hpp>
 #include <ironfixer/ComponentApplication.hpp>
+#include <ironfixer/MeshResourceEvidence.hpp>
 
 #include <memory>
 
@@ -93,13 +94,6 @@ struct MeshTrialComponentEvidence {
     std::optional<RED4ext::CName> parentBinding{};
     std::optional<RED4ext::CName> skinBinding{};
     std::optional<MeshFallbackEvidence> catalogue{};
-};
-
-/** [Temporary] Value-only evidence from a currently loaded mesh appearance entry. */
-struct MeshAppearanceInspection {
-    RED4ext::CName name;
-    std::vector<RED4ext::CName> chunkMaterials;
-    std::vector<RED4ext::CName> tags;
 };
 
 /** [Temporary] Component state and resource metadata. Names are ordered as stored by the

@@ -228,27 +228,6 @@ void ReadTrialEvidence(const ComponentBatch& batch, const LifecycleToken& sessio
     }
 }
 
-// A bounded copy of named resource metadata; no render blob decoding or resource requests.
-// Exceeding the diagnostic budget is explicit, rather than reporting missing names as absent.
-constexpr std::size_t maxInspectionNames = 4096;
-constexpr std::size_t maxInspectionAppearances = 128;
-
-bool CopyInspectionNames(const RED4ext::DynArray<RED4ext::CName>& names,
-                         std::vector<RED4ext::CName>& destination, std::size_t& remaining)
-{
-    if (names.Size() > remaining) {
-        return false;
-    }
-
-    remaining -= names.Size();
-    destination.reserve(names.Size());
-    for (const auto name : names) {
-        destination.push_back(name);
-    }
-
-    return true;
-}
-
 std::optional<MeshComponentInspection>
 InspectMesh(RED4ext::ent::EntityID weapon, RED4ext::ResourcePath entityTemplate,
             std::size_t occurrence, const ComponentDescriptor& descriptor,
@@ -257,37 +236,21 @@ InspectMesh(RED4ext::ent::EntityID weapon, RED4ext::ResourcePath entityTemplate,
 {
     MeshComponentInspection inspection{weapon,    entityTemplate,      occurrence, descriptor,
                                        mesh.path, effectiveAppearance, visibility, renderingPlane};
-    std::size_t remaining = maxInspectionNames;
-    if (mesh.appearances.Size() > maxInspectionAppearances ||
-        !CopyInspectionNames(mesh.boneNames, inspection.bones, remaining) ||
-        !CopyInspectionNames(mesh.floatTrackNames, inspection.floatTracks, remaining) ||
-        mesh.materialEntries.Size() > remaining) {
+    auto resource = Detail::CaptureMeshResource(mesh);
+    if (!resource) {
         return {};
     }
 
-    inspection.boneRigMatrixCount = mesh.boneRigMatrices.Size();
-    remaining -= mesh.materialEntries.Size();
-    inspection.materialNames.reserve(mesh.materialEntries.Size());
-    for (const auto& entry : mesh.materialEntries) {
+    inspection.bones = std::move(resource->bones);
+    inspection.boneRigMatrixCount = resource->boneRigMatrixCount;
+    inspection.floatTracks = std::move(resource->floatTracks);
+    inspection.materialNames.reserve(resource->materials.size());
+    for (const auto& entry : resource->materials) {
         inspection.materialNames.push_back(entry.name);
     }
 
-    inspection.appearances.reserve(mesh.appearances.Size());
-    for (const auto& entry : mesh.appearances) {
-        if (!entry) {
-            ++inspection.nullAppearances;
-            continue;
-        }
-
-        MeshAppearanceInspection appearance{entry->name, {}, {}};
-        if (!CopyInspectionNames(entry->chunkMaterials, appearance.chunkMaterials, remaining) ||
-            !CopyInspectionNames(entry->tags, appearance.tags, remaining)) {
-            return {};
-        }
-
-        inspection.appearances.push_back(std::move(appearance));
-    }
-
+    inspection.appearances = std::move(resource->appearances);
+    inspection.nullAppearances = resource->nullAppearances;
     return inspection;
 }
 
