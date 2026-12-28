@@ -112,6 +112,45 @@ struct CrossNameGroupEvidence {
 [[nodiscard]] std::vector<CrossNameGroupEvidence>
 InspectCrossNameCandidates(const ResolvedAppearanceReconciliation& resolved);
 
+/** [Temporary] Provisional structural evidence, never a component correspondence for application.
+ */
+enum class StructuralReason : std::uint8_t {
+    ResourceAnchor,
+    ReciprocalSingleton,
+    ParentOfHypothesis,
+    ChildOfHypothesis,
+    BothLinks
+};
+
+struct StructuralHypothesis {
+    std::size_t candidateIndex;
+    StructuralReason reason;
+    std::size_t round;
+    std::vector<std::size_t> witnesses;
+};
+
+struct StructuralGroupEvidence {
+    CrossNameStatus status;
+    std::vector<StructuralHypothesis> hypotheses;
+    std::vector<std::size_t> competingProposals;
+    std::vector<std::size_t> inconsistentLinks;
+    std::vector<std::size_t> residualCandidates;
+    std::vector<std::size_t> unresolvedCurrent;
+    std::vector<std::size_t> unresolvedDesired;
+    std::vector<std::size_t> currentWithoutResidual;
+    std::vector<std::size_t> desiredWithoutResidual;
+};
+
+/** [Temporary, WorkerThread] Refine the unchanged CCC graph from the same resolved input.
+ * Prefer mutually unique same-resource/paired-parent evidence, then original reciprocal
+ * singleton edges, then simultaneous unique proposals supported by named parent/child links.
+ * Conflicting proposals remain unresolved; lower tiers cannot consume their endpoints.
+ * No numeric scoring, no singleton promotion by elimination alone, no mutation or new loads.
+ * All candidate and witness indices refer to the original CCC group. */
+[[nodiscard]] std::vector<StructuralGroupEvidence>
+RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
+                               std::span<const CrossNameGroupEvidence> crossName);
+
 struct AppearanceReconciliationPayload {
     std::shared_ptr<const ResolvedLiveAppearance> observation;
     std::vector<AppearanceGroupTarget> targets;

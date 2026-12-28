@@ -211,6 +211,215 @@ CrossNameGroupEvidence InspectGroup(const ResolvedAppearanceReconciliation& reso
     return result;
 }
 
+// [Temporary] Resolve parent edges by unique names in the same provider, not by array order.
+std::vector<std::optional<std::size_t>>
+CandidateParentLinks(const ResolvedAppearanceReconciliation& resolved, std::size_t groupIndex,
+                     const CrossNameGroupEvidence& crossName)
+{
+    const auto& group = resolved.comparison.comparisons[groupIndex];
+    const auto& observed = *resolved.observation;
+    DescriptorRefs currentScope(observed.assembly.components.size(), nullptr);
+    for (auto index : observed.groups[*group.observedGroupIndex].componentIndices) {
+        currentScope[index] = &observed.assembly.components[index].descriptor;
+    }
+
+    DescriptorRefs desiredScope;
+    for (const auto& descriptor : *resolved.targets[groupIndex].components) {
+        desiredScope.push_back(&descriptor);
+    }
+
+    std::vector<std::optional<std::size_t>> links(crossName.candidates.size());
+    for (std::size_t index = 0; index < crossName.candidates.size(); ++index) {
+        const auto& candidate = crossName.candidates[index];
+        if (candidate.parent.reference != CrossNameReference::CandidatePair ||
+            !candidate.parent.metadataEqual) {
+            continue;
+        }
+
+        const auto& left = Parent(*currentScope[candidate.currentIndex]);
+        const auto& right = Parent(*desiredScope[candidate.desiredIndex]);
+        if (!left || !right) {
+            continue;
+        }
+
+        const auto currentParent = FindReference(currentScope, left->name);
+        const auto desiredParent = FindReference(desiredScope, right->name);
+        if (!currentParent.index || !desiredParent.index) {
+            continue;
+        }
+
+        const auto found = std::ranges::find_if(crossName.candidates, [&](const auto& parent) {
+            return parent.currentIndex == *currentParent.index &&
+                   parent.desiredIndex == *desiredParent.index;
+        });
+        if (found != crossName.candidates.end()) {
+            const auto parentIndex = static_cast<std::size_t>(found - crossName.candidates.begin());
+            if (parentIndex != index) {
+                links[index] = parentIndex;
+            }
+        }
+    }
+
+    return links;
+}
+
+StructuralGroupEvidence RefineGroup(const ResolvedAppearanceReconciliation& resolved,
+                                    std::size_t groupIndex, const CrossNameGroupEvidence& crossName)
+{
+    StructuralGroupEvidence result{crossName.status, {}, {}, {}, {}, {}, {}, {}, {}};
+    if (crossName.status != CrossNameStatus::Enumerated) {
+        return result;
+    }
+
+    const auto& comparison = resolved.comparison.comparisons[groupIndex];
+    const auto& candidates = crossName.candidates;
+    const auto& observed = resolved.observation->assembly.components;
+    const auto& desired = *resolved.targets[groupIndex].components;
+    const auto links = CandidateParentLinks(resolved, groupIndex, crossName);
+    std::vector<bool> usedCurrent(observed.size(), false);
+    std::vector<bool> usedDesired(desired.size(), false);
+    std::vector<bool> blockedCurrent(observed.size(), false);
+    std::vector<bool> blockedDesired(desired.size(), false);
+    std::vector<bool> supported(candidates.size(), false);
+
+    const auto unused = [&](const auto& edge) {
+        return !usedCurrent[edge.currentIndex] && !usedDesired[edge.desiredIndex];
+    };
+    const auto available = [&](const auto& edge) {
+        return unused(edge) && !blockedCurrent[edge.currentIndex] &&
+               !blockedDesired[edge.desiredIndex];
+    };
+
+    // Proposals are collected from one snapshot. Select only edges unique on both sides
+    // of this tier, and retain every conflict without allowing a weaker tier to break it.
+    const auto admit = [&](std::vector<StructuralHypothesis> proposals) {
+        std::vector<std::size_t> currentCounts(observed.size(), 0);
+        std::vector<std::size_t> desiredCounts(desired.size(), 0);
+        for (const auto& proposal : proposals) {
+            const auto& edge = candidates[proposal.candidateIndex];
+            ++currentCounts[edge.currentIndex];
+            ++desiredCounts[edge.desiredIndex];
+        }
+
+        for (auto& proposal : proposals) {
+            const auto index = proposal.candidateIndex;
+            const auto& edge = candidates[index];
+            if (currentCounts[edge.currentIndex] != 1 || desiredCounts[edge.desiredIndex] != 1) {
+                result.competingProposals.push_back(index);
+                blockedCurrent[edge.currentIndex] = true;
+                blockedDesired[edge.desiredIndex] = true;
+            } else {
+                usedCurrent[edge.currentIndex] = true;
+                usedDesired[edge.desiredIndex] = true;
+                supported[index] = true;
+                result.hypotheses.push_back(std::move(proposal));
+            }
+        }
+    };
+
+    std::vector<StructuralHypothesis> proposals;
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+        const auto& edge = candidates[index];
+        const auto& mesh = observed[edge.currentIndex].descriptor.mesh;
+        if (edge.sameResource && mesh && !mesh->mesh.IsEmpty() &&
+            edge.parent.reference == CrossNameReference::ExactPair && edge.parent.metadataEqual) {
+            proposals.push_back({index, StructuralReason::ResourceAnchor, 0, {}});
+        }
+    }
+
+    admit(std::move(proposals));
+    proposals.clear();
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+        const auto& edge = candidates[index];
+        if (available(edge) && edge.currentOptions == 1 && edge.desiredOptions == 1) {
+            proposals.push_back({index, StructuralReason::ReciprocalSingleton, 1, {}});
+        }
+    }
+
+    admit(std::move(proposals));
+
+    // Each productive propagation round consumes at least one new edge. No promotion
+    // solely because consuming other edges has made this edge a residual singleton.
+    for (std::size_t round = 2; round < candidates.size() + 2; ++round) {
+        proposals.clear();
+        for (std::size_t index = 0; index < candidates.size(); ++index) {
+            if (!available(candidates[index])) {
+                continue;
+            }
+
+            std::vector<std::size_t> witnesses;
+            const bool childOfHypothesis = links[index] && supported[*links[index]];
+            if (childOfHypothesis) {
+                witnesses.push_back(*links[index]);
+            }
+
+            bool parentOfHypothesis = false;
+            for (const auto& hypothesis : result.hypotheses) {
+                if (links[hypothesis.candidateIndex] == index) {
+                    parentOfHypothesis = true;
+                    witnesses.push_back(hypothesis.candidateIndex);
+                }
+            }
+
+            if (parentOfHypothesis || childOfHypothesis) {
+                const auto reason = parentOfHypothesis && childOfHypothesis
+                                        ? StructuralReason::BothLinks
+                                    : parentOfHypothesis ? StructuralReason::ParentOfHypothesis
+                                                         : StructuralReason::ChildOfHypothesis;
+                proposals.push_back({index, reason, round, std::move(witnesses)});
+            }
+        }
+
+        if (proposals.empty()) {
+            break;
+        }
+
+        const auto previousCount = result.hypotheses.size();
+        admit(std::move(proposals));
+        if (result.hypotheses.size() == previousCount) {
+            break;
+        }
+    }
+
+    for (const auto& hypothesis : result.hypotheses) {
+        const auto link = links[hypothesis.candidateIndex];
+        if (link && !supported[*link] && !unused(candidates[*link])) {
+            result.inconsistentLinks.push_back(hypothesis.candidateIndex);
+        }
+    }
+
+    std::vector<bool> currentHasResidual(observed.size(), false);
+    std::vector<bool> desiredHasResidual(desired.size(), false);
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+        const auto& edge = candidates[index];
+        if (unused(edge)) {
+            result.residualCandidates.push_back(index);
+            currentHasResidual[edge.currentIndex] = true;
+            desiredHasResidual[edge.desiredIndex] = true;
+        }
+    }
+
+    for (auto index : comparison.unmatchedCurrent) {
+        if (!usedCurrent[index]) {
+            result.unresolvedCurrent.push_back(index);
+            if (!currentHasResidual[index]) {
+                result.currentWithoutResidual.push_back(index);
+            }
+        }
+    }
+
+    for (auto index : comparison.unmatchedDesired) {
+        if (!usedDesired[index]) {
+            result.unresolvedDesired.push_back(index);
+            if (!desiredHasResidual[index]) {
+                result.desiredWithoutResidual.push_back(index);
+            }
+        }
+    }
+
+    return result;
+}
+
 } // namespace
 
 std::vector<CrossNameGroupEvidence>
@@ -224,6 +433,24 @@ InspectCrossNameCandidates(const ResolvedAppearanceReconciliation& resolved)
     evidence.reserve(resolved.targets.size());
     for (std::size_t index = 0; index < resolved.targets.size(); ++index) {
         evidence.push_back(InspectGroup(resolved, index));
+    }
+
+    return evidence;
+}
+
+std::vector<StructuralGroupEvidence>
+RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
+                               std::span<const CrossNameGroupEvidence> crossName)
+{
+    std::vector<StructuralGroupEvidence> evidence;
+    if (crossName.size() != resolved.targets.size() ||
+        crossName.size() != resolved.comparison.comparisons.size()) {
+        return evidence;
+    }
+
+    evidence.reserve(crossName.size());
+    for (std::size_t index = 0; index < crossName.size(); ++index) {
+        evidence.push_back(RefineGroup(resolved, index, crossName[index]));
     }
 
     return evidence;

@@ -327,6 +327,108 @@ void LogCrossNameComparison(spdlog::logger& sink, std::uint64_t request,
     }
 }
 
+const char* StructuralReasonText(StructuralReason reason)
+{
+    switch (reason) {
+    case StructuralReason::ResourceAnchor:
+        return "resource-anchor";
+    case StructuralReason::ReciprocalSingleton:
+        return "reciprocal-singleton";
+    case StructuralReason::ParentOfHypothesis:
+        return "parent-of-hypothesis";
+    case StructuralReason::ChildOfHypothesis:
+        return "child-of-hypothesis";
+    case StructuralReason::BothLinks:
+        return "both-links";
+    }
+
+    return "unknown";
+}
+
+// [Temporary, VerifiedEngineContext] Display only the immutable worker refinement.
+void LogStructuralRefinement(spdlog::logger& sink, std::uint64_t request,
+                             const ResolvedAppearanceReconciliation& resolved,
+                             std::span<const CrossNameGroupEvidence> crossName,
+                             std::span<const StructuralGroupEvidence> structural)
+{
+    const auto& current = resolved.observation->assembly.components;
+    for (std::size_t index = 0; index < structural.size(); ++index) {
+        const auto& group = structural[index];
+        sink.info("[Temporary] [SCR] group; request={}; target={}; status={}; supported={}; "
+                  "residual={}; unresolvedCurrent={}; unresolvedDesired={}; "
+                  "proposalConflicts={}; linkConflicts={}; currentWithoutResidual={}; "
+                  "desiredWithoutResidual={}; accepted=0",
+                  request, index, static_cast<unsigned>(group.status), group.hypotheses.size(),
+                  group.residualCandidates.size(), group.unresolvedCurrent.size(),
+                  group.unresolvedDesired.size(), group.competingProposals.size(),
+                  group.inconsistentLinks.size(), group.currentWithoutResidual.size(),
+                  group.desiredWithoutResidual.size());
+        if (group.status != CrossNameStatus::Enumerated) {
+            continue;
+        }
+
+        const auto& candidates = crossName[index].candidates;
+        const auto& desired = *resolved.targets[index].components;
+        for (const auto& hypothesis : group.hypotheses) {
+            const auto& edge = candidates[hypothesis.candidateIndex];
+            sink.info("[Temporary] [SCR] hypothesis; request={}; candidate={}; current={}; "
+                      "desired={}; currentName={}; desiredName={}; reason={}; round={}; "
+                      "witnesses={}; accepted=false",
+                      request, hypothesis.candidateIndex, edge.currentIndex, edge.desiredIndex,
+                      DisplayName(current[edge.currentIndex].descriptor.name),
+                      DisplayName(desired[edge.desiredIndex].name),
+                      StructuralReasonText(hypothesis.reason), hypothesis.round,
+                      hypothesis.witnesses.size());
+            for (auto witness : hypothesis.witnesses) {
+                const auto& source = candidates[witness];
+                sink.info("[Temporary] [SCR] witness; request={}; candidate={}; "
+                          "sourceCandidate={}; sourceCurrent={}; sourceDesired={}",
+                          request, hypothesis.candidateIndex, witness, source.currentIndex,
+                          source.desiredIndex);
+            }
+        }
+
+        for (auto candidateIndex : group.residualCandidates) {
+            const auto& edge = candidates[candidateIndex];
+            const auto currentOptions =
+                std::ranges::count_if(group.residualCandidates, [&](auto other) {
+                    return candidates[other].currentIndex == edge.currentIndex;
+                });
+            const auto desiredOptions =
+                std::ranges::count_if(group.residualCandidates, [&](auto other) {
+                    return candidates[other].desiredIndex == edge.desiredIndex;
+                });
+            sink.info(
+                "[Temporary] [SCR] residual; request={}; candidate={}; current={}; desired={}; "
+                "currentOptions={}; desiredOptions={}",
+                request, candidateIndex, edge.currentIndex, edge.desiredIndex, currentOptions,
+                desiredOptions);
+        }
+
+        for (auto candidateIndex : group.competingProposals) {
+            sink.info("[Temporary] [SCR] proposal conflict; request={}; candidate={}", request,
+                      candidateIndex);
+        }
+
+        for (auto candidateIndex : group.inconsistentLinks) {
+            sink.info("[Temporary] [SCR] inconsistent parent link; request={}; candidate={}",
+                      request, candidateIndex);
+        }
+
+        for (auto ordinal : group.currentWithoutResidual) {
+            sink.info("[Temporary] [SCR] no remaining candidate; request={}; side=current; "
+                      "occurrence={}; name={}",
+                      request, ordinal, DisplayName(current[ordinal].descriptor.name));
+        }
+
+        for (auto ordinal : group.desiredWithoutResidual) {
+            sink.info("[Temporary] [SCR] no remaining candidate; request={}; side=desired; "
+                      "occurrence={}; name={}",
+                      request, ordinal, DisplayName(desired[ordinal].name));
+        }
+    }
+}
+
 void DescribeRecord(std::ostringstream& display, const EquippedWeaponAppearance& query,
                     RED4ext::TweakDBID recordID)
 {
@@ -1447,8 +1549,57 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; without candidates current/desired=" << withoutCurrent << "/"
                                 << withoutDesired << "; skippedGroups=" << skipped
                                 << "; accepted=0. No write; see log.";
+                        auto structural = RefineStructuralCorrespondence(*result, crossName);
+                        std::size_t resourceAnchors = 0;
+                        std::size_t singletons = 0;
+                        std::size_t propagated = 0;
+                        std::size_t residual = 0;
+                        std::size_t unresolvedCurrent = 0;
+                        std::size_t unresolvedDesired = 0;
+                        std::size_t conflicts = 0;
+                        std::size_t linkConflicts = 0;
+                        std::size_t noResidualCurrent = 0;
+                        std::size_t noResidualDesired = 0;
+                        for (const auto& group : structural) {
+                            for (const auto& hypothesis : group.hypotheses) {
+                                if (hypothesis.reason == StructuralReason::ResourceAnchor) {
+                                    ++resourceAnchors;
+                                } else if (hypothesis.reason ==
+                                           StructuralReason::ReciprocalSingleton) {
+                                    ++singletons;
+                                } else {
+                                    ++propagated;
+                                }
+                            }
+
+                            residual += group.residualCandidates.size();
+                            unresolvedCurrent += group.unresolvedCurrent.size();
+                            unresolvedDesired += group.unresolvedDesired.size();
+                            conflicts += group.competingProposals.size();
+                            linkConflicts += group.inconsistentLinks.size();
+                            noResidualCurrent += group.currentWithoutResidual.size();
+                            noResidualDesired += group.desiredWithoutResidual.size();
+                        }
+
+                        sink->info(
+                            "[Temporary] [SCR] worker refinement; request={}; resourceAnchors={}; "
+                            "singletons={}; propagated={}; residual={}; unresolvedCurrent={}; "
+                            "unresolvedDesired={}; proposalConflicts={}; linkConflicts={}; "
+                            "currentWithoutResidual={}; desiredWithoutResidual={}; "
+                            "accepted=0; attempted=0; workerThread={}",
+                            id, resourceAnchors, singletons, propagated, residual,
+                            unresolvedCurrent, unresolvedDesired, conflicts, linkConflicts,
+                            noResidualCurrent, noResidualDesired, GetCurrentThreadId());
+                        display << "\n[SCR] Supported hypotheses="
+                                << resourceAnchors + singletons + propagated
+                                << "; anchors=" << resourceAnchors << "; singletons=" << singletons
+                                << "; propagated=" << propagated << "; residual=" << residual
+                                << "; unresolved current/desired=" << unresolvedCurrent << "/"
+                                << unresolvedDesired << "; proposal/link conflicts=" << conflicts
+                                << "/" << linkConflicts << "; accepted=0. No write; see log.";
                         if (!post([sink, reply, result, relevance, demand, session, id,
                                    crossName = std::move(crossName),
+                                   structural = std::move(structural),
                                    text = display.str()](NativeAccess access) noexcept {
                                 try {
                                     if (relevance.stop_requested() || demand.stop_requested() ||
@@ -1465,6 +1616,8 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
 
                                     LogAuthoredComparison(*sink, id, *result);
                                     LogCrossNameComparison(*sink, id, *result, crossName);
+                                    LogStructuralRefinement(*sink, id, *result, crossName,
+                                                            structural);
                                     reply->Publish(text);
                                 } catch (...) {
                                     reply->Cancel();
