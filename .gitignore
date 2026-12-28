@@ -3,6 +3,8 @@
 /packs/*/build/
 /packs/sss/build-recipes.yaml
 /packs/sss/.scope-cache/
+/packs/ssm/.asset-cache/
+/packs/*/build.stamp
 __pycache__/
 
 /build/

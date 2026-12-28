@@ -8,23 +8,13 @@ enum SSReassemblyAnimation {
 
 public class SSUserSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Skin Shaker")
-  @runtimeProperty("ModSettings.displayName", "Keyboard picker shortcut")
-  @runtimeProperty("ModSettings.description", "Press the desired key to bind it. Opens the picker while focusing a supported equipped item.")
-  public let ssKeyboardPicker: EInputKey = EInputKey.IK_V;
-
-  @runtimeProperty("ModSettings.mod", "Skin Shaker")
-  @runtimeProperty("ModSettings.displayName", "Controller picker shortcut")
-  @runtimeProperty("ModSettings.description", "Press the desired controller button to bind it. Avoid overlapping bindings if they trigger other actions.")
-  public let ssControllerPicker: EInputKey = EInputKey.IK_Pad_RightThumb;
-
-  @runtimeProperty("ModSettings.mod", "Skin Shaker")
   @runtimeProperty("ModSettings.displayName", "Show SKIN buttons")
-  @runtimeProperty("ModSettings.description", "Show tabs beside supported equipped weapons and scopes. Keyboard and controller shortcuts remain available when hidden.")
+  @runtimeProperty("ModSettings.description", "Show tabs beside supported equipped weapons and attachments. Keyboard and controller shortcuts remain available when hidden.")
   public let showSkinButtons: Bool = true;
 
   @runtimeProperty("ModSettings.mod", "Skin Shaker")
   @runtimeProperty("ModSettings.displayName", "Overlay packs over native")
-  @runtimeProperty("ModSettings.description", "Prefer matching resource-pack finishes for weapons and scopes. Disable to show both native and modded versions.")
+  @runtimeProperty("ModSettings.description", "Prefer matching resource-pack finishes for weapons and attachments. Disable to show both native and modded versions.")
   public let hideCoveredNativeLooks: Bool = true;
 
   @runtimeProperty("ModSettings.mod", "Skin Shaker")
@@ -42,15 +32,6 @@ public class SSUserSettings extends IScriptable {
 
   public cb func OnModSettingsChange() -> Void {
     this.m_revision += 1;
-  }
-
-  // Mod Settings recognizes EInputKey as a native keybinding capture row.
-  public func KeyboardKey() -> EInputKey {
-    return this.ssKeyboardPicker;
-  }
-
-  public func ControllerKey() -> EInputKey {
-    return this.ssControllerPicker;
   }
 
   public func AnimationMode() -> String {

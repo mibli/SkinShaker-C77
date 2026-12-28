@@ -792,15 +792,7 @@ local function wire(library)
         end
         return finishes.muzzle_skin(...)
     end
-    local palette = dofile("palette_bridge.lua")(
-        reader,
-        weaponData,
-        weaponTransmog,
-        scopeTransmog,
-        utils,
-        logging,
-        muzzleTransmog
-    )
+    local palette = dofile("palette_bridge.lua")()
 
     local settings = dofile("settings_bridge.lua")(function()
         return Game.GetScriptableServiceContainer():GetService(CName.new("SSPaletteService"))
