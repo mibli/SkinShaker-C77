@@ -44,11 +44,11 @@ const char* Label(MeshTrialStatus status)
     case MeshTrialStatus::DonorCaptured:
         return "donor captured";
     case MeshTrialStatus::ApplySubmitted:
-        return "resource apply submitted; wait then advance";
+        return "batch apply submitted; wait then advance";
     case MeshTrialStatus::AppliedObserved:
-        return "mixed resource and descriptors verified";
+        return "batch resources and descriptors verified";
     case MeshTrialStatus::RestoreSubmitted:
-        return "resource restore submitted; wait then advance";
+        return "batch restore submitted; wait then advance";
     case MeshTrialStatus::RestoredObserved:
         return "original resources and descriptors verified; backing released";
     case MeshTrialStatus::Discarded:
@@ -80,7 +80,7 @@ const char* Label(MeshTrialStatus status)
     case MeshTrialStatus::Pending:
         return "batch pending; no completion yet";
     case MeshTrialStatus::DescriptorVerificationPending:
-        return "resources verified; descriptors applied; wait then advance";
+        return "descriptors submitted; wait then advance";
     case MeshTrialStatus::RestoredAwaitingFinalCheck:
         return "original resources and descriptors verified; run final verify to release backing";
     }
@@ -226,7 +226,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
-        : result.authored      ? "CBA"
+        : result.authored      ? "CDA"
         : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
         : result.resourceFirst ? "RFI"
@@ -659,7 +659,7 @@ void ResolutionCoordinator::StartAutomaticMeshTrial(
                            now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
                            held ? BatchProgressState::Held : BatchProgressState::Running, false,
                            std::nullopt, result.authored});
-    const auto* marker = result.authored ? "CBA" : "ABR";
+    const auto* marker = result.authored ? "CDA" : "ABR";
     logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
                  marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
                  adapter->attempted, GetCurrentThreadId());
@@ -686,7 +686,7 @@ void ResolutionCoordinator::StartAuthoredBatch(IronFixer::ComponentBatch batch,
     if (!worldMutationAllowed || session.stop_requested() || target.stop_requested() ||
         relevance.stop_requested() || meshTrial.Active() || automaticMeshTrial || intent ||
         !intentBatches.empty() || material->active) {
-        reply->Publish("[CBA] Native admission rejected; no write.");
+        reply->Publish("[CDA] Native admission rejected; no write.");
         return;
     }
 
@@ -909,12 +909,12 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         automaticMeshTrial.reset();
         logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
-                     completed.authored ? "CBA" : "ABR", completed.restoring ? "restore" : "apply",
+                     completed.authored ? "CDA" : "ABR", completed.restoring ? "restore" : "apply",
                      completed.advances, completed.mutations, adapter.verifiedSteps.size(),
                      meshTrial.Active(), meshTrial.Outstanding());
         completed.reply->Publish(fmt::format(
             "[{}] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
-            completed.authored ? "CBA" : "ABR", completed.restoring ? "Restoration" : "Application",
+            completed.authored ? "CDA" : "ABR", completed.restoring ? "Restoration" : "Application",
             completed.mutations, adapter.verifiedSteps.size(), meshTrial.Outstanding(),
             completed.restoring ? "Backing released." : "Use restore_auto to restore."));
     } catch (...) {

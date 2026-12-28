@@ -284,7 +284,7 @@ struct MeshResourceTrial::Backing {
     LiveAssemblyIdentity donorIdentity;
     RED4ext::ResourcePath donorTemplate;
     std::vector<TrialDonor> donors;
-    std::optional<ResourceBatchExecution> execution;
+    std::optional<ComponentBatchExecution> execution;
     std::optional<CompatibleMeshBridge> bridge;
     bool resourceFirst = false;
     bool asymmetric = false;
@@ -1476,12 +1476,10 @@ MeshTrialResult MeshResourceTrial::ApplyAuthored(ComponentBatch batch,
     const auto resource = std::ranges::find_if(batch.changes, [](const auto& change) {
         return std::holds_alternative<RED4ext::ResourcePath>(change.desired);
     });
-    if (resource == batch.changes.end()) {
-        return result;
-    }
-
     result.weapon = batch.baseline.identity.weapon;
-    result.desired = std::get<RED4ext::ResourcePath>(resource->desired);
+    if (resource != batch.changes.end()) {
+        result.desired = std::get<RED4ext::ResourcePath>(resource->desired);
+    }
     backing = std::make_unique<Backing>();
     backing->session = session;
     backing->authored = true;
@@ -1496,7 +1494,9 @@ MeshTrialResult MeshResourceTrial::ApplyAuthored(ComponentBatch batch,
 
     ReadTrialEvidence(execution.Batch(), session, result);
     result.status = result.adapter->status == WriteStatus::Pending
-                        ? Status::ApplySubmitted
+                        ? (result.adapter->phase == Phase::AwaitDescriptorVerification
+                               ? Status::DescriptorVerificationPending
+                               : Status::ApplySubmitted)
                         : AdapterFailure(result.adapter->status);
     return result;
 }

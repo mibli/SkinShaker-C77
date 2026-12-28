@@ -1358,7 +1358,7 @@ void ResolutionCoordinator::SelectEquipped(
 
     if (applyCorrespondence &&
         (!resourcePlan || !worldMutationAllowed || lifecycle.PreviewOpen() || automaticMeshTrial)) {
-        reject("CBA requires a drawn world weapon outside inventory; no write.");
+        reject("CDA requires a drawn world weapon outside inventory; no write.");
         return;
     }
 
@@ -1963,17 +1963,19 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; resource=" << projectedProperties[3]
                                 << ". No write; see log.";
                         if (applyCorrespondence) {
-                            sink->info("[Temporary] [CBA] worker admission; request={}; "
-                                       "admitted={}; complete={}; changes={}; resource={}; "
-                                       "attempted=0; workerThread={}",
-                                       id, projected.admittedBatch.has_value(), projected.complete,
-                                       projected.changes.size(), projectedProperties[3],
-                                       GetCurrentThreadId());
+                            sink->info(
+                                "[Temporary] [CDA] worker admission; request={}; "
+                                "admitted={}; noOp={}; complete={}; changes={}; resource={}; "
+                                "attempted=0; workerThread={}",
+                                id, projected.admittedBatch.has_value(), projected.admittedNoOp,
+                                projected.complete, projected.changes.size(),
+                                projectedProperties[3], GetCurrentThreadId());
                         }
 
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,
                                    coordinator, applyCorrespondence,
-                                   batch = std::move(projected.admittedBatch), text = display.str(),
+                                   batch = std::move(projected.admittedBatch),
+                                   noOp = projected.admittedNoOp, text = display.str(),
                                    evidence = std::move(*diagnostic)](
                                       NativeAccess access) mutable noexcept {
                                 try {
@@ -2001,7 +2003,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                         if (!batch) {
                                             reply->Publish(
                                                 text +
-                                                "\n[CBA] Resource batch not admitted; no write.");
+                                                (noOp ? "\n[CDA] Complete projection matches; no "
+                                                        "write."
+                                                      : "\n[CDA] Batch not admitted; no write."));
                                             return;
                                         }
 
@@ -2014,7 +2018,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 } catch (...) {
                                     if (applyCorrespondence) {
                                         try {
-                                            reply->Publish("[CBA] Native delivery failed; inspect "
+                                            reply->Publish("[CDA] Native delivery failed; inspect "
                                                            "log before retry.");
                                         } catch (...) {
                                             reply->Cancel();

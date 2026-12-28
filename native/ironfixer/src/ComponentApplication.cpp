@@ -46,6 +46,7 @@ struct MeshResourceMutation {
 struct AssemblyLifetime::Backing {
     Detail::ScriptWeakHandle item;
     std::optional<MeshResourceMutation> resource{};
+    std::vector<DescriptorWitness> descriptors{};
 };
 
 AssemblyLifetime::AssemblyLifetime() noexcept = default;
@@ -95,6 +96,19 @@ struct Detail::AssemblyLifetimeAccess {
     static void RetainResource(AssemblyLifetime& lifetime, MeshResourceMutation mutation)
     {
         lifetime.backing->resource.emplace(std::move(mutation));
+    }
+
+    static const std::vector<DescriptorWitness>* Descriptors(const AssemblyLifetime* lifetime)
+    {
+        return lifetime && lifetime->backing && !lifetime->backing->descriptors.empty()
+                   ? &lifetime->backing->descriptors
+                   : nullptr;
+    }
+
+    static void RetainDescriptors(AssemblyLifetime& lifetime,
+                                  std::vector<DescriptorWitness> witnesses)
+    {
+        lifetime.backing->descriptors = std::move(witnesses);
     }
 
     static bool Bind(AssemblyLifetime& lifetime, const ScriptHandle& item)
@@ -535,17 +549,28 @@ bool MatchesResourceWitness(const AssemblyLifetime* lifetime, NativeLiveAssembly
            });
 }
 
+bool MatchesDescriptorWitness(const AssemblyLifetime* lifetime, NativeLiveAssembly& live)
+{
+    const auto* retained = Detail::AssemblyLifetimeAccess::Descriptors(lifetime);
+    return !retained || std::ranges::all_of(*retained, [&](const auto& witness) {
+        const auto access = GetRefreshAccess(live, witness.change, true);
+        const auto exact = witness.component.Lock();
+        return access && exact && exact.GetPtr() == access->component.GetPtr();
+    });
+}
+
 bool SameWriteObservation(const LiveAssemblySnapshot& expected, const LiveAssemblySnapshot& actual,
                           const AssemblyLifetime* lifetime)
 {
-    return Detail::AssemblyLifetimeAccess::Resource(lifetime)
+    return (Detail::AssemblyLifetimeAccess::Resource(lifetime) ||
+            Detail::AssemblyLifetimeAccess::Descriptors(lifetime))
                ? SameResourceObservation(expected, actual)
                : SameObservation(expected, actual);
 }
 
 ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                 bool restore, AssemblyLifetime* capture,
-                                const AssemblyLifetime* lifetime)
+                                const AssemblyLifetime* lifetime, bool retainDescriptors = false)
 {
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
@@ -567,6 +592,8 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
         if (!(restore ? IsRestorable(batch, initial.snapshot)
                       : SameWriteObservation(batch.baseline, initial.snapshot, lifetime)) ||
             !MatchesResourceWitness(lifetime, initial) ||
+            !MatchesDescriptorWitness(lifetime, initial) ||
+            (retainDescriptors && !SameResourceObservation(batch.baseline, initial.snapshot)) ||
             (Detail::AssemblyLifetimeAccess::Resource(lifetime) &&
              !std::ranges::equal(
                  batch.baseline.components, initial.snapshot.components,
@@ -589,12 +616,23 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
         result.verifiedSteps.reserve(ordered.size());
 
         // Preflight all methods, including those currently disabled but scheduled for re-enable.
+        std::vector<DescriptorWitness> witnesses;
+        if (retainDescriptors) {
+            witnesses.reserve(batch.changes.size());
+        }
+
         for (const auto& change : batch.changes) {
             const bool willEnable =
                 restore && FindChange(batch, change.occurrence, ComponentValue{false}.index());
-            if (!GetRefreshAccess(initial, change, willEnable)) {
+            const auto access = GetRefreshAccess(initial, change, willEnable);
+            if (!access) {
                 result.status = Status::RefreshUnavailable;
                 return result;
+            }
+
+            if (retainDescriptors) {
+                witnesses.push_back(
+                    {change, RED4ext::WeakHandle<RED4ext::ent::IComponent>(access->component)});
             }
         }
 
@@ -604,6 +642,10 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
             !Detail::AssemblyLifetimeAccess::Matches(lifetime, initial.item)) {
             result.status = Status::ObservationChanged;
             return result;
+        }
+
+        if (retainDescriptors && capture) {
+            Detail::AssemblyLifetimeAccess::RetainDescriptors(*capture, std::move(witnesses));
         }
 
         auto expected = initial.snapshot;
@@ -670,6 +712,7 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
             auto& refreshed = std::get<NativeLiveAssembly>(read);
             if (!Detail::AssemblyLifetimeAccess::Matches(lifetime, refreshed.item) ||
                 !MatchesResourceWitness(lifetime, refreshed) ||
+                !MatchesDescriptorWitness(lifetime, refreshed) ||
                 !SameWriteObservation(expected, refreshed.snapshot, lifetime)) {
                 result.status = Status::VerificationFailed;
                 return result;
@@ -1572,10 +1615,9 @@ InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
                                                          : ProjectionStatus::Invalid;
     result.complete = result.complete && result.projectionStatus != ProjectionStatus::Invalid;
     std::ranges::sort(projection.changes, {}, ChangeKey);
-    // Admission is explicitly experimental and only for the already validated resource
-    // adapter. Incomplete authored coverage is permitted, incomplete evidence is not.
+    // Incomplete authored coverage is permitted, incomplete evidence is not.
+    // A truly unchanged projection requires complete coverage and never owns a batch.
     if (mode == CorrespondencePlanningMode::ExperimentalPartialBatch &&
-        result.projectionStatus == ProjectionStatus::Valid && HasResourceChange(projection) &&
         comparison.identity.context == ItemOwnerContext::World &&
         !inspection.resourceLimitExceeded && !inspection.requestError &&
         inspection.resources.size() == inspection.distinctPaths &&
@@ -1591,7 +1633,11 @@ InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
             return group.status == CrossNameStatus::Enumerated &&
                    group.competingProposals.empty() && group.inconsistentLinks.empty();
         })) {
-        result.admittedBatch = projection;
+        if (result.projectionStatus == ProjectionStatus::Valid) {
+            result.admittedBatch = projection;
+        } else if (result.complete && result.projectionStatus == ProjectionStatus::NoChanges) {
+            result.admittedNoOp = true;
+        }
     }
 
     result.changes = std::move(projection.changes);
@@ -1658,17 +1704,24 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
             return result;
         }
 
-        if (!Detail::AssemblyLifetimeAccess::Matches(lifetime,
-                                                     std::get<NativeLiveAssembly>(read).item)) {
+        auto& live = std::get<NativeLiveAssembly>(read);
+        if (!Detail::AssemblyLifetimeAccess::Matches(lifetime, live.item) ||
+            !MatchesDescriptorWitness(lifetime, live)) {
             result.status = Status::ObservationChanged;
             return result;
         }
 
         const auto expected = restored ? std::optional{batch.baseline} : DesiredSnapshot(batch);
-        result.status =
-            expected && SameObservation(*expected, std::get<NativeLiveAssembly>(read).snapshot)
-                ? Status::Verified
-                : Status::VerificationFailed;
+        result.status = expected && SameWriteObservation(*expected, live.snapshot, lifetime)
+                            ? Status::Verified
+                            : Status::VerificationFailed;
+        if (result.status == Status::Verified &&
+            Detail::AssemblyLifetimeAccess::Descriptors(lifetime)) {
+            for (const auto& change : batch.changes) {
+                result.verifiedSteps.push_back(
+                    {change.occurrence, static_cast<ComponentProperty>(change.desired.index())});
+            }
+        }
     } catch (...) {
         result.status = Status::UnexpectedException;
     }
@@ -1676,14 +1729,14 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
     return result;
 }
 
-ResourceBatchExecution::ResourceBatchExecution(ComponentBatch batch, LifecycleToken session)
+ComponentBatchExecution::ComponentBatchExecution(ComponentBatch batch, LifecycleToken session)
     : batch(std::move(batch)), session(std::move(session))
 {
 }
 
-ComponentWriteResult ResourceBatchExecution::Apply(const LifecycleToken& relevance)
+ComponentWriteResult ComponentBatchExecution::Apply(const LifecycleToken& relevance)
 {
-    if (started || !HasResourceChange(batch)) {
+    if (started || !ValidBatch(batch)) {
         return {Status::InvalidBatch, 0, 0, {}};
     }
 
@@ -1692,15 +1745,39 @@ ComponentWriteResult ResourceBatchExecution::Apply(const LifecycleToken& relevan
     }
 
     started = true;
-    auto result = ApplyComponentBatch(batch, relevance, &lifetime);
+    auto result = HasResourceChange(batch)
+                      ? ApplyComponentBatch(batch, relevance, &lifetime)
+                      : WriteBatch(batch, relevance, false, &lifetime, &lifetime, true);
+    if (!HasResourceChange(batch)) {
+        if (result.status == Status::Verified) {
+            result.status = Status::Pending;
+            result.phase = Phase::AwaitDescriptorVerification;
+        } else if (result.attempted != 0) {
+            result.phase = Phase::DescriptorFailure;
+        }
+    }
     phase = result.phase;
     return result;
 }
 
-ComponentWriteResult ResourceBatchExecution::Advance()
+ComponentWriteResult ComponentBatchExecution::Advance()
 {
     if (!started) {
         return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    if (!HasResourceChange(batch)) {
+        if (phase != Phase::AwaitDescriptorVerification &&
+            phase != Phase::AwaitRestoredAppearanceVerification) {
+            return {Status::InvalidBatch, 0, 0, {}};
+        }
+
+        auto result = VerifyComponentBatch(batch, Restoring(), session, &lifetime);
+        if (result.status == Status::Verified) {
+            phase = Restoring() ? Phase::Restored : Phase::Applied;
+        }
+        result.phase = phase;
+        return result;
     }
 
     auto result = AdvanceComponentBatch(batch, session, lifetime);
@@ -1711,13 +1788,32 @@ ComponentWriteResult ResourceBatchExecution::Advance()
     return result;
 }
 
-ComponentWriteResult ResourceBatchExecution::Restore()
+ComponentWriteResult ComponentBatchExecution::Restore()
 {
     if (!started) {
         return {Status::InvalidBatch, 0, 0, {}};
     }
 
+    if (!HasResourceChange(batch)) {
+        if (phase != Phase::Applied) {
+            return {Status::InvalidBatch, 0, 0, {}};
+        }
+
+        const auto check = Verify();
+        if (check.status != Status::Verified) {
+            return check;
+        }
+    }
+
     auto result = RestoreComponentBatch(batch, session, &lifetime);
+    if (!HasResourceChange(batch)) {
+        if (result.status == Status::Verified) {
+            result.status = Status::Pending;
+            result.phase = Phase::AwaitRestoredAppearanceVerification;
+        } else if (result.attempted != 0) {
+            result.phase = Phase::DescriptorFailure;
+        }
+    }
     if (result.phase != Phase::None) {
         phase = result.phase;
     }
@@ -1725,20 +1821,33 @@ ComponentWriteResult ResourceBatchExecution::Restore()
     return result;
 }
 
-bool ResourceBatchExecution::Restoring() const noexcept
+bool ComponentBatchExecution::Restoring() const noexcept
 {
     return phase == Phase::AwaitRestoreResource || phase == Phase::Restored ||
            phase == Phase::OriginalResourcesVerified ||
            phase == Phase::AwaitRestoredAppearanceVerification;
 }
 
-ComponentWriteResult ResourceBatchExecution::Verify() const
+ComponentWriteResult ComponentBatchExecution::Verify() const
 {
     if (!started) {
         return {Status::InvalidBatch, 0, 0, {}};
     }
 
-    return VerifyComponentBatch(batch, Restoring(), session, &lifetime);
+    if (!HasResourceChange(batch) && (phase == Phase::None || phase == Phase::DescriptorFailure)) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    auto result = VerifyComponentBatch(batch, Restoring(), session, &lifetime);
+    if (!HasResourceChange(batch)) {
+        result.phase = phase;
+        if (result.status == Status::Verified &&
+            (phase == Phase::AwaitDescriptorVerification ||
+             phase == Phase::AwaitRestoredAppearanceVerification)) {
+            result.status = Status::Pending;
+        }
+    }
+    return result;
 }
 
 } // namespace IronFixer

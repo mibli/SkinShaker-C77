@@ -75,8 +75,9 @@ class ResolutionCoordinator {
      * opt-in; only one explicit world batch may be outstanding. Automatic mode stores one
      * session-scoped installed-part choice and reconciles each relevant live delivery.
      * [Temporary] resourcePlan enables authored resource comparison and value-only planning,
-     * read-only unless the explicit applyCorrespondence experiment is requested. CBA only
-     * admits a valid resource-bearing partial projection on the current world assembly.
+     * read-only unless the explicit applyCorrespondence experiment is requested. CDA admits
+     * valid resource or descriptor projections on the current world assembly; a complete
+     * no-op never creates a mutation batch.
      */
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,

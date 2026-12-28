@@ -132,6 +132,7 @@ struct CorrespondencePlanInspection {
     ProjectionStatus projectionStatus = ProjectionStatus::Unavailable;
     bool complete = false;
     std::optional<ComponentBatch> admittedBatch{};
+    bool admittedNoOp = false;
 };
 
 struct CorrespondenceInspection;
@@ -144,9 +145,10 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
  * skinned class and observed source/target catalogue evidence. The result is a diagnostic
- * projection. ExperimentalPartialBatch additionally returns a value-only resource batch if
+ * projection. ExperimentalPartialBatch additionally returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
- * proposed properties are included, even when authored coverage is incomplete. Native
+ * proposed properties are included, even when authored coverage is incomplete. A complete
+ * zero-change projection is admitted as a no-op, not an empty batch. Native
  * preflight and renderer verification remain necessary; production admission is unchanged.
  */
 [[nodiscard]] CorrespondencePlanInspection
@@ -168,7 +170,8 @@ enum class ComponentWriteStatus : std::uint8_t {
 };
 
 /** Native-local phase of a resource-capable batch. None is used for synchronous batches.
- * Pending phases must be advanced explicitly; observed descriptor state is not a job fence.
+ * Retained descriptor batches also use verification phases. Pending phases must be advanced
+ * explicitly; observed descriptor state is not a job fence.
  */
 enum class ComponentBatchPhase : std::uint8_t {
     None,
@@ -244,15 +247,15 @@ RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                                         const LifecycleToken& token,
                                                         const AssemblyLifetime* lifetime = nullptr);
 
-/** Session-owned asynchronous resource batch. Keeps the immutable recipe and exact
- * native witnesses independently of a consumer command or target-demand token.
- * The consumer schedules observations; no polling, callbacks or engine work occurs here
+/** Session-owned component batch, with scheduled verification for descriptor-only writes. Keeps the
+ * immutable recipe and exact native witnesses independently of a consumer command or target-demand
+ * token. The consumer schedules observations; no polling, callbacks or engine work occurs here
  * except on explicit calls. Destroy on the verified engine context, or Abandon on exit.
  */
-class ResourceBatchExecution {
+class ComponentBatchExecution {
   public:
-    /** [VerifiedEngineContext] Own a prepared resource recipe and its session; no write. */
-    ResourceBatchExecution(ComponentBatch batch, LifecycleToken session);
+    /** [VerifiedEngineContext] Own a prepared component recipe and its session; no write. */
+    ComponentBatchExecution(ComponentBatch batch, LifecycleToken session);
 
     /** [VerifiedEngineContext] Admit the initial application once. Relevance can cancel
      * admission, but after a write the session owns continuation and restoration. */

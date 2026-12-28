@@ -208,7 +208,7 @@ class MeshResourceTrial {
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] bool Outstanding() const noexcept;
 
-    /** [Temporary, VerifiedEngineContext] Admit the explicitly planned authored resource
+    /** [Temporary, VerifiedEngineContext] Admit the explicitly planned authored component
      * projection without captured donors. Common native preflight checks the exact baseline.
      * Retain backing after any attempted submission, including uncertain outcomes. */
     [[nodiscard]] MeshTrialResult ApplyAuthored(ComponentBatch batch, const LifecycleToken& session,
