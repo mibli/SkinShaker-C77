@@ -183,6 +183,47 @@ struct CorrespondenceInspection {
     MeshResourcesRead resources;
 };
 
+/** [Temporary] Incident candidate counts for one endpoint. Tied includes this candidate;
+ * nearer/tied are meaningful only when the inspected pair has comparable bounds. */
+struct ResidualBoundsRank {
+    std::size_t options{};
+    std::size_t comparable{};
+    std::size_t nearer{};
+    std::size_t tied{};
+};
+
+struct ResidualCandidateEvidence {
+    std::size_t candidateIndex;
+    std::optional<double> distance;
+    std::optional<MeshBoundsShapeEvidence> shape;
+    ResidualBoundsRank currentOriginal;
+    ResidualBoundsRank desiredOriginal;
+    ResidualBoundsRank currentResidual;
+    ResidualBoundsRank desiredResidual;
+};
+
+/** [Temporary] A connected region of unresolved candidate edges, not a decomposition proposal. */
+struct ResidualRegionEvidence {
+    std::vector<std::size_t> current;
+    std::vector<std::size_t> desired;
+    std::vector<std::size_t> candidates;
+};
+
+struct ResidualGroupEvidence {
+    CrossNameStatus status;
+    std::vector<ResidualCandidateEvidence> candidates;
+    std::vector<ResidualRegionEvidence> regions;
+    std::vector<std::size_t> isolatedCurrent;
+    std::vector<std::size_t> isolatedDesired;
+};
+
+/** [Temporary, WorkerThread] Inspect CCR's remaining graph using its existing owned resource
+ * comparisons. Compare bounds only for equal local poses, and retain original as well as residual
+ * competitors to expose elimination-induced uniqueness. Regions reveal candidate cardinality,
+ * not equivalent geometry. No new resource reads, matches, scores or native admission. */
+[[nodiscard]] std::vector<ResidualGroupEvidence>
+InspectResidualCorrespondence(const CorrespondenceInspection& inspection);
+
 /** Owns both inputs for the reported comparison indices. Optional inspection is read-only. */
 struct ResolvedAppearanceReconciliation {
     std::shared_ptr<const ResolvedLiveAppearance> observation;

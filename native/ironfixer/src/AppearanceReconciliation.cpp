@@ -569,6 +569,118 @@ RefineCorrespondence(const ResolvedAppearanceReconciliation& resolved,
     return evidence;
 }
 
+std::vector<ResidualGroupEvidence>
+InspectResidualCorrespondence(const CorrespondenceInspection& inspection)
+{
+    std::vector<ResidualGroupEvidence> result;
+    if (inspection.crossName.size() != inspection.combined.size()) {
+        return result;
+    }
+
+    for (std::size_t target = 0; target < inspection.crossName.size(); ++target) {
+        const auto& combined = inspection.combined[target];
+        auto& group = result.emplace_back(ResidualGroupEvidence{combined.status,
+                                                                {},
+                                                                {},
+                                                                combined.currentWithoutResidual,
+                                                                combined.desiredWithoutResidual});
+        if (combined.status != CrossNameStatus::Enumerated) {
+            continue;
+        }
+
+        const auto& edges = inspection.crossName[target].candidates;
+        std::vector<const MeshResourceComparison*> comparisons(edges.size(), nullptr);
+        for (const auto& pair : inspection.pairs) {
+            if (pair.target == target && pair.candidate && *pair.candidate < edges.size() &&
+                pair.comparison && edges[*pair.candidate].sameLocalPose) {
+                comparisons[*pair.candidate] = &*pair.comparison;
+            }
+        }
+
+        std::vector<bool> residual(edges.size(), false);
+        for (auto index : combined.residualCandidates) {
+            if (index < edges.size()) {
+                residual[index] = true;
+            }
+        }
+
+        for (std::size_t index = 0; index < edges.size(); ++index) {
+            if (!residual[index]) {
+                continue;
+            }
+
+            const auto& edge = edges[index];
+            const auto* comparison = comparisons[index];
+            ResidualCandidateEvidence evidence{index,
+                                               comparison ? comparison->boundsDistanceSquared
+                                                          : std::nullopt,
+                                               comparison ? comparison->boundsShape : std::nullopt,
+                                               {},
+                                               {},
+                                               {},
+                                               {}};
+            const auto count = [&](ResidualBoundsRank& rank, std::size_t candidate) {
+                ++rank.options;
+                const auto* other = comparisons[candidate];
+                if (other && other->boundsDistanceSquared) {
+                    ++rank.comparable;
+                    if (evidence.distance) {
+                        rank.nearer += *other->boundsDistanceSquared < *evidence.distance;
+                        rank.tied += *other->boundsDistanceSquared == *evidence.distance;
+                    }
+                }
+            };
+            for (std::size_t other = 0; other < edges.size(); ++other) {
+                if (edge.currentIndex == edges[other].currentIndex) {
+                    count(evidence.currentOriginal, other);
+                    if (residual[other]) {
+                        count(evidence.currentResidual, other);
+                    }
+                }
+                if (edge.desiredIndex == edges[other].desiredIndex) {
+                    count(evidence.desiredOriginal, other);
+                    if (residual[other]) {
+                        count(evidence.desiredResidual, other);
+                    }
+                }
+            }
+            group.candidates.push_back(evidence);
+        }
+
+        std::vector<bool> visited(edges.size(), false);
+        for (std::size_t seed = 0; seed < edges.size(); ++seed) {
+            if (!residual[seed] || visited[seed]) {
+                continue;
+            }
+            auto& region = group.regions.emplace_back();
+            const auto add = [&](std::size_t index) {
+                visited[index] = true;
+                region.candidates.push_back(index);
+                const auto& edge = edges[index];
+                if (std::ranges::find(region.current, edge.currentIndex) == region.current.end()) {
+                    region.current.push_back(edge.currentIndex);
+                }
+                if (std::ranges::find(region.desired, edge.desiredIndex) == region.desired.end()) {
+                    region.desired.push_back(edge.desiredIndex);
+                }
+            };
+            add(seed);
+            for (std::size_t cursor = 0; cursor < region.candidates.size(); ++cursor) {
+                const auto& edge = edges[region.candidates[cursor]];
+                for (std::size_t other = 0; other < edges.size(); ++other) {
+                    if (residual[other] && !visited[other] &&
+                        (edge.currentIndex == edges[other].currentIndex ||
+                         edge.desiredIndex == edges[other].desiredIndex)) {
+                        add(other);
+                    }
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
 namespace {
 
 using Context = AppearanceReconciliationPipeline::Context;

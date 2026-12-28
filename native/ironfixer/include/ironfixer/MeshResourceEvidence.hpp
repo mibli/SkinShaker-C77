@@ -68,6 +68,14 @@ struct MeshNameOverlap {
     std::size_t shared;
 };
 
+/** [Temporary] Resource-local AABB evidence, not mesh topology or evaluated visibility. */
+struct MeshBoundsShapeEvidence {
+    double centerDistanceSquared;
+    double extentDistanceSquared;
+    // Absent if the union volume is zero (degenerate boxes).
+    std::optional<double> intersectionOverUnion;
+};
+
 struct MeshResourceComparison {
     MeshNameOverlap bones;
     MeshNameOverlap floatTracks;
@@ -84,6 +92,7 @@ struct MeshResourceComparison {
     std::optional<bool> sameBounds;
     // Squared Euclidean distance of the six resource-local bound coordinates.
     std::optional<double> boundsDistanceSquared;
+    std::optional<MeshBoundsShapeEvidence> boundsShape;
     // Equality of nonempty selected chunk material repetition patterns, independent of names.
     std::optional<bool> sameSelectedChunkPattern;
 };

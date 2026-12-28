@@ -511,6 +511,95 @@ std::size_t LogResourcePairs(spdlog::logger& sink, std::uint64_t request,
     return compared;
 }
 
+// [Temporary, WorkerThread] Diagnostic only. Indices refer to the existing ARR/RCE log.
+std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
+                                const CorrespondenceInspection& inspection)
+{
+    const auto groups = InspectResidualCorrespondence(inspection);
+    std::size_t regionCount = 0;
+    std::size_t candidateCount = 0;
+    std::size_t comparable = 0;
+    std::size_t original = 0;
+    std::size_t residual = 0;
+    std::size_t isolatedCurrent = 0;
+    std::size_t isolatedDesired = 0;
+    const auto rankText = [](const ResidualBoundsRank& rank) {
+        return fmt::format("{}/{}/{}/{}", rank.options, rank.comparable, rank.nearer, rank.tied);
+    };
+    const auto nearest = [](const ResidualBoundsRank& rank) {
+        return rank.options == rank.comparable && rank.nearer == 0 && rank.tied == 1;
+    };
+    const auto number = [](std::optional<double> value) {
+        return value ? fmt::format("{:.12g}", *value) : "n/a";
+    };
+    const auto indices = [](std::span<const std::size_t> values) {
+        std::string result;
+        for (auto value : values) {
+            if (!result.empty()) {
+                result += ",";
+            }
+            result += std::to_string(value);
+        }
+        return result;
+    };
+    for (std::size_t target = 0; target < groups.size(); ++target) {
+        const auto& group = groups[target];
+        regionCount += group.regions.size();
+        candidateCount += group.candidates.size();
+        isolatedCurrent += group.isolatedCurrent.size();
+        isolatedDesired += group.isolatedDesired.size();
+        sink.info(
+            "[Temporary] [RSE] group; request={}; target={}; status={}; "
+            "isolatedCurrent=[{}]; isolatedDesired=[{}]; rankFields=options/comparable/nearer/tied",
+            request, target, static_cast<unsigned>(group.status), indices(group.isolatedCurrent),
+            indices(group.isolatedDesired));
+        for (std::size_t i = 0; i < group.regions.size(); ++i) {
+            const auto& region = group.regions[i];
+            sink.info(
+                "[Temporary] [RSE] region; request={}; target={}; region={}; "
+                "currentCount={}; desiredCount={}; current=[{}]; desired=[{}]; candidates=[{}]",
+                request, target, i, region.current.size(), region.desired.size(),
+                indices(region.current), indices(region.desired), indices(region.candidates));
+        }
+        for (const auto& candidate : group.candidates) {
+            const auto& edge = inspection.crossName[target].candidates[candidate.candidateIndex];
+            const bool reciprocalOriginal = candidate.distance &&
+                                            nearest(candidate.currentOriginal) &&
+                                            nearest(candidate.desiredOriginal);
+            const bool reciprocalResidual = candidate.distance &&
+                                            nearest(candidate.currentResidual) &&
+                                            nearest(candidate.desiredResidual);
+            comparable += candidate.distance.has_value();
+            original += reciprocalOriginal;
+            residual += reciprocalResidual;
+            sink.info(
+                "[Temporary] [RSE] candidate; request={}; target={}; candidate={}; "
+                "current={}; desired={}; sameLocalPose={}; boundsDistanceSquared={}; "
+                "centerDistanceSquared={}; extentDistanceSquared={}; boundsIoU={}; "
+                "currentOriginal={}; desiredOriginal={}; currentResidual={}; desiredResidual={}; "
+                "reciprocalOriginal={}; reciprocalResidual={}; accepted=false",
+                request, target, candidate.candidateIndex, edge.currentIndex, edge.desiredIndex,
+                edge.sameLocalPose, number(candidate.distance),
+                number(candidate.shape ? std::optional{candidate.shape->centerDistanceSquared}
+                                       : std::nullopt),
+                number(candidate.shape ? std::optional{candidate.shape->extentDistanceSquared}
+                                       : std::nullopt),
+                number(candidate.shape ? candidate.shape->intersectionOverUnion : std::nullopt),
+                rankText(candidate.currentOriginal), rankText(candidate.desiredOriginal),
+                rankText(candidate.currentResidual), rankText(candidate.desiredResidual),
+                reciprocalOriginal, reciprocalResidual);
+        }
+    }
+    const auto summary = fmt::format(
+        "[RSE] Residual evidence: groups={}; regions={}; candidates={}; comparable={}; "
+        "reciprocal original={}; reciprocal residual={}; isolated current/desired={}/{}; "
+        "accepted=0. No write; see log.",
+        groups.size(), regionCount, candidateCount, comparable, original, residual, isolatedCurrent,
+        isolatedDesired);
+    sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
+    return summary;
+}
+
 std::string InspectionNames(std::span<const RED4ext::CName> names)
 {
     std::string result;
@@ -1831,6 +1920,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << combinedDesired
                                 << "; proposal/link conflicts=" << combinedConflicts << "/"
                                 << combinedLinkConflicts << "; accepted=0. No write; see log.";
+                        display << '\n' << LogResidualEvidence(*sink, id, inspection);
                         auto projected = InspectCorrespondencePlan(
                             *result, inspection,
                             applyCorrespondence

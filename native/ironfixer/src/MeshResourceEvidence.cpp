@@ -282,6 +282,34 @@ MeshResourceComparison CompareMeshResources(const MeshResourceSnapshot& current,
         }
 
         result.boundsDistanceSquared = distance;
+
+        MeshBoundsShapeEvidence shape{};
+        double leftVolume = 1.0;
+        double rightVolume = 1.0;
+        double intersection = 1.0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const double leftMin = (*current.bounds)[axis];
+            const double leftMax = (*current.bounds)[axis + 3];
+            const double rightMin = (*desired.bounds)[axis];
+            const double rightMax = (*desired.bounds)[axis + 3];
+            const double leftExtent = leftMax - leftMin;
+            const double rightExtent = rightMax - rightMin;
+            const double centerDelta = (leftMin + leftMax - rightMin - rightMax) / 2.0;
+            const double extentDelta = leftExtent - rightExtent;
+            shape.centerDistanceSquared += centerDelta * centerDelta;
+            shape.extentDistanceSquared += extentDelta * extentDelta;
+            leftVolume *= leftExtent;
+            rightVolume *= rightExtent;
+            intersection *=
+                std::max(0.0, std::min(leftMax, rightMax) - std::max(leftMin, rightMin));
+        }
+
+        const double unionVolume = leftVolume + rightVolume - intersection;
+        if (unionVolume > 0.0) {
+            shape.intersectionOverUnion = intersection / unionVolume;
+        }
+
+        result.boundsShape = shape;
     }
 
     return result;
