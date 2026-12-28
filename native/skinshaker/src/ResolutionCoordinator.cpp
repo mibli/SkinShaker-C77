@@ -340,6 +340,10 @@ const char* StructuralReasonText(StructuralReason reason)
         return "child-of-hypothesis";
     case StructuralReason::BothLinks:
         return "both-links";
+    case StructuralReason::BoneOverlapAndBounds:
+        return "bone-overlap-and-bounds";
+    case StructuralReason::BoundsTieChunkPattern:
+        return "bounds-tie-chunk-pattern";
     }
 
     return "unknown";
@@ -349,20 +353,20 @@ const char* StructuralReasonText(StructuralReason reason)
 void LogStructuralRefinement(spdlog::logger& sink, std::uint64_t request,
                              const ResolvedAppearanceReconciliation& resolved,
                              std::span<const CrossNameGroupEvidence> crossName,
-                             std::span<const StructuralGroupEvidence> structural)
+                             std::span<const StructuralGroupEvidence> structural, const char* stage)
 {
     const auto& current = resolved.observation->assembly.components;
     for (std::size_t index = 0; index < structural.size(); ++index) {
         const auto& group = structural[index];
-        sink.info("[Temporary] [SCR] group; request={}; target={}; status={}; supported={}; "
+        sink.info("[Temporary] [{}] group; request={}; target={}; status={}; supported={}; "
                   "residual={}; unresolvedCurrent={}; unresolvedDesired={}; "
                   "proposalConflicts={}; linkConflicts={}; currentWithoutResidual={}; "
                   "desiredWithoutResidual={}; accepted=0",
-                  request, index, static_cast<unsigned>(group.status), group.hypotheses.size(),
-                  group.residualCandidates.size(), group.unresolvedCurrent.size(),
-                  group.unresolvedDesired.size(), group.competingProposals.size(),
-                  group.inconsistentLinks.size(), group.currentWithoutResidual.size(),
-                  group.desiredWithoutResidual.size());
+                  stage, request, index, static_cast<unsigned>(group.status),
+                  group.hypotheses.size(), group.residualCandidates.size(),
+                  group.unresolvedCurrent.size(), group.unresolvedDesired.size(),
+                  group.competingProposals.size(), group.inconsistentLinks.size(),
+                  group.currentWithoutResidual.size(), group.desiredWithoutResidual.size());
         if (group.status != CrossNameStatus::Enumerated) {
             continue;
         }
@@ -371,19 +375,27 @@ void LogStructuralRefinement(spdlog::logger& sink, std::uint64_t request,
         const auto& desired = *resolved.targets[index].components;
         for (const auto& hypothesis : group.hypotheses) {
             const auto& edge = candidates[hypothesis.candidateIndex];
-            sink.info("[Temporary] [SCR] hypothesis; request={}; candidate={}; current={}; "
+            sink.info("[Temporary] [{}] hypothesis; request={}; candidate={}; current={}; "
                       "desired={}; currentName={}; desiredName={}; reason={}; round={}; "
                       "witnesses={}; accepted=false",
-                      request, hypothesis.candidateIndex, edge.currentIndex, edge.desiredIndex,
-                      DisplayName(current[edge.currentIndex].descriptor.name),
+                      stage, request, hypothesis.candidateIndex, edge.currentIndex,
+                      edge.desiredIndex, DisplayName(current[edge.currentIndex].descriptor.name),
                       DisplayName(desired[edge.desiredIndex].name),
                       StructuralReasonText(hypothesis.reason), hypothesis.round,
                       hypothesis.witnesses.size());
+            for (auto competitor : hypothesis.resourceCompetitors) {
+                const auto& rival = candidates[competitor];
+                sink.info("[Temporary] [{}] resource competitor; request={}; candidate={}; "
+                          "alternative={}; current={}; desired={}",
+                          stage, request, hypothesis.candidateIndex, competitor, rival.currentIndex,
+                          rival.desiredIndex);
+            }
+
             for (auto witness : hypothesis.witnesses) {
                 const auto& source = candidates[witness];
-                sink.info("[Temporary] [SCR] witness; request={}; candidate={}; "
+                sink.info("[Temporary] [{}] witness; request={}; candidate={}; "
                           "sourceCandidate={}; sourceCurrent={}; sourceDesired={}",
-                          request, hypothesis.candidateIndex, witness, source.currentIndex,
+                          stage, request, hypothesis.candidateIndex, witness, source.currentIndex,
                           source.desiredIndex);
             }
         }
@@ -399,32 +411,32 @@ void LogStructuralRefinement(spdlog::logger& sink, std::uint64_t request,
                     return candidates[other].desiredIndex == edge.desiredIndex;
                 });
             sink.info(
-                "[Temporary] [SCR] residual; request={}; candidate={}; current={}; desired={}; "
+                "[Temporary] [{}] residual; request={}; candidate={}; current={}; desired={}; "
                 "currentOptions={}; desiredOptions={}",
-                request, candidateIndex, edge.currentIndex, edge.desiredIndex, currentOptions,
-                desiredOptions);
+                stage, request, candidateIndex, edge.currentIndex, edge.desiredIndex,
+                currentOptions, desiredOptions);
         }
 
         for (auto candidateIndex : group.competingProposals) {
-            sink.info("[Temporary] [SCR] proposal conflict; request={}; candidate={}", request,
-                      candidateIndex);
+            sink.info("[Temporary] [{}] proposal conflict; request={}; candidate={}", stage,
+                      request, candidateIndex);
         }
 
         for (auto candidateIndex : group.inconsistentLinks) {
-            sink.info("[Temporary] [SCR] inconsistent parent link; request={}; candidate={}",
+            sink.info("[Temporary] [{}] inconsistent parent link; request={}; candidate={}", stage,
                       request, candidateIndex);
         }
 
         for (auto ordinal : group.currentWithoutResidual) {
-            sink.info("[Temporary] [SCR] no remaining candidate; request={}; side=current; "
+            sink.info("[Temporary] [{}] no remaining candidate; request={}; side=current; "
                       "occurrence={}; name={}",
-                      request, ordinal, DisplayName(current[ordinal].descriptor.name));
+                      stage, request, ordinal, DisplayName(current[ordinal].descriptor.name));
         }
 
         for (auto ordinal : group.desiredWithoutResidual) {
-            sink.info("[Temporary] [SCR] no remaining candidate; request={}; side=desired; "
+            sink.info("[Temporary] [{}] no remaining candidate; request={}; side=desired; "
                       "occurrence={}; name={}",
-                      request, ordinal, DisplayName(desired[ordinal].name));
+                      stage, request, ordinal, DisplayName(desired[ordinal].name));
         }
     }
 }
@@ -473,23 +485,27 @@ std::size_t LogResourcePairs(spdlog::logger& sink, std::uint64_t request,
 
         ++compared;
         const auto& evidence = *pair.comparison;
-        sink.info("[Temporary] [RCE] pair; request={}; target={}; candidate={}; kind={}; "
-                  "current={}; desired={}; currentPath={}; desiredPath={}; bones={}; "
-                  "floatTracks={}; materials={}; appearances={}; sameOrderedBones={}; "
-                  "sameOrderedFloatTracks={}; sameRigMatrixCount={}; sameMaterialEntries={}; "
-                  "currentAppearanceOnDesired={}; desiredAppearanceOnCurrent={}; "
-                  "selectedChunkMaterials={}; sameOrderedSelectedChunkMaterials={}; sameBounds={}",
-                  request, pair.target, candidate, ResourcePairKindText(pair.kind), pair.current,
-                  pair.desired, pair.currentPath.hash, pair.desiredPath.hash,
-                  OverlapText(evidence.bones), OverlapText(evidence.floatTracks),
-                  OverlapText(evidence.materials), OverlapText(evidence.appearances),
-                  evidence.sameOrderedBones, evidence.sameOrderedFloatTracks,
-                  evidence.sameRigMatrixCount, evidence.sameMaterialEntries,
-                  evidence.currentAppearanceOnDesired, evidence.desiredAppearanceOnCurrent,
-                  evidence.selectedChunkMaterials ? OverlapText(*evidence.selectedChunkMaterials)
-                                                  : "n/a",
-                  OptionalBoolText(evidence.sameOrderedSelectedChunkMaterials),
-                  OptionalBoolText(evidence.sameBounds));
+        sink.info(
+            "[Temporary] [RCE] pair; request={}; target={}; candidate={}; kind={}; "
+            "current={}; desired={}; currentPath={}; desiredPath={}; bones={}; "
+            "floatTracks={}; materials={}; appearances={}; sameOrderedBones={}; "
+            "sameOrderedFloatTracks={}; sameRigMatrixCount={}; sameMaterialEntries={}; "
+            "currentAppearanceOnDesired={}; desiredAppearanceOnCurrent={}; "
+            "selectedChunkMaterials={}; sameOrderedSelectedChunkMaterials={}; sameBounds={}; "
+            "boundsDistanceSquared={}; sameSelectedChunkPattern={}",
+            request, pair.target, candidate, ResourcePairKindText(pair.kind), pair.current,
+            pair.desired, pair.currentPath.hash, pair.desiredPath.hash, OverlapText(evidence.bones),
+            OverlapText(evidence.floatTracks), OverlapText(evidence.materials),
+            OverlapText(evidence.appearances), evidence.sameOrderedBones,
+            evidence.sameOrderedFloatTracks, evidence.sameRigMatrixCount,
+            evidence.sameMaterialEntries, evidence.currentAppearanceOnDesired,
+            evidence.desiredAppearanceOnCurrent,
+            evidence.selectedChunkMaterials ? OverlapText(*evidence.selectedChunkMaterials) : "n/a",
+            OptionalBoolText(evidence.sameOrderedSelectedChunkMaterials),
+            OptionalBoolText(evidence.sameBounds),
+            evidence.boundsDistanceSquared ? fmt::format("{:.12g}", *evidence.boundsDistanceSquared)
+                                           : "n/a",
+            OptionalBoolText(evidence.sameSelectedChunkPattern));
     }
 
     return compared;
@@ -1754,6 +1770,58 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                         ? static_cast<int>(*inspection.requestError)
                                         : -1)
                                 << "; accepted=0. No write; see log.";
+                        std::size_t combinedSupported = 0;
+                        std::size_t boneAndBounds = 0;
+                        std::size_t chunkTies = 0;
+                        std::size_t combinedResidual = 0;
+                        std::size_t combinedCurrent = 0;
+                        std::size_t combinedDesired = 0;
+                        std::size_t combinedConflicts = 0;
+                        std::size_t combinedLinkConflicts = 0;
+                        std::size_t retainedBaseline = 0;
+                        for (std::size_t index = 0; index < inspection.combined.size(); ++index) {
+                            const auto& group = inspection.combined[index];
+                            combinedSupported += group.hypotheses.size();
+                            combinedResidual += group.residualCandidates.size();
+                            combinedCurrent += group.unresolvedCurrent.size();
+                            combinedDesired += group.unresolvedDesired.size();
+                            combinedConflicts += group.competingProposals.size();
+                            combinedLinkConflicts += group.inconsistentLinks.size();
+                            for (const auto& hypothesis : group.hypotheses) {
+                                if (hypothesis.reason == StructuralReason::BoneOverlapAndBounds) {
+                                    ++boneAndBounds;
+                                } else if (hypothesis.reason ==
+                                           StructuralReason::BoundsTieChunkPattern) {
+                                    ++chunkTies;
+                                }
+
+                                if (std::ranges::find(inspection.structural[index].hypotheses,
+                                                      hypothesis.candidateIndex,
+                                                      &StructuralHypothesis::candidateIndex) !=
+                                    inspection.structural[index].hypotheses.end()) {
+                                    ++retainedBaseline;
+                                }
+                            }
+                        }
+
+                        sink->info(
+                            "[Temporary] [CCR] worker refinement; request={}; supported={}; "
+                            "baseline={}; retainedBaseline={}; boneAndBounds={}; chunkTies={}; "
+                            "residual={}; unresolvedCurrent={}; unresolvedDesired={}; "
+                            "proposalConflicts={}; linkConflicts={}; accepted=0; attempted=0; "
+                            "workerThread={}",
+                            id, combinedSupported, resourceAnchors + singletons + propagated,
+                            retainedBaseline, boneAndBounds, chunkTies, combinedResidual,
+                            combinedCurrent, combinedDesired, combinedConflicts,
+                            combinedLinkConflicts, GetCurrentThreadId());
+                        display << "\n[CCR] Supported hypotheses=" << combinedSupported
+                                << "; retained baseline=" << retainedBaseline
+                                << "; bone+bounds=" << boneAndBounds << "; chunk ties=" << chunkTies
+                                << "; residual=" << combinedResidual
+                                << "; unresolved current/desired=" << combinedCurrent << "/"
+                                << combinedDesired
+                                << "; proposal/link conflicts=" << combinedConflicts << "/"
+                                << combinedLinkConflicts << "; accepted=0. No write; see log.";
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,
                                    text = display.str(), evidence = std::move(*diagnostic)](
                                       NativeAccess access) noexcept {
@@ -1774,7 +1842,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     LogAuthoredComparison(*sink, id, *result);
                                     LogCrossNameComparison(*sink, id, *result, evidence.crossName);
                                     LogStructuralRefinement(*sink, id, *result, evidence.crossName,
-                                                            evidence.structural);
+                                                            evidence.structural, "SCR");
+                                    LogStructuralRefinement(*sink, id, *result, evidence.crossName,
+                                                            evidence.combined, "CCR");
                                     LogResourceSnapshots(*sink, id, evidence.resources);
                                     reply->Publish(text);
                                 } catch (...) {

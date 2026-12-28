@@ -263,8 +263,85 @@ CandidateParentLinks(const ResolvedAppearanceReconciliation& resolved, std::size
     return links;
 }
 
+// Assess each candidate against the entire original incident graph, never just edges
+// left after consuming stronger hypotheses. Missing metadata cannot create a winner.
+std::optional<StructuralHypothesis>
+ResourceHypothesis(std::span<const CrossNameCandidate> candidates, std::size_t index,
+                   const std::vector<const MeshResourceComparison*>& comparisons, std::size_t round)
+{
+    const auto& edge = candidates[index];
+    const auto* evidence = comparisons[index];
+    if (!edge.sameLocalPose || !evidence || !evidence->boundsDistanceSquared ||
+        evidence->bones.shared == 0) {
+        return std::nullopt;
+    }
+
+    const double distance = *evidence->boundsDistanceSquared;
+    bool strongerBonesAndBounds = true;
+    bool uniqueChunkPattern = evidence->sameSelectedChunkPattern == true;
+    bool currentTie = false;
+    bool desiredTie = false;
+    std::vector<std::size_t> competitors;
+
+    for (std::size_t other = 0; other < candidates.size(); ++other) {
+        if (other == index) {
+            continue;
+        }
+
+        const auto& alternative = candidates[other];
+        const bool sameCurrent = alternative.currentIndex == edge.currentIndex;
+        const bool sameDesired = alternative.desiredIndex == edge.desiredIndex;
+        if (!sameCurrent && !sameDesired) {
+            continue;
+        }
+
+        const auto* rival = comparisons[other];
+        if (!alternative.sameLocalPose || !rival || !rival->boundsDistanceSquared) {
+            return std::nullopt;
+        }
+
+        competitors.push_back(other);
+        const double rivalDistance = *rival->boundsDistanceSquared;
+        if (distance >= rivalDistance || evidence->bones.shared <= rival->bones.shared) {
+            strongerBonesAndBounds = false;
+        }
+
+        if (distance > rivalDistance) {
+            uniqueChunkPattern = false;
+        } else if (distance == rivalDistance) {
+            currentTie |= sameCurrent;
+            desiredTie |= sameDesired;
+            // Do not pick a chunk pattern against a tied competitor with different skeletal
+            // evidence or unknown chunk metadata. A false value is an observed mismatch.
+            if (rival->bones.shared != evidence->bones.shared ||
+                rival->bones.current != evidence->bones.current ||
+                rival->bones.desired != evidence->bones.desired ||
+                rival->sameSelectedChunkPattern != false) {
+                uniqueChunkPattern = false;
+            }
+        }
+    }
+
+    if (competitors.empty()) {
+        return std::nullopt;
+    }
+
+    if (strongerBonesAndBounds) {
+        return StructuralHypothesis{
+            index, StructuralReason::BoneOverlapAndBounds, round, {}, std::move(competitors)};
+    }
+
+    if (uniqueChunkPattern && currentTie && desiredTie) {
+        return StructuralHypothesis{
+            index, StructuralReason::BoundsTieChunkPattern, round, {}, std::move(competitors)};
+    }
+
+    return std::nullopt;
+}
+
 StructuralGroupEvidence RefineGroup(const ResolvedAppearanceReconciliation& resolved,
-                                    std::size_t groupIndex, const CrossNameGroupEvidence& crossName)
+                                    std::size_t groupIndex, const CrossNameGroupEvidence& crossName,
+                                    std::span<const ResourcePairEvidence> resources)
 {
     StructuralGroupEvidence result{crossName.status, {}, {}, {}, {}, {}, {}, {}, {}};
     if (crossName.status != CrossNameStatus::Enumerated) {
@@ -340,44 +417,79 @@ StructuralGroupEvidence RefineGroup(const ResolvedAppearanceReconciliation& reso
 
     // Each productive propagation round consumes at least one new edge. No promotion
     // solely because consuming other edges has made this edge a residual singleton.
-    for (std::size_t round = 2; round < candidates.size() + 2; ++round) {
-        proposals.clear();
+    std::size_t round = 2;
+    const auto propagate = [&] {
+        for (; round < candidates.size() + 2; ++round) {
+            std::vector<StructuralHypothesis> linkProposals;
+            for (std::size_t index = 0; index < candidates.size(); ++index) {
+                if (!available(candidates[index])) {
+                    continue;
+                }
+
+                std::vector<std::size_t> witnesses;
+                const bool childOfHypothesis = links[index] && supported[*links[index]];
+                if (childOfHypothesis) {
+                    witnesses.push_back(*links[index]);
+                }
+
+                bool parentOfHypothesis = false;
+                for (const auto& hypothesis : result.hypotheses) {
+                    if (links[hypothesis.candidateIndex] == index) {
+                        parentOfHypothesis = true;
+                        witnesses.push_back(hypothesis.candidateIndex);
+                    }
+                }
+
+                if (parentOfHypothesis || childOfHypothesis) {
+                    const auto reason = parentOfHypothesis && childOfHypothesis
+                                            ? StructuralReason::BothLinks
+                                        : parentOfHypothesis ? StructuralReason::ParentOfHypothesis
+                                                             : StructuralReason::ChildOfHypothesis;
+                    linkProposals.push_back({index, reason, round, std::move(witnesses)});
+                }
+            }
+
+            if (linkProposals.empty()) {
+                break;
+            }
+
+            const auto previousCount = result.hypotheses.size();
+            admit(std::move(linkProposals));
+            if (result.hypotheses.size() == previousCount) {
+                break;
+            }
+        }
+    };
+
+    propagate();
+
+    if (!resources.empty()) {
+        std::vector<const MeshResourceComparison*> comparisons(candidates.size(), nullptr);
+        for (const auto& pair : resources) {
+            if (pair.target == groupIndex && pair.candidate &&
+                *pair.candidate < candidates.size() && pair.comparison) {
+                comparisons[*pair.candidate] = &*pair.comparison;
+            }
+        }
+
+        std::vector<StructuralHypothesis> resourceProposals;
         for (std::size_t index = 0; index < candidates.size(); ++index) {
             if (!available(candidates[index])) {
                 continue;
             }
 
-            std::vector<std::size_t> witnesses;
-            const bool childOfHypothesis = links[index] && supported[*links[index]];
-            if (childOfHypothesis) {
-                witnesses.push_back(*links[index]);
-            }
-
-            bool parentOfHypothesis = false;
-            for (const auto& hypothesis : result.hypotheses) {
-                if (links[hypothesis.candidateIndex] == index) {
-                    parentOfHypothesis = true;
-                    witnesses.push_back(hypothesis.candidateIndex);
-                }
-            }
-
-            if (parentOfHypothesis || childOfHypothesis) {
-                const auto reason = parentOfHypothesis && childOfHypothesis
-                                        ? StructuralReason::BothLinks
-                                    : parentOfHypothesis ? StructuralReason::ParentOfHypothesis
-                                                         : StructuralReason::ChildOfHypothesis;
-                proposals.push_back({index, reason, round, std::move(witnesses)});
+            if (auto resource = ResourceHypothesis(candidates, index, comparisons, round)) {
+                resourceProposals.push_back(std::move(*resource));
             }
         }
 
-        if (proposals.empty()) {
-            break;
-        }
-
-        const auto previousCount = result.hypotheses.size();
-        admit(std::move(proposals));
-        if (result.hypotheses.size() == previousCount) {
-            break;
+        if (!resourceProposals.empty()) {
+            const auto previousCount = result.hypotheses.size();
+            admit(std::move(resourceProposals));
+            ++round;
+            if (result.hypotheses.size() != previousCount) {
+                propagate();
+            }
         }
     }
 
@@ -439,8 +551,9 @@ InspectCrossNameCandidates(const ResolvedAppearanceReconciliation& resolved)
 }
 
 std::vector<StructuralGroupEvidence>
-RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
-                               std::span<const CrossNameGroupEvidence> crossName)
+RefineCorrespondence(const ResolvedAppearanceReconciliation& resolved,
+                     std::span<const CrossNameGroupEvidence> crossName,
+                     std::span<const ResourcePairEvidence> resources)
 {
     std::vector<StructuralGroupEvidence> evidence;
     if (crossName.size() != resolved.targets.size() ||
@@ -450,7 +563,7 @@ RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
 
     evidence.reserve(crossName.size());
     for (std::size_t index = 0; index < crossName.size(); ++index) {
-        evidence.push_back(RefineGroup(resolved, index, crossName[index]));
+        evidence.push_back(RefineGroup(resolved, index, crossName[index], resources));
     }
 
     return evidence;
@@ -533,7 +646,9 @@ PrepareResourceInspection(ResolvedAppearanceReconciliation& resolved)
 {
     auto& inspection = resolved.inspection.emplace();
     inspection.crossName = InspectCrossNameCandidates(resolved);
-    inspection.structural = RefineStructuralCorrespondence(resolved, inspection.crossName);
+    inspection.structural = RefineCorrespondence(resolved, inspection.crossName);
+    // If resource inspection cannot complete, retain the established structural baseline.
+    inspection.combined = inspection.structural;
     std::vector<RED4ext::ResourcePath> paths;
     const auto& observed = resolved.observation->assembly.components;
     const auto addPair = [&](std::size_t target, std::optional<std::size_t> candidate,
@@ -610,6 +725,7 @@ void CompareResourceInspection(ResolvedAppearanceReconciliation& resolved)
             }
         }
     }
+    inspection.combined = RefineCorrespondence(resolved, inspection.crossName, inspection.pairs);
 }
 
 Step InspectResources(Context& context, const NativeFlightRegistry::RequestFactory& factory,

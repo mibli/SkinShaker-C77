@@ -116,7 +116,9 @@ enum class StructuralReason : std::uint8_t {
     ReciprocalSingleton,
     ParentOfHypothesis,
     ChildOfHypothesis,
-    BothLinks
+    BothLinks,
+    BoneOverlapAndBounds,
+    BoundsTieChunkPattern
 };
 
 struct StructuralHypothesis {
@@ -124,6 +126,7 @@ struct StructuralHypothesis {
     StructuralReason reason;
     std::size_t round;
     std::vector<std::size_t> witnesses;
+    std::vector<std::size_t> resourceCompetitors{};
 };
 
 struct StructuralGroupEvidence {
@@ -137,16 +140,6 @@ struct StructuralGroupEvidence {
     std::vector<std::size_t> currentWithoutResidual;
     std::vector<std::size_t> desiredWithoutResidual;
 };
-
-/** [Temporary, WorkerThread] Refine the unchanged CCC graph from the same resolved input.
- * Prefer mutually unique same-resource/paired-parent evidence, then original reciprocal
- * singleton edges, then simultaneous unique proposals supported by named parent/child links.
- * Conflicting proposals remain unresolved; lower tiers cannot consume their endpoints.
- * No numeric scoring, no singleton promotion by elimination alone, no mutation or new loads.
- * All candidate and witness indices refer to the original CCC group. */
-[[nodiscard]] std::vector<StructuralGroupEvidence>
-RefineStructuralCorrespondence(const ResolvedAppearanceReconciliation& resolved,
-                               std::span<const CrossNameGroupEvidence> crossName);
 
 /** [Temporary] Classification preserves the CCC/SCR provenance, not admission. */
 enum class ResourcePairKind : std::uint8_t { Supported, Residual, Eliminated, ExactName };
@@ -162,10 +155,27 @@ struct ResourcePairEvidence {
     std::optional<MeshResourceComparison> comparison;
 };
 
+/** [Temporary, WorkerThread] Run the same structural refinement with the supplied resource
+ * comparisons (empty span runs only the original structural tiers). First admit mutually
+ * unique same-resource/paired-parent anchors, original reciprocal singletons, and propagated
+ * parent/child links. Then propose only reciprocally corroborated
+ * edges against original competitors (including consumed endpoints). Require complete incident
+ * bounds in equal local poses, nonempty bone overlap, and either strictly stronger overlap AND
+ * nearer bounds, or a genuine nearest-bounds tie on both ends with equal overlap evidence and
+ * a unique matching nonempty selected chunk repetition pattern. No weights, name rules,
+ * tolerances, elimination-only promotion, native reads, or application admission.
+ * Re-propagate structural links from new hypotheses. Unavailable evidence remains unresolved.
+ */
+[[nodiscard]] std::vector<StructuralGroupEvidence>
+RefineCorrespondence(const ResolvedAppearanceReconciliation& resolved,
+                     std::span<const CrossNameGroupEvidence> crossName,
+                     std::span<const ResourcePairEvidence> resources = {});
+
 /** [Temporary] One operation-local evidence graph and deduplicated resource snapshot set. */
 struct CorrespondenceInspection {
     std::vector<CrossNameGroupEvidence> crossName;
     std::vector<StructuralGroupEvidence> structural;
+    std::vector<StructuralGroupEvidence> combined;
     std::vector<ResourcePairEvidence> pairs;
     std::size_t distinctPaths{};
     bool resourceLimitExceeded{};

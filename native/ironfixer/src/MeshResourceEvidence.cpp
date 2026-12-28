@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace IronFixer {
 namespace {
@@ -177,6 +178,29 @@ const MeshAppearanceInspection* FindUniqueAppearance(const MeshResourceSnapshot&
     return found;
 }
 
+// Canonicalize first material occurrences: A,A,B and X,X,Y have the same pattern.
+// No lexical material roles or names are inferred, and empty/unnamed lists are unknown.
+std::optional<std::vector<std::size_t>> ChunkPattern(std::span<const RED4ext::CName> materials)
+{
+    if (materials.empty()) {
+        return std::nullopt;
+    }
+
+    std::unordered_map<std::uint64_t, std::size_t> labels;
+    std::vector<std::size_t> pattern;
+    pattern.reserve(materials.size());
+    for (auto material : materials) {
+        if (material.IsNone()) {
+            return std::nullopt;
+        }
+
+        const auto label = labels.try_emplace(material.hash, labels.size()).first->second;
+        pattern.push_back(label);
+    }
+
+    return pattern;
+}
+
 } // namespace
 
 MeshResourcesRequest MakeMeshResourcesRequest(const NativeFlightRegistry::RequestFactory& factory,
@@ -241,10 +265,23 @@ MeshResourceComparison CompareMeshResources(const MeshResourceSnapshot& current,
         result.selectedChunkMaterials =
             Overlap(UniqueNames(left->chunkMaterials), UniqueNames(right->chunkMaterials));
         result.sameOrderedSelectedChunkMaterials = left->chunkMaterials == right->chunkMaterials;
+        const auto currentPattern = ChunkPattern(left->chunkMaterials);
+        const auto desiredPattern = ChunkPattern(right->chunkMaterials);
+        if (currentPattern && desiredPattern) {
+            result.sameSelectedChunkPattern = *currentPattern == *desiredPattern;
+        }
     }
 
     if (current.bounds && desired.bounds) {
         result.sameBounds = *current.bounds == *desired.bounds;
+        double distance = 0.0;
+        for (std::size_t index = 0; index < current.bounds->size(); ++index) {
+            const double delta = static_cast<double>((*current.bounds)[index]) -
+                                 static_cast<double>((*desired.bounds)[index]);
+            distance += delta * delta;
+        }
+
+        result.boundsDistanceSquared = distance;
     }
 
     return result;

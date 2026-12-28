@@ -82,6 +82,10 @@ struct MeshResourceComparison {
     std::optional<MeshNameOverlap> selectedChunkMaterials;
     std::optional<bool> sameOrderedSelectedChunkMaterials;
     std::optional<bool> sameBounds;
+    // Squared Euclidean distance of the six resource-local bound coordinates.
+    std::optional<double> boundsDistanceSquared;
+    // Equality of nonempty selected chunk material repetition patterns, independent of names.
+    std::optional<bool> sameSelectedChunkPattern;
 };
 
 /** [Temporary, WorkerThread] Compare complete snapshots and the explicitly selected appearance
