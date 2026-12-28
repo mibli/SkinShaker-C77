@@ -139,7 +139,7 @@
   owns top-level diagnostic logging based on these outcomes.
 
 - **Module-Filtered & Settings-Driven:** Diagnostic categories (e.g., `ironfixer`, `assembly`,
-  `refresh`, `recomposer`, `ui`) are toggled dynamically at runtime via `SkinShaker`'s Mod Settings
+  `refresh`, `recomposition`, `ui`) are toggled dynamically at runtime via `SkinShaker`'s Mod Settings
   integration or CET-exposed switches.
 
 - **Internal `IronFixer` Logging:** Where `IronFixer` requires internal step-by-step trace logs,
@@ -175,6 +175,51 @@
 - **Header-First Design:** Define and review `.hpp` interfaces and data ownership before
   implementing `.cpp` files. Annotate thread expectations (`[MainThread]`, `[WorkerThread]`,
   `[ThreadSafe]`) on boundary methods.
+
+
+## Design Philosophy & Naming
+
+- **Avoid `-er` / Junk-Drawer Names (Illustrative, Not Exhaustive):** Avoid agentive `-er`
+  or catch-all suffixes on classes, structs, and modules (such as `*Manager`, `*Handler`,
+  `*Processor`, `*Parser`, `*Helper`, `*Util`, `*Factory`, `*Builder`, or `*Service`).
+  If something is an action, make it a plain function rather than a wrapper object
+  (e.g., `parse_pack(data)` instead of `PackParser.new():parse(data)`).
+
+- **Name Things After Domain Data, Not Roles:** Modules and data structures should represent
+  concrete domain entities (`Resource`, `WeaponAppearance`, `PartAppearance`,
+  `wolvenkit.Resource`), operated on by pure or explicit functions.
+
+- **Action & Object Semantics in Function Names:** Name free functions after the operation they
+  perform in their module context (`apply_mask_to_mesh()`, `check_masks_compatible()`). Only
+  attach methods directly to a type when the operation expresses intrinsic object semantics
+  (`Appearance.compare(const Appearance &other)`).
+
+- **Rule of Three (Generalizations vs. Shared Contracts):** Do not introduce new speculative
+  abstractions, wrapper layers, or generic frameworks until there are at least 3 concrete,
+  duplicated use cases. Extracting a shared module for 2 consumers is permitted when it owns
+  a single existing schema, format, or CLI contract rather than inventing a new abstraction.
+
+
+## Module Structure, Namespaces & Layering
+
+- **Directory-Driven Context & Layering:** Use directory hierarchies to enforce strict layering
+  and limit symbol visibility. Dependencies must flow strictly one way, never circularly.
+
+- **Short Names via Context:** Keep type and function names short and clean by relying on their
+  folder/namespace path for context (e.g., `wolvenkit.Resource` or `pack/schema.py`, rather
+  than `WolvenkitResource` or `PackSchema`).
+
+- **Namespace Usage (with Redscript Constraints):**
+
+  - Use namespaces/modules (`module` in Redscript, `mod` in Rust, folder-based modules in Lua)
+    to isolate internal domain logic and keep the global scope clean.
+
+  - **Redscript Exception:** Keep `@wrapMethod`, `@replaceMethod`, `@addMethod`, and subclasses
+    of native game classes (`ScriptableSystem`, `inkGameController`, etc.) in the appropriate
+    global/game scope so `redscript-cli` resolves native hooks properly; place pure helper
+    functions, structs, and custom logic inside dedicated `module` namespaces.
+
+- **Flat Over Deep:** Group files by domain/layer folder rather than by technical role.
 
 
 ## Unit testing Policy
