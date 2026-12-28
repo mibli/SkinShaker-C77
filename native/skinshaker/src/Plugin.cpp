@@ -193,7 +193,11 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                                 command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
                             command->kind == SkinShaker::AppearanceCommandKind::ProbeVisibility,
                             component, appearance,
-                            command->kind == SkinShaker::AppearanceCommandKind::PlanResources);
+                            command->kind == SkinShaker::AppearanceCommandKind::PlanResources ||
+                                command->kind ==
+                                    SkinShaker::AppearanceCommandKind::ApplyCorrespondence,
+                            command->kind ==
+                                SkinShaker::AppearanceCommandKind::ApplyCorrespondence);
                     }
                 }
 
@@ -307,7 +311,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info(
             "SkinShaker initialized, awaiting component validation; "
-            "MGB/MCV/MGB2/MFI/RFI/ACI/MRB/ABP/ABL/ABR/ALE/ARR/CCC/SCR/RCE/CCR/CRP "
+            "MGB/MCV/MGB2/MFI/RFI/ACI/MRB/ABP/ABL/ABR/ALE/ARR/CCC/SCR/RCE/CCR/CRP/CBA "
             "mixed batch, compatibility comparison and shared-appearance round trip probes "
             "available.");
         state->lifecycleLogger->flush();

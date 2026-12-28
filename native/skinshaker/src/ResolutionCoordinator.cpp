@@ -868,6 +868,9 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     meshResumeOpportunity = true;
+    const auto world = lifecycle.Target(TargetContext::World);
+    worldMutationAllowed = lifecycle.SessionReady() && !lifecycle.PreviewOpen() && world &&
+                           world->visual && !world->token.stop_requested();
     if (meshTrial.SessionExpired()) {
         if (automaticMeshTrial) {
             automaticMeshTrial->reply->Publish(
@@ -1148,6 +1151,7 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    worldMutationAllowed = false;
     if (automaticMeshTrial) {
         automaticMeshTrial->reply->Cancel();
         automaticMeshTrial.reset();
@@ -1318,14 +1322,12 @@ void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoor
     equipment->sessionStop.emplace(*session, [reply] { reply->Cancel(); });
 }
 
-void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot,
-                                           RED4ext::CName definition,
-                                           const LifecycleCoordinator& lifecycle,
-                                           ExecutionHost& host,
-                                           const std::shared_ptr<AppearanceQueryReply>& reply,
-                                           bool apply, bool automatic, bool visibilityProbe,
-                                           RED4ext::CName probeComponent,
-                                           RED4ext::CName probeAppearance, bool resourcePlan)
+void ResolutionCoordinator::SelectEquipped(
+    std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
+    const LifecycleCoordinator& lifecycle, ExecutionHost& host,
+    const std::shared_ptr<AppearanceQueryReply>& reply, bool apply, bool automatic,
+    bool visibilityProbe, RED4ext::CName probeComponent, RED4ext::CName probeAppearance,
+    bool resourcePlan, bool applyCorrespondence)
 {
     const auto reject = [&](std::string reason) {
         logger->info("Equipment selection rejected; slot={}; partSlot={}; reason={}", slot,
@@ -1350,7 +1352,13 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
     }
 
     if (resourcePlan && (apply || automatic || intent || !intentBatches.empty())) {
-        reject("ARR requires read-only selection with no outstanding appearance intent.");
+        reject("Authored resource selection requires no outstanding appearance intent.");
+        return;
+    }
+
+    if (applyCorrespondence &&
+        (!resourcePlan || !worldMutationAllowed || lifecycle.PreviewOpen() || automaticMeshTrial)) {
+        reject("CBA requires a drawn world weapon outside inventory; no write.");
         return;
     }
 
@@ -1494,14 +1502,15 @@ void ResolutionCoordinator::SelectEquipped(std::int32_t slot, RED4ext::TweakDBID
     }
 
     static_cast<void>(Select(TargetContext::World, current->stamp.id, *groupIndex, definition, host,
-                             *session, reply, apply, slot, resourcePlan));
+                             *session, reply, apply, slot, resourcePlan, applyCorrespondence));
 }
 
 bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observationId,
                                    std::size_t groupIndex, RED4ext::CName definition,
                                    ExecutionHost& host, const std::stop_token& session,
                                    const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
-                                   std::int32_t equipmentSlot, bool resourcePlan)
+                                   std::int32_t equipmentSlot, bool resourcePlan,
+                                   bool applyCorrespondence)
 {
     const auto index = static_cast<std::size_t>(context);
     const auto& slot = live[index];
@@ -1551,7 +1560,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
         {},
         [sink = logger, publication = selection->publication, reply, relevance, targetToken, demand,
          session, id, observationId, path, record, apply, equipmentSlot, resourcePlan,
-         post = native,
+         applyCorrespondence, coordinator = this, post = native,
          material = material](AppearanceReconciliationPipeline::Outcome outcome) noexcept {
             try {
                 if (relevance.stop_requested() || targetToken.stop_requested() ||
@@ -1822,7 +1831,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << combinedDesired
                                 << "; proposal/link conflicts=" << combinedConflicts << "/"
                                 << combinedLinkConflicts << "; accepted=0. No write; see log.";
-                        const auto projected = InspectCorrespondencePlan(*result, inspection);
+                        auto projected = InspectCorrespondencePlan(
+                            *result, inspection,
+                            applyCorrespondence
+                                ? CorrespondencePlanningMode::ExperimentalPartialBatch
+                                : CorrespondencePlanningMode::Inspect);
                         std::array<std::size_t, 4> projectedProperties{};
                         std::size_t exactPairs = 0;
                         std::size_t crossPairs = 0;
@@ -1949,9 +1962,20 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; enabled=" << projectedProperties[2]
                                 << "; resource=" << projectedProperties[3]
                                 << ". No write; see log.";
+                        if (applyCorrespondence) {
+                            sink->info("[Temporary] [CBA] worker admission; request={}; "
+                                       "admitted={}; complete={}; changes={}; resource={}; "
+                                       "attempted=0; workerThread={}",
+                                       id, projected.admittedBatch.has_value(), projected.complete,
+                                       projected.changes.size(), projectedProperties[3],
+                                       GetCurrentThreadId());
+                        }
+
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,
-                                   text = display.str(), evidence = std::move(*diagnostic)](
-                                      NativeAccess access) noexcept {
+                                   coordinator, applyCorrespondence,
+                                   batch = std::move(projected.admittedBatch), text = display.str(),
+                                   evidence = std::move(*diagnostic)](
+                                      NativeAccess access) mutable noexcept {
                                 try {
                                     if (relevance.stop_requested() ||
                                         targetToken.stop_requested() || demand.stop_requested() ||
@@ -1973,9 +1997,31 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     LogStructuralRefinement(*sink, id, *result, evidence.crossName,
                                                             evidence.combined, "CCR");
                                     LogResourceSnapshots(*sink, id, evidence.resources);
-                                    reply->Publish(text);
+                                    if (applyCorrespondence) {
+                                        if (!batch) {
+                                            reply->Publish(
+                                                text +
+                                                "\n[CBA] Resource batch not admitted; no write.");
+                                            return;
+                                        }
+
+                                        coordinator->StartAuthoredBatch(std::move(*batch), session,
+                                                                        targetToken, reply->Token(),
+                                                                        reply);
+                                    } else {
+                                        reply->Publish(text);
+                                    }
                                 } catch (...) {
-                                    reply->Cancel();
+                                    if (applyCorrespondence) {
+                                        try {
+                                            reply->Publish("[CBA] Native delivery failed; inspect "
+                                                           "log before retry.");
+                                        } catch (...) {
+                                            reply->Cancel();
+                                        }
+                                    } else {
+                                        reply->Cancel();
+                                    }
                                 }
                             })) {
                             reply->Publish("[ARR] Native display admission rejected; no write.");

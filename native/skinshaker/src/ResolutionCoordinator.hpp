@@ -75,14 +75,15 @@ class ResolutionCoordinator {
      * opt-in; only one explicit world batch may be outstanding. Automatic mode stores one
      * session-scoped installed-part choice and reconciles each relevant live delivery.
      * [Temporary] resourcePlan enables authored resource comparison and value-only planning,
-     * exclusively read-only; it never admits the planned batch for execution.
+     * read-only unless the explicit applyCorrespondence experiment is requested. CBA only
+     * admits a valid resource-bearing partial projection on the current world assembly.
      */
     void SelectEquipped(std::int32_t slot, RED4ext::TweakDBID partSlot, RED4ext::CName definition,
                         const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                         const std::shared_ptr<AppearanceQueryReply>& reply, bool apply = false,
                         bool automatic = false, bool visibilityProbe = false,
                         RED4ext::CName probeComponent = {}, RED4ext::CName probeAppearance = {},
-                        bool resourcePlan = false);
+                        bool resourcePlan = false, bool applyCorrespondence = false);
 
     /** [VerifiedEngineContext] Cancel session intent and restore only matching live assemblies.
      * Detached baselines are retained until their exact assembly is observed or session ends. */
@@ -263,7 +264,7 @@ class ResolutionCoordinator {
                               std::size_t groupIndex, RED4ext::CName definition,
                               ExecutionHost& host, const std::stop_token& session,
                               const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
-                              std::int32_t slot, bool resourcePlan);
+                              std::int32_t slot, bool resourcePlan, bool applyCorrespondence);
 
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);
@@ -295,6 +296,7 @@ class ResolutionCoordinator {
         BatchProgressState state = BatchProgressState::Running;
         bool resumeOnLifecycle = false;
         std::optional<std::stop_token> checkedResumeTarget;
+        bool authored = false;
     };
 
     /** [VerifiedEngineContext] Read-only exact assembly admission for an existing continuation.
@@ -305,6 +307,19 @@ class ResolutionCoordinator {
      * Cancels obsolete continuation and releases backing; never restores another assembly. */
     std::optional<IronFixer::MeshTrialLifetimeEvidence>
     ReconcileMeshTrialLifetime(const char* source);
+
+    /** [VerifiedEngineContext] Start the existing automatic scheduler after admitted submission. */
+    void StartAutomaticMeshTrial(const IronFixer::MeshTrialResult& result,
+                                 const std::stop_token& session, const std::stop_token& target,
+                                 const std::shared_ptr<AppearanceQueryReply>& reply, bool restoring,
+                                 bool held);
+    /** [Temporary, VerifiedEngineContext] Recheck world context and competing batches before
+     * moving the explicitly admitted authored batch into the shared mesh trial owner. */
+    void StartAuthoredBatch(IronFixer::ComponentBatch batch, const std::stop_token& session,
+                            const std::stop_token& target, const std::stop_token& relevance,
+                            const std::shared_ptr<AppearanceQueryReply>& reply);
+
+    bool worldMutationAllowed = false;
 
     std::optional<AutomaticMeshTrial> automaticMeshTrial;
     bool meshResumeOpportunity = false;

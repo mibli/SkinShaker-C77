@@ -150,6 +150,7 @@ struct MeshTrialResult {
     bool resourceFirst = false;
     bool asymmetric = false;
     bool multiResource = false;
+    bool authored = false;
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
@@ -207,8 +208,14 @@ class MeshResourceTrial {
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] bool Outstanding() const noexcept;
 
-    /** [VerifiedEngineContext] Whether an outstanding batch uses the MRB probe. */
-    [[nodiscard]] bool MultiResource() const noexcept;
+    /** [Temporary, VerifiedEngineContext] Admit the explicitly planned authored resource
+     * projection without captured donors. Common native preflight checks the exact baseline.
+     * Retain backing after any attempted submission, including uncertain outcomes. */
+    [[nodiscard]] MeshTrialResult ApplyAuthored(ComponentBatch batch, const LifecycleToken& session,
+                                                const LifecycleToken& relevance);
+
+    /** [VerifiedEngineContext] Whether the common batch permits automatic progression. */
+    [[nodiscard]] bool AutomaticBatch() const noexcept;
 
     /** [VerifiedEngineContext] Read-only exact assembly check before resuming the MRB
      * continuation. Does not advance or release backing, even if restoration is verified. */

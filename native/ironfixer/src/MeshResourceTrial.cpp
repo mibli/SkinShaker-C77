@@ -290,6 +290,7 @@ struct MeshResourceTrial::Backing {
     bool asymmetric = false;
     bool multiResource = false;
     bool fallback = false;
+    bool authored = false;
 };
 
 MeshResourceTrial::MeshResourceTrial() noexcept = default;
@@ -305,14 +306,14 @@ bool MeshResourceTrial::Outstanding() const noexcept
     return backing && (backing->execution.has_value() || backing->bridge.has_value());
 }
 
-bool MeshResourceTrial::MultiResource() const noexcept
+bool MeshResourceTrial::AutomaticBatch() const noexcept
 {
-    return Outstanding() && backing->multiResource;
+    return Outstanding() && (backing->multiResource || backing->authored);
 }
 
 ComponentWriteResult MeshResourceTrial::CheckResume(const LifecycleToken& session) const
 {
-    if (!MultiResource()) {
+    if (!AutomaticBatch()) {
         return {WriteStatus::InvalidBatch, 0, 0, {}};
     }
 
@@ -547,9 +548,19 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     result.resourceFirst = trial.resourceFirst;
     result.asymmetric = trial.asymmetric;
     result.multiResource = trial.multiResource;
+    result.authored = trial.authored;
 
     result.weapon = batch.baseline.identity.weapon;
-    result.desired = trial.donors.front().mesh->path;
+    if (trial.authored) {
+        const auto resource = std::ranges::find_if(batch.changes, [](const auto& change) {
+            return std::holds_alternative<RED4ext::ResourcePath>(change.desired);
+        });
+        if (resource != batch.changes.end()) {
+            result.desired = std::get<RED4ext::ResourcePath>(resource->desired);
+        }
+    } else {
+        result.desired = trial.donors.front().mesh->path;
+    }
 
     if (action == MeshTrialAction::Advance) {
         result.adapter = execution.Advance();
@@ -574,7 +585,7 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     } else if (adapter.status == WriteStatus::Pending && action == MeshTrialAction::Restore &&
                adapter.phase == Phase::AwaitRestoreResource && adapter.attempted != 0) {
         result.status = Status::RestoreSubmitted;
-    } else if (trial.multiResource && adapter.status == WriteStatus::Pending &&
+    } else if ((trial.multiResource || trial.authored) && adapter.status == WriteStatus::Pending &&
                action == MeshTrialAction::Advance && adapter.attempted != 0 &&
                (adapter.phase == Phase::AwaitApplyResource ||
                 adapter.phase == Phase::AwaitRestoreResource)) {
@@ -589,11 +600,12 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
         const bool observedFallback = result.fallback &&
                                       !result.fallback->declaredInEffectiveCatalogue &&
                                       result.fallback->effectiveCatalogueHandle;
-        const bool multiFallback =
-            trial.multiResource && std::ranges::any_of(result.components, [](const auto& evidence) {
-                return evidence.catalogue && !evidence.catalogue->declaredInEffectiveCatalogue &&
-                       evidence.catalogue->effectiveCatalogueHandle;
-            });
+        const bool multiFallback = (trial.multiResource || trial.authored) &&
+                                   std::ranges::any_of(result.components, [](const auto& evidence) {
+                                       return evidence.catalogue &&
+                                              !evidence.catalogue->declaredInEffectiveCatalogue &&
+                                              evidence.catalogue->effectiveCatalogueHandle;
+                                   });
         result.status = observedFallback || multiFallback ? Status::OriginalResourceFallbackObserved
                                                           : Status::OriginalResourceObserved;
     } else if (adapter.status == WriteStatus::Pending &&
@@ -1443,6 +1455,49 @@ MeshTrialResult MeshResourceTrial::ApplyPrepared(ComponentBatch batch,
     result.status = result.adapter.value().status == WriteStatus::Pending
                         ? Status::ApplySubmitted
                         : AdapterFailure(result.adapter.value().status);
+    return result;
+}
+
+MeshTrialResult MeshResourceTrial::ApplyAuthored(ComponentBatch batch,
+                                                 const LifecycleToken& session,
+                                                 const LifecycleToken& relevance)
+{
+    MeshTrialResult result{Status::PlanRejected};
+    result.authored = true;
+    if (session.stop_requested() || relevance.stop_requested()) {
+        result.status = Status::Cancelled;
+        return result;
+    }
+
+    if (Active() || batch.baseline.identity.context != ItemOwnerContext::World) {
+        return result;
+    }
+
+    const auto resource = std::ranges::find_if(batch.changes, [](const auto& change) {
+        return std::holds_alternative<RED4ext::ResourcePath>(change.desired);
+    });
+    if (resource == batch.changes.end()) {
+        return result;
+    }
+
+    result.weapon = batch.baseline.identity.weapon;
+    result.desired = std::get<RED4ext::ResourcePath>(resource->desired);
+    backing = std::make_unique<Backing>();
+    backing->session = session;
+    backing->authored = true;
+    backing->execution.emplace(std::move(batch), session);
+    auto& execution = *backing->execution;
+    result.adapter = execution.Apply(relevance);
+    if (result.adapter->attempted == 0) {
+        result.status = AdapterFailure(result.adapter->status);
+        Close(true);
+        return result;
+    }
+
+    ReadTrialEvidence(execution.Batch(), session, result);
+    result.status = result.adapter->status == WriteStatus::Pending
+                        ? Status::ApplySubmitted
+                        : AdapterFailure(result.adapter->status);
     return result;
 }
 

@@ -131,9 +131,12 @@ struct CorrespondencePlanInspection {
     std::vector<ComponentChange> changes;
     ProjectionStatus projectionStatus = ProjectionStatus::Unavailable;
     bool complete = false;
+    std::optional<ComponentBatch> admittedBatch{};
 };
 
 struct CorrespondenceInspection;
+
+enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPartialBatch };
 
 /** [Temporary, WorkerThread] Inspect exact and supported cross-name pairs using the same
  * property derivation and value-only batch validation as PlanComponentBatch. Cross-name
@@ -141,12 +144,15 @@ struct CorrespondenceInspection;
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
  * skinned class and observed source/target catalogue evidence. The result is a diagnostic
- * projection, never an executable batch; native preflight and renderer verification remain
- * necessary. Neither the observation nor production application admission is changed.
+ * projection. ExperimentalPartialBatch additionally returns a value-only resource batch if
+ * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
+ * proposed properties are included, even when authored coverage is incomplete. Native
+ * preflight and renderer verification remain necessary; production admission is unchanged.
  */
 [[nodiscard]] CorrespondencePlanInspection
 InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
-                          const CorrespondenceInspection& inspection);
+                          const CorrespondenceInspection& inspection,
+                          CorrespondencePlanningMode mode = CorrespondencePlanningMode::Inspect);
 
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,

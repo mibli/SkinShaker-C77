@@ -13,6 +13,7 @@ enum class AppearanceCommandKind : std::uint8_t {
     Query,
     Select,
     PlanResources,
+    ApplyCorrespondence,
     Apply,
     Restore,
     SetIntent,

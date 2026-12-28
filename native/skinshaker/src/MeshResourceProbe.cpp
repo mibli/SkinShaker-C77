@@ -226,6 +226,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
+        : result.authored      ? "CBA"
         : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
         : result.resourceFirst ? "RFI"
@@ -254,12 +255,12 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
                     evidence.originalAppearance.hash, evidence.observedAppearance.hash,
                     evidence.effectiveAppearance.hash, evidence.originalMask, evidence.observedMask,
                     evidence.originalEnabled, evidence.observedEnabled);
-        if (result.multiResource && evidence.catalogue) {
+        if ((result.multiResource || result.authored) && evidence.catalogue) {
             const auto& catalogue = *evidence.catalogue;
             logger.info(
-                "[Temporary] [MRB] occurrence={}; meshPresent={}; appearancePresent={}; "
+                "[Temporary] [{}] occurrence={}; meshPresent={}; appearancePresent={}; "
                 "declaredInCatalogue={}; effectiveInCatalogue={}; effectiveCatalogueHandle={}",
-                evidence.occurrence, catalogue.meshPresent, catalogue.appearancePresent,
+                marker, evidence.occurrence, catalogue.meshPresent, catalogue.appearancePresent,
                 catalogue.declaredInEffectiveCatalogue, catalogue.effectiveInCatalogue,
                 catalogue.effectiveCatalogueHandle);
         }
@@ -282,11 +283,11 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         }
     }
 
-    if (result.multiResource) {
+    if (result.multiResource || result.authored) {
         reply.Publish(fmt::format(
-            "[MRB] {}; adapterStatus={}; phase={}; attempted={}; verifiedSteps={}; "
+            "[{}] {}; adapterStatus={}; phase={}; attempted={}; verifiedSteps={}; "
             "observedComponents={}; outstanding={}; see log",
-            Label(result.status), adapter ? static_cast<int>(adapter->status) : -1,
+            marker, Label(result.status), adapter ? static_cast<int>(adapter->status) : -1,
             adapter ? static_cast<int>(adapter->phase) : -1, adapter ? adapter->attempted : 0,
             adapter ? adapter->verifiedSteps.size() : 0, result.components.size(), outstanding));
         return;
@@ -464,9 +465,9 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     const auto target = lifecycle.Target(TargetContext::World);
     if ((autoApply || autoRestore) &&
         (!target || !target->visual || target->token.stop_requested() ||
-         (autoRestore && !meshTrial.MultiResource()))) {
-        reply->Publish(
-            "[ABR] Draw the intended world weapon; restore requires an outstanding MRB batch.");
+         (autoRestore && !meshTrial.AutomaticBatch()))) {
+        reply->Publish("[ABR] Draw the intended world weapon; restore requires an outstanding "
+                       "automatic resource batch.");
         return;
     }
 
@@ -525,38 +526,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         const auto result = meshTrial.Execute(*step, input.component, *session);
         PublishResult(*logger, *reply, *step, result, meshTrial.Active(), meshTrial.Outstanding());
         if (autoApply || autoRestore) {
-            const auto& adapter = result.adapter;
-            const auto submitted = adapter && adapter->status == ComponentWriteStatus::Pending &&
-                                   adapter->attempted != 0;
-            const auto restored = autoRestore && adapter &&
-                                  adapter->status == ComponentWriteStatus::Verified &&
-                                  adapter->phase == ComponentBatchPhase::Restored;
-            if (meshTrial.Outstanding() && (submitted || restored)) {
-                const auto now = MeshClock::now();
-                automaticMeshTrial.emplace(AutomaticMeshTrial{
-                    *session, target->token, reply, now + meshObservationInterval,
-                    now + meshProgressDeadline, autoRestore, restored, 0, adapter->attempted,
-                    holdApply || holdRestore ? BatchProgressState::Held
-                                             : BatchProgressState::Running,
-                    false, std::nullopt});
-                logger->info("[Temporary] [ABR] started; direction={}; phase={}; mutations={}; "
-                             "nativeThread={}",
-                             autoRestore ? "restore" : "apply",
-                             static_cast<unsigned>(adapter->phase), adapter->attempted,
-                             GetCurrentThreadId());
-                if (holdApply || holdRestore) {
-                    logger->info("[Temporary] [ABR] diagnostic hold; direction={}; phase={}; "
-                                 "mutations={}; outstanding={}",
-                                 autoRestore ? "restore" : "apply",
-                                 static_cast<unsigned>(adapter->phase), adapter->attempted,
-                                 meshTrial.Outstanding());
-                    reply->Publish("[ABR] First submission made; held until interruption or "
-                                   "explicit resume_auto.");
-                } else {
-                    reply->Publish(fmt::format("[ABR] {} submitted; automatic progression active.",
-                                               autoRestore ? "Restore" : "Apply"));
-                }
-            }
+            StartAutomaticMeshTrial(result, *session, target->token, reply, autoRestore,
+                                    holdApply || holdRestore);
         }
 
         return;
@@ -665,6 +636,64 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     if (!meshOperation) {
         reply->Publish("[MGB] execution host rejected reconciliation; no write.");
     }
+}
+
+void ResolutionCoordinator::StartAutomaticMeshTrial(
+    const IronFixer::MeshTrialResult& result, const std::stop_token& session,
+    const std::stop_token& target, const std::shared_ptr<AppearanceQueryReply>& reply,
+    bool restoring, bool held)
+{
+    const auto& adapter = result.adapter;
+    const auto submitted =
+        adapter && adapter->status == ComponentWriteStatus::Pending && adapter->attempted != 0;
+    const auto restored = restoring && adapter &&
+                          adapter->status == ComponentWriteStatus::Verified &&
+                          adapter->phase == ComponentBatchPhase::Restored;
+    if (!meshTrial.Outstanding() || (!submitted && !restored)) {
+        return;
+    }
+
+    const auto now = MeshClock::now();
+    automaticMeshTrial.emplace(
+        AutomaticMeshTrial{session, target, reply, now + meshObservationInterval,
+                           now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
+                           held ? BatchProgressState::Held : BatchProgressState::Running, false,
+                           std::nullopt, result.authored});
+    const auto* marker = result.authored ? "CBA" : "ABR";
+    logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
+                 marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
+                 adapter->attempted, GetCurrentThreadId());
+    if (held) {
+        logger->info("[Temporary] [{}] diagnostic hold; direction={}; phase={}; mutations={}; "
+                     "outstanding={}",
+                     marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
+                     adapter->attempted, meshTrial.Outstanding());
+        reply->Publish(fmt::format("[{}] First submission made; held until interruption or "
+                                   "explicit resume_auto.",
+                                   marker));
+    } else {
+        reply->Publish(fmt::format("[{}] {} submitted; automatic progression active.", marker,
+                                   restoring ? "Restore" : "Apply"));
+    }
+}
+
+void ResolutionCoordinator::StartAuthoredBatch(IronFixer::ComponentBatch batch,
+                                               const std::stop_token& session,
+                                               const std::stop_token& target,
+                                               const std::stop_token& relevance,
+                                               const std::shared_ptr<AppearanceQueryReply>& reply)
+{
+    if (!worldMutationAllowed || session.stop_requested() || target.stop_requested() ||
+        relevance.stop_requested() || meshTrial.Active() || automaticMeshTrial || intent ||
+        !intentBatches.empty() || material->active) {
+        reply->Publish("[CBA] Native admission rejected; no write.");
+        return;
+    }
+
+    const auto result = meshTrial.ApplyAuthored(std::move(batch), session, relevance);
+    PublishResult(*logger, *reply, IronFixer::MeshTrialAction::Apply, result, meshTrial.Active(),
+                  meshTrial.Outstanding());
+    StartAutomaticMeshTrial(result, session, target, reply, false, false);
 }
 
 void ResolutionCoordinator::ResumeMeshTrial(const LifecycleCoordinator& lifecycle, bool automatic)
@@ -878,15 +907,15 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
 
         auto completed = std::move(*automaticMeshTrial);
         automaticMeshTrial.reset();
-        logger->info("[Temporary] [ABR] completed; direction={}; advances={}; mutations={}; "
+        logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
-                     completed.restoring ? "restore" : "apply", completed.advances,
-                     completed.mutations, adapter.verifiedSteps.size(), meshTrial.Active(),
-                     meshTrial.Outstanding());
+                     completed.authored ? "CBA" : "ABR", completed.restoring ? "restore" : "apply",
+                     completed.advances, completed.mutations, adapter.verifiedSteps.size(),
+                     meshTrial.Active(), meshTrial.Outstanding());
         completed.reply->Publish(fmt::format(
-            "[ABR] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
-            completed.restoring ? "Restoration" : "Application", completed.mutations,
-            adapter.verifiedSteps.size(), meshTrial.Outstanding(),
+            "[{}] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
+            completed.authored ? "CBA" : "ABR", completed.restoring ? "Restoration" : "Application",
+            completed.mutations, adapter.verifiedSteps.size(), meshTrial.Outstanding(),
             completed.restoring ? "Backing released." : "Use restore_auto to restore."));
     } catch (...) {
         // An exception may follow an engine write. Never replay a command after uncertainty.

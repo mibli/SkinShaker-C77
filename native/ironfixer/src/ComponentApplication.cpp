@@ -1404,7 +1404,8 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
 
 CorrespondencePlanInspection
 InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
-                          const CorrespondenceInspection& inspection)
+                          const CorrespondenceInspection& inspection,
+                          CorrespondencePlanningMode mode)
 {
     using PairStatus = CorrespondencePlanStatus;
     CorrespondencePlanInspection result;
@@ -1571,6 +1572,28 @@ InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
                                                          : ProjectionStatus::Invalid;
     result.complete = result.complete && result.projectionStatus != ProjectionStatus::Invalid;
     std::ranges::sort(projection.changes, {}, ChangeKey);
+    // Admission is explicitly experimental and only for the already validated resource
+    // adapter. Incomplete authored coverage is permitted, incomplete evidence is not.
+    if (mode == CorrespondencePlanningMode::ExperimentalPartialBatch &&
+        result.projectionStatus == ProjectionStatus::Valid && HasResourceChange(projection) &&
+        comparison.identity.context == ItemOwnerContext::World &&
+        !inspection.resourceLimitExceeded && !inspection.requestError &&
+        inspection.resources.size() == inspection.distinctPaths &&
+        std::ranges::all_of(inspection.pairs,
+                            [](const auto& pair) { return pair.comparison.has_value(); }) &&
+        std::ranges::all_of(comparison.comparisons,
+                            [](const auto& group) {
+                                return group.status == ReconciliationGroupStatus::Compared &&
+                                       group.ambiguousCurrent.empty() &&
+                                       group.ambiguousDesired.empty();
+                            }) &&
+        std::ranges::all_of(inspection.combined, [](const auto& group) {
+            return group.status == CrossNameStatus::Enumerated &&
+                   group.competingProposals.empty() && group.inconsistentLinks.empty();
+        })) {
+        result.admittedBatch = projection;
+    }
+
     result.changes = std::move(projection.changes);
     return result;
 }

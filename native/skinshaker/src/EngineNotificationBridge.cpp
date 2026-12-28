@@ -150,6 +150,13 @@ void PlanResourceAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, 
     ReadAppearanceCommand(frame, AppearanceCommandKind::PlanResources);
 }
 
+// [Temporary] Explicit experimental admission of the partial authored resource plan.
+void ApplyCorrespondenceAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                                   const RED4ext::rtti::IType*)
+{
+    ReadAppearanceCommand(frame, AppearanceCommandKind::ApplyCorrespondence);
+}
+
 void ApplyAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                      const RED4ext::rtti::IType*)
 {
@@ -298,6 +305,16 @@ void PostRegisterTypes()
     planResources->AddParam("TweakDBID", "partSlot");
     planResources->AddParam("CName", "definition");
     rtti->RegisterFunction(planResources);
+
+    auto* applyCorrespondence = RED4ext::CGlobalFunction::Create("SkinShakerApplyCorrespondence",
+                                                                 "SkinShakerApplyCorrespondence",
+                                                                 &ApplyCorrespondenceAppearance);
+    applyCorrespondence->flags.isNative = true;
+    applyCorrespondence->flags.isStatic = true;
+    applyCorrespondence->AddParam("Int32", "slot");
+    applyCorrespondence->AddParam("TweakDBID", "partSlot");
+    applyCorrespondence->AddParam("CName", "definition");
+    rtti->RegisterFunction(applyCorrespondence);
 
     auto* apply = RED4ext::CGlobalFunction::Create(
         "SkinShakerApplyWeaponAppearance", "SkinShakerApplyWeaponAppearance", &ApplyAppearance);
