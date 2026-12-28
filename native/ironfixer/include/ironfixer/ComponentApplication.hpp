@@ -253,6 +253,59 @@ InspectComponentSubtrees(const ResolvedAppearanceReconciliation& resolved,
                          const CorrespondencePlanInspection& projection,
                          std::span<const UnmatchedComponentEvidence> unmatched);
 
+/** [Temporary] Requirements represented by an existing correspondence, not new operations. */
+enum class CompositionPairKind : std::uint8_t {
+    PropertyOnly,
+    ResourceBearing,
+    Unsupported,
+    RetainedBinding
+};
+
+struct CompositionPairDelta {
+    std::size_t target;
+    CorrespondencePairPlan pair;
+    CompositionPairKind kind;
+    std::size_t steps;
+    bool resourceDifference;
+    bool placementDifference;
+    bool skinningDifference;
+};
+
+/** [Temporary] Observed region content; other mesh classes remain auxiliary/opaque.
+ * Direction describes authored coverage, not authorization to add or remove anything. */
+enum class CompositionRegionKind : std::uint8_t { Visual, Auxiliary, Mixed };
+
+struct CompositionRegionDelta {
+    std::size_t region;
+    CompositionRegionKind kind;
+    std::size_t noOriginal;
+    std::size_t consumed;
+    std::size_t competing;
+    std::size_t uncertain;
+    std::size_t incoming;
+    std::size_t nonMatchedBoundary;
+};
+
+/** [Temporary] Value-only diagnostic joining existing projection and region evidence.
+ * Accounted means the reported steps and endpoints are represented, not executable coverage. */
+struct AuthoredCompositionDelta {
+    bool accounted = false;
+    bool complete = false;
+    std::size_t unchanged = 0;
+    std::vector<CompositionPairDelta> pairs;
+    std::vector<CompositionRegionDelta> regions;
+};
+
+/** [Temporary, WorkerThread] Classify existing paired requirements and unmatched region content
+ * without generating correspondence, suppression, construction or native operations.
+ * Keep proposed descriptor steps separate from unsupported fields, retained bindings,
+ * unresolved competitors, opaque classes and boundary limitations. */
+[[nodiscard]] AuthoredCompositionDelta
+InspectAuthoredCompositionDelta(const ResolvedAppearanceReconciliation& resolved,
+                                const CorrespondencePlanInspection& projection,
+                                std::span<const UnmatchedComponentEvidence> unmatched,
+                                std::span<const ComponentSubtreeEvidence> regions);
+
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,
     InvalidBatch,

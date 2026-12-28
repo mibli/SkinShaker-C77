@@ -2036,6 +2036,135 @@ InspectComponentSubtrees(const ResolvedAppearanceReconciliation& resolved,
     return result;
 }
 
+AuthoredCompositionDelta
+InspectAuthoredCompositionDelta(const ResolvedAppearanceReconciliation& resolved,
+                                const CorrespondencePlanInspection& projection,
+                                std::span<const UnmatchedComponentEvidence> unmatched,
+                                std::span<const ComponentSubtreeEvidence> regions)
+{
+    AuthoredCompositionDelta result;
+    result.complete = projection.complete;
+    if (!resolved.observation || projection.groups.size() != resolved.targets.size() ||
+        resolved.comparison.comparisons.size() != resolved.targets.size() ||
+        (projection.projectionStatus != ProjectionStatus::Valid &&
+         projection.projectionStatus != ProjectionStatus::NoChanges)) {
+        return result;
+    }
+
+    result.accounted = true;
+    const auto& assembly = resolved.observation->assembly.components;
+    std::size_t expectedEndpoints = 0;
+    std::vector<std::size_t> stepUses(projection.changes.size());
+    for (std::size_t target = 0; target < projection.groups.size(); ++target) {
+        const auto& group = projection.groups[target];
+        const auto& definition = resolved.targets[target].components;
+        if (!definition ||
+            resolved.comparison.comparisons[target].status != ReconciliationGroupStatus::Compared) {
+            result.accounted = false;
+            continue;
+        }
+
+        expectedEndpoints += group.unmatchedCurrent.size() + group.unmatchedDesired.size() +
+                             group.ambiguousCurrent.size() + group.ambiguousDesired.size();
+        for (const auto& pair : group.pairs) {
+            if (pair.current >= assembly.size() || pair.desired >= definition->size()) {
+                result.accounted = false;
+                continue;
+            }
+
+            if (pair.status == CorrespondencePlanStatus::Unchanged &&
+                !pair.retainedDifferentBindings) {
+                ++result.unchanged;
+                continue;
+            }
+
+            const auto& current = assembly[pair.current].descriptor;
+            const auto& desired = (*definition)[pair.desired];
+            const bool resourceDifference =
+                current.mesh && desired.mesh && current.mesh->mesh != desired.mesh->mesh;
+            auto& delta = result.pairs.emplace_back(CompositionPairDelta{
+                target, pair, CompositionPairKind::Unsupported, 0, resourceDifference,
+                current.placement != desired.placement, current.skinning != desired.skinning});
+            if (pair.status == CorrespondencePlanStatus::Unchanged) {
+                delta.kind = CompositionPairKind::RetainedBinding;
+            } else if (pair.status == CorrespondencePlanStatus::Proposed) {
+                delta.kind = CompositionPairKind::PropertyOnly;
+                for (std::size_t step = 0; step < projection.changes.size(); ++step) {
+                    const auto& change = projection.changes[step];
+                    if (change.occurrence != pair.current) {
+                        continue;
+                    }
+
+                    ++delta.steps;
+                    ++stepUses[step];
+                    if (std::holds_alternative<RED4ext::ResourcePath>(change.desired)) {
+                        delta.kind = CompositionPairKind::ResourceBearing;
+                    }
+                }
+
+                result.accounted &= delta.steps != 0;
+            }
+        }
+    }
+
+    std::vector<std::size_t> endpointUses(unmatched.size());
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        const auto& region = regions[index];
+        auto& delta = result.regions.emplace_back(
+            CompositionRegionDelta{index, CompositionRegionKind::Auxiliary, 0, 0, 0, 0, 0, 0});
+        std::size_t visual = 0;
+        std::size_t auxiliary = 0;
+        for (const auto occurrence : region.members) {
+            const auto entry = std::ranges::find_if(unmatched, [&](const auto& candidate) {
+                return candidate.target == region.target && candidate.desired == region.desired &&
+                       candidate.occurrence == occurrence;
+            });
+            if (entry == unmatched.end()) {
+                result.accounted = false;
+                continue;
+            }
+
+            ++endpointUses[static_cast<std::size_t>(entry - unmatched.begin())];
+            if (entry->kind == UnmatchedComponentKind::SkinnedMesh ||
+                entry->kind == UnmatchedComponentKind::RigidMesh) {
+                ++visual;
+            } else {
+                ++auxiliary;
+            }
+
+            switch (entry->disposition) {
+            case UnmatchedDisposition::NoOriginalCandidates:
+                ++delta.noOriginal;
+                break;
+            case UnmatchedDisposition::AlternativesConsumed:
+                ++delta.consumed;
+                break;
+            case UnmatchedDisposition::UnresolvedAlternatives:
+                ++delta.competing;
+                break;
+            case UnmatchedDisposition::Ambiguous:
+            case UnmatchedDisposition::EvidenceUnavailable:
+                ++delta.uncertain;
+                break;
+            }
+        }
+
+        delta.kind = visual == 0      ? CompositionRegionKind::Auxiliary
+                     : auxiliary == 0 ? CompositionRegionKind::Visual
+                                      : CompositionRegionKind::Mixed;
+        for (const auto& link : region.links) {
+            delta.incoming += link.incoming;
+            delta.nonMatchedBoundary += link.kind != ComponentSubtreeLinkKind::Internal &&
+                                        link.kind != ComponentSubtreeLinkKind::Matched;
+        }
+    }
+
+    result.accounted &= expectedEndpoints == unmatched.size() &&
+                        std::ranges::all_of(endpointUses, [](auto uses) { return uses == 1; }) &&
+                        std::ranges::all_of(stepUses, [](auto uses) { return uses == 1; });
+    return result;
+}
+
 ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                          AssemblyLifetime* lifetime)
 {

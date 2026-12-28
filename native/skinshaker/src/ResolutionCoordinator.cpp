@@ -760,6 +760,76 @@ std::string LogComponentSubtrees(spdlog::logger& sink, std::uint64_t request,
     return summary;
 }
 
+// [Temporary, WorkerThread] Composition requirements, not an execution recipe.
+std::string LogAuthoredCompositionDelta(spdlog::logger& sink, std::uint64_t request,
+                                        const AuthoredCompositionDelta& delta,
+                                        std::span<const ComponentSubtreeEvidence> regions)
+{
+    constexpr std::array pairKinds{"property-only", "resource-bearing", "unsupported",
+                                   "retained-binding"};
+    constexpr std::array pairStatuses{"unchanged",
+                                      "proposed",
+                                      "unsupported-fields",
+                                      "unsupported-resource-class",
+                                      "resource-evidence-unavailable",
+                                      "appearance-unavailable",
+                                      "invalid-values"};
+    constexpr std::array regionKinds{"visual", "auxiliary", "mixed"};
+    std::array<std::size_t, 4> pairs{};
+    std::size_t steps = 0;
+    std::size_t retainedBindings = 0;
+    for (const auto& entry : delta.pairs) {
+        const auto kind = static_cast<std::size_t>(entry.kind);
+        ++pairs[kind];
+        steps += entry.steps;
+        retainedBindings += entry.pair.retainedDifferentBindings;
+        sink.info("[Temporary] [ACD] pair requirement; request={}; target={}; current={}; "
+                  "desired={}; kind={}; status={}; steps={}; crossName={}; retainedBindings={}; "
+                  "resourceDifference={}; placementDifference={}; skinningDifference={}",
+                  request, entry.target, entry.pair.current, entry.pair.desired, pairKinds[kind],
+                  pairStatuses[static_cast<std::size_t>(entry.pair.status)], entry.steps,
+                  entry.pair.crossName, entry.pair.retainedDifferentBindings,
+                  entry.resourceDifference, entry.placementDifference, entry.skinningDifference);
+    }
+
+    std::array<std::array<std::size_t, 3>, 2> content{};
+    std::array<std::size_t, 2> visualLeaves{}, visualTrees{}, competing{}, uncertain{}, boundary{};
+    for (const auto& entry : delta.regions) {
+        const auto& region = regions[entry.region];
+        const auto side = region.desired ? 1U : 0U;
+        const auto kind = static_cast<std::size_t>(entry.kind);
+        ++content[side][kind];
+        visualLeaves[side] += entry.kind == CompositionRegionKind::Visual &&
+                              region.shape == ComponentSubtreeShape::Singleton;
+        visualTrees[side] += entry.kind == CompositionRegionKind::Visual &&
+                             region.shape == ComponentSubtreeShape::Tree;
+        competing[side] += entry.competing != 0;
+        uncertain[side] += entry.uncertain != 0 || region.shape == ComponentSubtreeShape::Complex;
+        boundary[side] += entry.incoming != 0 || entry.nonMatchedBoundary != 0;
+        sink.info("[Temporary] [ACD] region requirement; request={}; target={}; side={}; "
+                  "region={}; kind={}; shape={}; members={}; noOriginal={}; consumed={}; "
+                  "competing={}; uncertain={}; topologyUncertain={}; incoming={}; "
+                  "nonMatchedBoundary={}",
+                  request, region.target, region.desired ? "desired" : "current", entry.region,
+                  regionKinds[kind], static_cast<unsigned>(region.shape), region.members.size(),
+                  entry.noOriginal, entry.consumed, entry.competing, entry.uncertain,
+                  region.uncertain, entry.incoming, entry.nonMatchedBoundary);
+    }
+
+    const auto summary = fmt::format(
+        "[ACD] Composition delta: accounted={}; complete={}; unchanged={}; "
+        "property/resource/unsupported/binding-only pairs={}/{}/{}/{}; steps={}; "
+        "retained bindings={}; current/desired visual leaves={}/{}; visual trees={}/{}; "
+        "auxiliary={}/{}; mixed={}/{}; competing regions={}/{}; uncertain={}/{}; "
+        "boundary limitations={}/{}; accepted=0. No write; see log.",
+        delta.accounted, delta.complete, delta.unchanged, pairs[0], pairs[1], pairs[2], pairs[3],
+        steps, retainedBindings, visualLeaves[0], visualLeaves[1], visualTrees[0], visualTrees[1],
+        content[0][1], content[1][1], content[0][2], content[1][2], competing[0], competing[1],
+        uncertain[0], uncertain[1], boundary[0], boundary[1]);
+    sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
+    return summary;
+}
+
 std::string InspectionNames(std::span<const RED4ext::CName> names)
 {
     std::string result;
@@ -2231,11 +2301,14 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                         if (!applyCorrespondence) {
                             const auto unmatched =
                                 InspectUnmatchedComponents(*result, inspection, projected);
+                            const auto regions =
+                                InspectComponentSubtrees(*result, projected, unmatched);
+                            const auto delta = InspectAuthoredCompositionDelta(*result, projected,
+                                                                               unmatched, regions);
                             display << '\n'
                                     << LogUnmatchedComponents(*sink, id, *result, unmatched) << '\n'
-                                    << LogComponentSubtrees(
-                                           *sink, id,
-                                           InspectComponentSubtrees(*result, projected, unmatched));
+                                    << LogComponentSubtrees(*sink, id, regions) << '\n'
+                                    << LogAuthoredCompositionDelta(*sink, id, delta, regions);
                         }
                         if (applyCorrespondence) {
                             sink->info("[Temporary] [RCA] worker admission; request={}; "
