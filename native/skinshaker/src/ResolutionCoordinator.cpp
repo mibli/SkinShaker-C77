@@ -1822,6 +1822,133 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << combinedDesired
                                 << "; proposal/link conflicts=" << combinedConflicts << "/"
                                 << combinedLinkConflicts << "; accepted=0. No write; see log.";
+                        const auto projected = InspectCorrespondencePlan(*result, inspection);
+                        std::array<std::size_t, 4> projectedProperties{};
+                        std::size_t exactPairs = 0;
+                        std::size_t crossPairs = 0;
+                        std::size_t unchanged = 0;
+                        std::size_t proposed = 0;
+                        std::size_t unsupported = 0;
+                        std::size_t retainedBindings = 0;
+                        std::size_t unmatchedCurrent = 0;
+                        std::size_t unmatchedDesired = 0;
+                        std::size_t ambiguousCurrent = 0;
+                        std::size_t ambiguousDesired = 0;
+                        const auto pairStatus = [](CorrespondencePlanStatus status) {
+                            switch (status) {
+                            case CorrespondencePlanStatus::Unchanged:
+                                return "unchanged";
+                            case CorrespondencePlanStatus::Proposed:
+                                return "proposed";
+                            case CorrespondencePlanStatus::UnsupportedFields:
+                                return "unsupported-fields";
+                            case CorrespondencePlanStatus::UnsupportedResourceClass:
+                                return "unsupported-resource-class";
+                            case CorrespondencePlanStatus::ResourceEvidenceUnavailable:
+                                return "resource-evidence-unavailable";
+                            case CorrespondencePlanStatus::AppearanceUnavailable:
+                                return "appearance-unavailable";
+                            case CorrespondencePlanStatus::InvalidValues:
+                                return "invalid-values";
+                            }
+                            return "unknown";
+                        };
+                        for (std::size_t index = 0; index < projected.groups.size(); ++index) {
+                            const auto& group = projected.groups[index];
+                            unmatchedCurrent += group.unmatchedCurrent.size();
+                            unmatchedDesired += group.unmatchedDesired.size();
+                            ambiguousCurrent += group.ambiguousCurrent.size();
+                            ambiguousDesired += group.ambiguousDesired.size();
+                            for (const auto& pair : group.pairs) {
+                                if (pair.crossName) {
+                                    ++crossPairs;
+                                } else {
+                                    ++exactPairs;
+                                }
+
+                                retainedBindings += pair.retainedDifferentBindings ? 1 : 0;
+                                if (pair.status == CorrespondencePlanStatus::Unchanged) {
+                                    ++unchanged;
+                                } else if (pair.status == CorrespondencePlanStatus::Proposed) {
+                                    ++proposed;
+                                } else {
+                                    ++unsupported;
+                                }
+
+                                sink->info("[Temporary] [CRP] pair; request={}; target={}; "
+                                           "current={}; desired={}; crossName={}; "
+                                           "retainedDifferentBindings={}; status={}",
+                                           id, index, pair.current, pair.desired, pair.crossName,
+                                           pair.retainedDifferentBindings, pairStatus(pair.status));
+                            }
+
+                            for (const auto occurrence : group.unmatchedCurrent) {
+                                sink->info("[Temporary] [CRP] unmatched; request={}; target={}; "
+                                           "side=current; occurrence={}; preserved=true",
+                                           id, index, occurrence);
+                            }
+
+                            for (const auto occurrence : group.unmatchedDesired) {
+                                sink->info("[Temporary] [CRP] unmatched; request={}; target={}; "
+                                           "side=desired; occurrence={}; injection=false",
+                                           id, index, occurrence);
+                            }
+                        }
+
+                        for (const auto& change : projected.changes) {
+                            ++projectedProperties[change.desired.index()];
+                            const auto value = std::visit(
+                                [](const auto& entry) -> std::uint64_t {
+                                    using Value = std::decay_t<decltype(entry)>;
+                                    if constexpr (std::is_same_v<Value, RED4ext::CName> ||
+                                                  std::is_same_v<Value, RED4ext::ResourcePath>) {
+                                        return entry.hash;
+                                    } else {
+                                        return static_cast<std::uint64_t>(entry);
+                                    }
+                                },
+                                change.desired);
+                            sink->info(
+                                "[Temporary] [CRP] projected step; request={}; occurrence={}; "
+                                "property={}; desired={}",
+                                id, change.occurrence, change.desired.index(), value);
+                        }
+
+                        const auto projectionStatus =
+                            projected.projectionStatus == ProjectionStatus::Valid ? "valid"
+                            : projected.projectionStatus == ProjectionStatus::NoChanges
+                                ? "no-changes"
+                            : projected.projectionStatus == ProjectionStatus::Invalid
+                                ? "invalid"
+                                : "unavailable";
+                        sink->info("[Temporary] [CRP] worker projection; request={}; status={}; "
+                                   "complete={}; exactPairs={}; crossPairs={}; unchanged={}; "
+                                   "proposedPairs={}; unsupportedPairs={}; retainedBindings={}; "
+                                   "unmatchedCurrent={}; unmatchedDesired={}; ambiguousCurrent={}; "
+                                   "ambiguousDesired={}; preservedOutside={}; changes={}; "
+                                   "appearance={}; mask={}; enabled={}; resource={}; "
+                                   "accepted=0; attempted=0; workerThread={}",
+                                   id, projectionStatus, projected.complete, exactPairs, crossPairs,
+                                   unchanged, proposed, unsupported, retainedBindings,
+                                   unmatchedCurrent, unmatchedDesired, ambiguousCurrent,
+                                   ambiguousDesired, result->comparison.preservedCurrent.size(),
+                                   projected.changes.size(), projectedProperties[0],
+                                   projectedProperties[1], projectedProperties[2],
+                                   projectedProperties[3], GetCurrentThreadId());
+                        display << "\n[CRP] Projection: " << projectionStatus
+                                << "; complete=" << (projected.complete ? "true" : "false")
+                                << "; exact/cross pairs=" << exactPairs << "/" << crossPairs
+                                << "; unchanged/proposed/unsupported=" << unchanged << "/"
+                                << proposed << "/" << unsupported
+                                << "; retained bindings=" << retainedBindings
+                                << "; unmatched current/desired=" << unmatchedCurrent << "/"
+                                << unmatchedDesired << "; ambiguous=" << ambiguousCurrent << "/"
+                                << ambiguousDesired << "; changes=" << projected.changes.size()
+                                << "; appearance=" << projectedProperties[0]
+                                << "; mask=" << projectedProperties[1]
+                                << "; enabled=" << projectedProperties[2]
+                                << "; resource=" << projectedProperties[3]
+                                << ". No write; see log.";
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,
                                    text = display.str(), evidence = std::move(*diagnostic)](
                                       NativeAccess access) noexcept {

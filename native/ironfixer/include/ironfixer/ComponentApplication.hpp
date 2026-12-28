@@ -97,6 +97,57 @@ using ComponentPlan = std::variant<ComponentBatch, ComponentPlanStatus>;
 [[nodiscard]] ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                                bool previewPeerEvidence = false);
 
+/** [Temporary] Read-only disposition of a matched occurrence, not native admission. */
+enum class CorrespondencePlanStatus : std::uint8_t {
+    Unchanged,
+    Proposed,
+    UnsupportedFields,
+    UnsupportedResourceClass,
+    ResourceEvidenceUnavailable,
+    AppearanceUnavailable,
+    InvalidValues
+};
+
+struct CorrespondencePairPlan {
+    std::size_t current;
+    std::size_t desired;
+    bool crossName;
+    bool retainedDifferentBindings;
+    CorrespondencePlanStatus status;
+};
+
+struct CorrespondenceGroupPlan {
+    std::vector<CorrespondencePairPlan> pairs;
+    std::vector<std::size_t> unmatchedCurrent;
+    std::vector<std::size_t> unmatchedDesired;
+    std::vector<std::size_t> ambiguousCurrent;
+    std::vector<std::size_t> ambiguousDesired;
+};
+
+enum class ProjectionStatus : std::uint8_t { NoChanges, Valid, Invalid, Unavailable };
+
+struct CorrespondencePlanInspection {
+    std::vector<CorrespondenceGroupPlan> groups;
+    std::vector<ComponentChange> changes;
+    ProjectionStatus projectionStatus = ProjectionStatus::Unavailable;
+    bool complete = false;
+};
+
+struct CorrespondenceInspection;
+
+/** [Temporary, WorkerThread] Inspect exact and supported cross-name pairs using the same
+ * property derivation and value-only batch validation as PlanComponentBatch. Cross-name
+ * projection retains the observed name and binding, requiring equal local pose and binding
+ * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
+ * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
+ * skinned class and observed source/target catalogue evidence. The result is a diagnostic
+ * projection, never an executable batch; native preflight and renderer verification remain
+ * necessary. Neither the observation nor production application admission is changed.
+ */
+[[nodiscard]] CorrespondencePlanInspection
+InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
+                          const CorrespondenceInspection& inspection);
+
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,
     InvalidBatch,

@@ -2,6 +2,7 @@
 
 #include <ironfixer/AppearanceReconciliation.hpp>
 
+#include "AppearanceReconciliationModel.hpp"
 #include "ComponentDescriptorReader.hpp"
 #include "MeshResourceAccess.hpp"
 #include "NativeLiveAssemblyAccess.hpp"
@@ -1399,6 +1400,179 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
 
     std::ranges::sort(batch.changes, {}, ChangeKey);
     return batch;
+}
+
+CorrespondencePlanInspection
+InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
+                          const CorrespondenceInspection& inspection)
+{
+    using PairStatus = CorrespondencePlanStatus;
+    CorrespondencePlanInspection result;
+    const auto& comparison = resolved.comparison;
+    const auto count = resolved.targets.size();
+    if (!resolved.observation || count == 0 || comparison.comparisons.size() != count ||
+        inspection.crossName.size() != count || inspection.combined.size() != count ||
+        !comparison.neededDefinitions.empty() ||
+        comparison.identity != resolved.observation->assembly.identity) {
+        return result;
+    }
+
+    ComponentBatch projection{resolved.observation->assembly, {}};
+    result.complete = true;
+    const auto hasAppearance = [&](RED4ext::ResourcePath path, RED4ext::CName appearance) {
+        const auto found =
+            std::ranges::find(inspection.resources, path, &MeshResourceObservation::path);
+        const auto* snapshot = found == inspection.resources.end()
+                                   ? nullptr
+                                   : std::get_if<MeshResourceSnapshot>(&found->read);
+        if (!snapshot) {
+            return std::optional<bool>{};
+        }
+
+        return std::optional<bool>{std::ranges::count(snapshot->appearances, appearance,
+                                                      &MeshAppearanceInspection::name) == 1};
+    };
+    for (std::size_t groupIndex = 0; groupIndex < count; ++groupIndex) {
+        const auto& group = comparison.comparisons[groupIndex];
+        const auto& target = resolved.targets[groupIndex];
+        const auto& refined = inspection.combined[groupIndex];
+        const auto& candidates = inspection.crossName[groupIndex].candidates;
+        auto& report = result.groups.emplace_back();
+        report.unmatchedCurrent = group.unmatchedCurrent;
+        report.unmatchedDesired = group.unmatchedDesired;
+        report.ambiguousCurrent = group.ambiguousCurrent;
+        report.ambiguousDesired = group.ambiguousDesired;
+        if (!target.components || group.status != ReconciliationGroupStatus::Compared) {
+            result.complete = false;
+            continue;
+        }
+
+        const auto planPair = [&](std::size_t currentIndex, std::size_t desiredIndex,
+                                  ComponentDifference difference, const CrossNameCandidate* edge) {
+            auto& pair = report.pairs.emplace_back(CorrespondencePairPlan{
+                currentIndex, desiredIndex, edge != nullptr, false, PairStatus::InvalidValues});
+            if (currentIndex >= projection.baseline.components.size() ||
+                desiredIndex >= target.components->size()) {
+                return;
+            }
+
+            const auto& current = projection.baseline.components[currentIndex].descriptor;
+            const auto& desired = (*target.components)[desiredIndex];
+            auto projected = desired;
+            if (edge) {
+                const auto compatibleBinding = [](const CrossNameBindingEvidence& binding) {
+                    return binding.reference == CrossNameReference::Neither ||
+                           (binding.metadataEqual &&
+                            binding.reference != CrossNameReference::Ambiguous &&
+                            binding.reference != CrossNameReference::OneSided);
+                };
+                pair.retainedDifferentBindings =
+                    current.placement != desired.placement || current.skinning != desired.skinning;
+                if (current.type != desired.type || !current.mesh || !desired.mesh ||
+                    !edge->sameLocalPose || !compatibleBinding(edge->parent) ||
+                    !compatibleBinding(edge->skinning)) {
+                    pair.status = PairStatus::UnsupportedFields;
+                    return;
+                }
+
+                // Preserve identity, parent, skinning and activation metadata, as in MRB.
+                // Only the four already supported property values enter the projection.
+                projected = current;
+                projected.mesh = desired.mesh;
+                projected.enabled = desired.enabled;
+                difference = Detail::CompareValues(current, projected);
+            }
+
+            if (difference == ComponentDifference::EqualValues) {
+                pair.status = PairStatus::Unchanged;
+                return;
+            }
+            if (difference == ComponentDifference::OtherFields) {
+                pair.status = PairStatus::UnsupportedFields;
+                return;
+            }
+
+            const auto values = DesiredValues(current, projected, difference);
+            if (values.empty()) {
+                return;
+            }
+
+            const bool resource = std::ranges::any_of(values, [](const auto& value) {
+                return std::holds_alternative<RED4ext::ResourcePath>(value);
+            });
+            if (resource) {
+                if (!target.allowMeshResourceReplacement ||
+                    comparison.identity.context != ItemOwnerContext::World ||
+                    current.type != RED4ext::CName(SkinnedMeshComponent::NAME)) {
+                    pair.status = PairStatus::UnsupportedResourceClass;
+                    return;
+                }
+
+                const auto original = hasAppearance(current.mesh->mesh, current.mesh->appearance);
+                const auto replacement =
+                    hasAppearance(projected.mesh->mesh, projected.mesh->appearance);
+                if (!original || !replacement) {
+                    pair.status = PairStatus::ResourceEvidenceUnavailable;
+                    return;
+                }
+                if (!*original || !*replacement) {
+                    pair.status = PairStatus::AppearanceUnavailable;
+                    return;
+                }
+            }
+
+            for (const auto& value : values) {
+                projection.changes.push_back({currentIndex, value});
+            }
+
+            pair.status = PairStatus::Proposed;
+        };
+
+        for (const auto& pair : group.pairs) {
+            planPair(pair.currentIndex, pair.desiredIndex, pair.difference, nullptr);
+        }
+
+        // Do not infer extra pairs by elimination or use a conflicting group's hypotheses.
+        if (refined.status == CrossNameStatus::Enumerated && refined.competingProposals.empty() &&
+            refined.inconsistentLinks.empty()) {
+            for (const auto& hypothesis : refined.hypotheses) {
+                if (hypothesis.candidateIndex >= candidates.size()) {
+                    result.complete = false;
+                    continue;
+                }
+
+                const auto& edge = candidates[hypothesis.candidateIndex];
+                const auto current = std::ranges::find(report.unmatchedCurrent, edge.currentIndex);
+                const auto desired = std::ranges::find(report.unmatchedDesired, edge.desiredIndex);
+                if (current == report.unmatchedCurrent.end() ||
+                    desired == report.unmatchedDesired.end()) {
+                    result.complete = false;
+                    continue;
+                }
+
+                planPair(edge.currentIndex, edge.desiredIndex, ComponentDifference::OtherFields,
+                         &edge);
+                report.unmatchedCurrent.erase(current);
+                report.unmatchedDesired.erase(desired);
+            }
+        }
+
+        result.complete =
+            result.complete && report.unmatchedCurrent.empty() && report.unmatchedDesired.empty() &&
+            report.ambiguousCurrent.empty() && report.ambiguousDesired.empty() &&
+            std::ranges::all_of(report.pairs, [](const auto& pair) {
+                return !pair.retainedDifferentBindings && (pair.status == PairStatus::Proposed ||
+                                                           pair.status == PairStatus::Unchanged);
+            });
+    }
+
+    result.projectionStatus = projection.changes.empty() ? ProjectionStatus::NoChanges
+                              : ValidBatch(projection)   ? ProjectionStatus::Valid
+                                                         : ProjectionStatus::Invalid;
+    result.complete = result.complete && result.projectionStatus != ProjectionStatus::Invalid;
+    std::ranges::sort(projection.changes, {}, ChangeKey);
+    result.changes = std::move(projection.changes);
+    return result;
 }
 
 ComponentWriteResult ApplyComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
