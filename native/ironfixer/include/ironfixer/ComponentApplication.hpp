@@ -192,6 +192,22 @@ struct VerifiedComponentChange {
     ComponentProperty property;
 };
 
+/** Effective appearance observation, independent of declared descriptor verification. */
+enum class EffectiveAppearanceState : std::uint8_t {
+    Exact,
+    NativeFallback,
+    Unavailable,
+    Inconsistent,
+    Disabled
+};
+
+struct ComponentEffectiveAppearance {
+    std::size_t occurrence;
+    RED4ext::CName declared;
+    RED4ext::CName effective;
+    EffectiveAppearanceState state = EffectiveAppearanceState::Unavailable;
+};
+
 struct ComponentWriteResult {
     ComponentWriteStatus status;
     std::size_t attempted = 0;
@@ -199,6 +215,7 @@ struct ComponentWriteResult {
     std::optional<LiveAssemblyFailure> assemblyFailure;
     std::vector<VerifiedComponentChange> verifiedSteps{};
     ComponentBatchPhase phase = ComponentBatchPhase::None;
+    std::vector<ComponentEffectiveAppearance> effectiveAppearances{};
 };
 
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the
@@ -241,7 +258,9 @@ RestoreComponentBatch(const ComponentBatch& batch, const LifecycleToken& token,
  * verify never submits or advances. Checks exact identity, copied fields, and effective
  * mesh/appearance handles. On a replacement resource, a missing unchanged declared
  * appearance may resolve to an effective catalogue handle; explicit appearance changes
- * and restoration remain exact. No renderer-readiness or job-fence guarantee.
+ * and restoration remain exact. Retained descriptor batches report effective appearance
+ * observations independently of declared-state verification. No renderer-readiness or job-fence
+ * guarantee.
  */
 [[nodiscard]] ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool restored,
                                                         const LifecycleToken& token,

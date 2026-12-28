@@ -806,6 +806,71 @@ std::optional<RED4ext::CName> DeferredAppearance(const MeshResourceMutation& mut
     return std::get<RED4ext::CName>(entry->desired);
 }
 
+// Only classify the current effective handle, never infer a renderer state from the
+// authored descriptor or choose an alternative appearance ourselves. Plain skinned
+// components expose both handles through the checked SDK contract.
+void ObserveEffectiveAppearances(const ComponentBatch& batch, NativeLiveAssembly& live,
+                                 ComponentWriteResult& result)
+{
+    using State = EffectiveAppearanceState;
+    for (const auto& change : batch.changes) {
+        if (std::ranges::any_of(result.effectiveAppearances, [&](const auto& value) {
+                return value.occurrence == change.occurrence;
+            })) {
+            continue;
+        }
+
+        const auto& descriptor = live.snapshot.components[change.occurrence].descriptor;
+        if (!descriptor.mesh) {
+            continue;
+        }
+
+        auto& observation = result.effectiveAppearances.emplace_back(
+            ComponentEffectiveAppearance{change.occurrence, descriptor.mesh->appearance, {}});
+        if (!descriptor.enabled) {
+            observation.state = State::Disabled;
+            continue;
+        }
+
+        const auto access = Detail::ReadSkinnedComponent(live, change.occurrence);
+        if (!access) {
+            continue;
+        }
+
+        const auto& component = *access->component;
+        if (component.appearanceHandle) {
+            observation.effective = component.appearanceHandle->name;
+        }
+
+        if (!component.meshHandle) {
+            continue;
+        }
+
+        if (component.meshHandle->path != descriptor.mesh->mesh) {
+            observation.state = State::Inconsistent;
+            continue;
+        }
+
+        if (!component.appearanceHandle) {
+            continue;
+        }
+
+        if (!Detail::EffectiveAppearanceInCatalogue(component)) {
+            observation.state = State::Inconsistent;
+            continue;
+        }
+
+        if (observation.effective == observation.declared) {
+            observation.state = State::Exact;
+        } else if (!Detail::CatalogueContainsAppearance(*component.meshHandle,
+                                                        observation.declared)) {
+            observation.state = State::NativeFallback;
+        } else {
+            observation.state = State::Inconsistent;
+        }
+    }
+}
+
 bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& live,
                        const LiveAssemblySnapshot& expected, bool desired,
                        std::optional<RED4ext::CName> returningAppearance = {},
@@ -1040,6 +1105,7 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                 result.verifiedSteps.push_back(
                     {entry.occurrence, static_cast<ComponentProperty>(entry.desired.index())});
             }
+            ObserveEffectiveAppearances(batch, live, result);
             result.status = Status::Verified;
         };
 
@@ -1721,6 +1787,8 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
                 result.verifiedSteps.push_back(
                     {change.occurrence, static_cast<ComponentProperty>(change.desired.index())});
             }
+
+            ObserveEffectiveAppearances(batch, live, result);
         }
     } catch (...) {
         result.status = Status::UnexpectedException;

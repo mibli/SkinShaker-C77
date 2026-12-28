@@ -87,6 +87,37 @@ const char* Label(MeshTrialStatus status)
     return "unknown mesh trial result";
 }
 
+const char* EffectiveAppearanceLabel(IronFixer::EffectiveAppearanceState state)
+{
+    using State = IronFixer::EffectiveAppearanceState;
+    switch (state) {
+    case State::Exact:
+        return "exact";
+    case State::NativeFallback:
+        return "fallback";
+    case State::Unavailable:
+        return "unavailable";
+    case State::Inconsistent:
+        return "inconsistent";
+    case State::Disabled:
+        return "disabled";
+    }
+    return "unknown";
+}
+
+std::string EffectiveAppearanceSummary(const IronFixer::ComponentWriteResult& result)
+{
+    using State = IronFixer::EffectiveAppearanceState;
+    const auto count = [&](State state) {
+        return std::ranges::count(result.effectiveAppearances, state,
+                                  &IronFixer::ComponentEffectiveAppearance::state);
+    };
+    return fmt::format(
+        "effective exact={}; fallback={}; unavailable={}; inconsistent={}; disabled={}",
+        count(State::Exact), count(State::NativeFallback), count(State::Unavailable),
+        count(State::Inconsistent), count(State::Disabled));
+}
+
 std::string DescribeName(RED4ext::CName name)
 {
     const auto* text = name.ToString();
@@ -226,7 +257,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
-        : result.authored      ? "CDA"
+        : result.authored      ? "DFI"
         : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
         : result.resourceFirst ? "RFI"
@@ -280,6 +311,13 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         for (const auto& step : adapter->verifiedSteps) {
             logger.info("[Temporary] [{}] adapter step verified; occurrence={}; property={}",
                         marker, step.occurrence, static_cast<unsigned>(step.property));
+        }
+        for (const auto& observation : adapter->effectiveAppearances) {
+            logger.info("[Temporary] [{}] effective appearance; occurrence={}; declared={}; "
+                        "effective={}; state={}",
+                        marker, observation.occurrence, DescribeName(observation.declared),
+                        DescribeName(observation.effective),
+                        EffectiveAppearanceLabel(observation.state));
         }
     }
 
@@ -659,7 +697,7 @@ void ResolutionCoordinator::StartAutomaticMeshTrial(
                            now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
                            held ? BatchProgressState::Held : BatchProgressState::Running, false,
                            std::nullopt, result.authored});
-    const auto* marker = result.authored ? "CDA" : "ABR";
+    const auto* marker = result.authored ? "DFI" : "ABR";
     logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
                  marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
                  adapter->attempted, GetCurrentThreadId());
@@ -686,7 +724,7 @@ void ResolutionCoordinator::StartAuthoredBatch(IronFixer::ComponentBatch batch,
     if (!worldMutationAllowed || session.stop_requested() || target.stop_requested() ||
         relevance.stop_requested() || meshTrial.Active() || automaticMeshTrial || intent ||
         !intentBatches.empty() || material->active) {
-        reply->Publish("[CDA] Native admission rejected; no write.");
+        reply->Publish("[DFI] Native admission rejected; no write.");
         return;
     }
 
@@ -909,14 +947,26 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         automaticMeshTrial.reset();
         logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
-                     completed.authored ? "CDA" : "ABR", completed.restoring ? "restore" : "apply",
+                     completed.authored ? "DFI" : "ABR", completed.restoring ? "restore" : "apply",
                      completed.advances, completed.mutations, adapter.verifiedSteps.size(),
                      meshTrial.Active(), meshTrial.Outstanding());
-        completed.reply->Publish(fmt::format(
-            "[{}] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
-            completed.authored ? "CDA" : "ABR", completed.restoring ? "Restoration" : "Application",
-            completed.mutations, adapter.verifiedSteps.size(), meshTrial.Outstanding(),
-            completed.restoring ? "Backing released." : "Use restore_auto to restore."));
+        if (completed.authored) {
+            const auto summary = EffectiveAppearanceSummary(adapter);
+            logger->info("[Temporary] [DFI] terminal appearance observation; direction={}; {}",
+                         completed.restoring ? "restore" : "apply", summary);
+            completed.reply->Publish(fmt::format(
+                "[DFI] {} descriptor state verified; mutations={}; verifiedSteps={}; "
+                "outstanding={}; {}. {}",
+                completed.restoring ? "Restoration" : "Application", completed.mutations,
+                adapter.verifiedSteps.size(), meshTrial.Outstanding(), summary,
+                completed.restoring ? "Backing released." : "Use restore_auto to restore."));
+        } else {
+            completed.reply->Publish(fmt::format(
+                "[ABR] {} verified; mutations={}; verifiedSteps={}; outstanding={}. {}",
+                completed.restoring ? "Restoration" : "Application", completed.mutations,
+                adapter.verifiedSteps.size(), meshTrial.Outstanding(),
+                completed.restoring ? "Backing released." : "Use restore_auto to restore."));
+        }
     } catch (...) {
         // An exception may follow an engine write. Never replay a command after uncertainty.
         if (automaticMeshTrial) {

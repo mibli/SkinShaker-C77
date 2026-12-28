@@ -1358,7 +1358,7 @@ void ResolutionCoordinator::SelectEquipped(
 
     if (applyCorrespondence &&
         (!resourcePlan || !worldMutationAllowed || lifecycle.PreviewOpen() || automaticMeshTrial)) {
-        reject("CDA requires a drawn world weapon outside inventory; no write.");
+        reject("DFI requires a drawn world weapon outside inventory; no write.");
         return;
     }
 
@@ -1964,7 +1964,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << ". No write; see log.";
                         if (applyCorrespondence) {
                             sink->info(
-                                "[Temporary] [CDA] worker admission; request={}; "
+                                "[Temporary] [DFI] worker admission; request={}; "
                                 "admitted={}; noOp={}; complete={}; changes={}; resource={}; "
                                 "attempted=0; workerThread={}",
                                 id, projected.admittedBatch.has_value(), projected.admittedNoOp,
@@ -2003,9 +2003,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                         if (!batch) {
                                             reply->Publish(
                                                 text +
-                                                (noOp ? "\n[CDA] Complete projection matches; no "
+                                                (noOp ? "\n[DFI] Complete projection matches; no "
                                                         "write."
-                                                      : "\n[CDA] Batch not admitted; no write."));
+                                                      : "\n[DFI] Batch not admitted; no write."));
                                             return;
                                         }
 
@@ -2018,7 +2018,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 } catch (...) {
                                     if (applyCorrespondence) {
                                         try {
-                                            reply->Publish("[CDA] Native delivery failed; inspect "
+                                            reply->Publish("[DFI] Native delivery failed; inspect "
                                                            "log before retry.");
                                         } catch (...) {
                                             reply->Cancel();
