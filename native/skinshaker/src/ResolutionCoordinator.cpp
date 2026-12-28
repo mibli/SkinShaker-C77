@@ -523,11 +523,17 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
     std::size_t residual = 0;
     std::size_t isolatedCurrent = 0;
     std::size_t isolatedDesired = 0;
+    std::size_t supported = 0;
+    std::size_t remainingCurrent = 0;
+    std::size_t remainingDesired = 0;
+    std::size_t retainedBaseline = 0;
+    std::size_t residualOnly = 0;
+    std::size_t overlapRejected = 0;
+    std::size_t bindingRejected = 0;
+    std::size_t bonesRejected = 0;
+    std::size_t chunksRejected = 0;
     const auto rankText = [](const ResidualBoundsRank& rank) {
         return fmt::format("{}/{}/{}/{}", rank.options, rank.comparable, rank.nearer, rank.tied);
-    };
-    const auto nearest = [](const ResidualBoundsRank& rank) {
-        return rank.options == rank.comparable && rank.nearer == 0 && rank.tied == 1;
     };
     const auto number = [](std::optional<double> value) {
         return value ? fmt::format("{:.12g}", *value) : "n/a";
@@ -548,6 +554,9 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
         candidateCount += group.candidates.size();
         isolatedCurrent += group.isolatedCurrent.size();
         isolatedDesired += group.isolatedDesired.size();
+        remainingCurrent += group.remainingCurrent;
+        remainingDesired += group.remainingDesired;
+        retainedBaseline += inspection.combined[target].hypotheses.size();
         sink.info(
             "[Temporary] [RSE] group; request={}; target={}; status={}; "
             "isolatedCurrent=[{}]; isolatedDesired=[{}]; rankFields=options/comparable/nearer/tied",
@@ -563,15 +572,32 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
         }
         for (const auto& candidate : group.candidates) {
             const auto& edge = inspection.crossName[target].candidates[candidate.candidateIndex];
-            const bool reciprocalOriginal = candidate.distance &&
-                                            nearest(candidate.currentOriginal) &&
-                                            nearest(candidate.desiredOriginal);
-            const bool reciprocalResidual = candidate.distance &&
-                                            nearest(candidate.currentResidual) &&
-                                            nearest(candidate.desiredResidual);
+            const auto& refinement = candidate.refinement;
             comparable += candidate.distance.has_value();
-            original += reciprocalOriginal;
-            residual += reciprocalResidual;
+            original += refinement.reciprocalOriginal;
+            residual += refinement.reciprocalResidual;
+            supported += refinement.Supported();
+            residualOnly += refinement.reciprocalResidual && !refinement.reciprocalOriginal;
+
+            if (refinement.reciprocalOriginal) {
+                overlapRejected += !refinement.positiveOverlap;
+                bindingRejected += !refinement.corroboratedBindings;
+                bonesRejected += !refinement.sharedBones;
+                chunksRejected += !refinement.matchingChunkPattern;
+            }
+
+            if (refinement.reciprocalOriginal || refinement.reciprocalResidual) {
+                sink.info("[Temporary] [RCR] candidate; request={}; target={}; candidate={}; "
+                          "current={}; desired={}; reciprocalOriginal={}; reciprocalResidual={}; "
+                          "positiveOverlap={}; corroboratedBindings={}; sharedBones={}; "
+                          "matchingChunkPattern={}; supported={}; accepted=false",
+                          request, target, candidate.candidateIndex, edge.currentIndex,
+                          edge.desiredIndex, refinement.reciprocalOriginal,
+                          refinement.reciprocalResidual, refinement.positiveOverlap,
+                          refinement.corroboratedBindings, refinement.sharedBones,
+                          refinement.matchingChunkPattern, refinement.Supported());
+            }
+
             sink.info(
                 "[Temporary] [RSE] candidate; request={}; target={}; candidate={}; "
                 "current={}; desired={}; sameLocalPose={}; boundsDistanceSquared={}; "
@@ -587,7 +613,7 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
                 number(candidate.shape ? candidate.shape->intersectionOverUnion : std::nullopt),
                 rankText(candidate.currentOriginal), rankText(candidate.desiredOriginal),
                 rankText(candidate.currentResidual), rankText(candidate.desiredResidual),
-                reciprocalOriginal, reciprocalResidual);
+                refinement.reciprocalOriginal, refinement.reciprocalResidual);
         }
     }
     const auto summary = fmt::format(
@@ -597,7 +623,15 @@ std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
         groups.size(), regionCount, candidateCount, comparable, original, residual, isolatedCurrent,
         isolatedDesired);
     sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
-    return summary;
+    const auto refined = fmt::format(
+        "[RCR] Supported residual hypotheses={}; retained CCR={}; "
+        "reciprocal original={}; residual-only={}; rejected original "
+        "overlap/binding/bones/chunks={}/{}/{}/{}; "
+        "remaining current/desired={}/{}; accepted=0. No write; see log.",
+        supported, retainedBaseline, original, residualOnly, overlapRejected, bindingRejected,
+        bonesRejected, chunksRejected, remainingCurrent, remainingDesired);
+    sink.info("[Temporary] {} request={}; workerThread={}", refined, request, GetCurrentThreadId());
+    return summary + "\n" + refined;
 }
 
 std::string InspectionNames(std::span<const RED4ext::CName> names)

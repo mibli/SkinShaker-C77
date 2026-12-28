@@ -583,7 +583,9 @@ InspectResidualCorrespondence(const CorrespondenceInspection& inspection)
                                                                 {},
                                                                 {},
                                                                 combined.currentWithoutResidual,
-                                                                combined.desiredWithoutResidual});
+                                                                combined.desiredWithoutResidual,
+                                                                combined.unresolvedCurrent.size(),
+                                                                combined.unresolvedDesired.size()});
         if (combined.status != CrossNameStatus::Enumerated) {
             continue;
         }
@@ -618,6 +620,7 @@ InspectResidualCorrespondence(const CorrespondenceInspection& inspection)
                                                {},
                                                {},
                                                {},
+                                               {},
                                                {}};
             const auto count = [&](ResidualBoundsRank& rank, std::size_t candidate) {
                 ++rank.options;
@@ -644,6 +647,34 @@ InspectResidualCorrespondence(const CorrespondenceInspection& inspection)
                     }
                 }
             }
+            // Original incident competition is decisive. Removing other hypotheses may never
+            // create a new winner. A unique nearest edge on both original endpoints is disjoint
+            // from every other such edge, so no greedy selection or rescoring is necessary.
+            const auto uniqueNearest = [](const ResidualBoundsRank& rank) {
+                return rank.options == rank.comparable && rank.nearer == 0 && rank.tied == 1;
+            };
+            const auto exactLink = [](const CrossNameBindingEvidence& binding) {
+                return binding.reference == CrossNameReference::ExactPair && binding.metadataEqual;
+            };
+            const auto compatibleLink = [&](const CrossNameBindingEvidence& binding) {
+                return binding.reference == CrossNameReference::Neither || exactLink(binding);
+            };
+            evidence.refinement = {evidence.distance && uniqueNearest(evidence.currentOriginal) &&
+                                       uniqueNearest(evidence.desiredOriginal),
+                                   evidence.distance && uniqueNearest(evidence.currentResidual) &&
+                                       uniqueNearest(evidence.desiredResidual),
+                                   evidence.shape && evidence.shape->intersectionOverUnion &&
+                                       *evidence.shape->intersectionOverUnion > 0.0,
+                                   compatibleLink(edge.parent) && compatibleLink(edge.skinning) &&
+                                       (exactLink(edge.parent) || exactLink(edge.skinning)),
+                                   comparison && comparison->bones.shared != 0,
+                                   comparison && comparison->sameSelectedChunkPattern == true};
+
+            if (evidence.refinement.Supported()) {
+                --group.remainingCurrent;
+                --group.remainingDesired;
+            }
+
             group.candidates.push_back(evidence);
         }
 

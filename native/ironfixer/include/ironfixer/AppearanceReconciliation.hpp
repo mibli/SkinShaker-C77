@@ -192,6 +192,24 @@ struct ResidualBoundsRank {
     std::size_t tied{};
 };
 
+/** [Temporary] Independent gates for a provisional residual hypothesis. No weighted score;
+ * a false gate (including unavailable evidence) prevents support. */
+struct ResidualRefinementEvidence {
+    bool reciprocalOriginal{};
+    bool reciprocalResidual{};
+    bool positiveOverlap{};
+    bool corroboratedBindings{};
+    bool sharedBones{};
+    bool matchingChunkPattern{};
+
+    /** [WorkerThread] All required evidence corroborates this edge; does not admit a write. */
+    [[nodiscard]] bool Supported() const noexcept
+    {
+        return reciprocalOriginal && reciprocalResidual && positiveOverlap &&
+               corroboratedBindings && sharedBones && matchingChunkPattern;
+    }
+};
+
 struct ResidualCandidateEvidence {
     std::size_t candidateIndex;
     std::optional<double> distance;
@@ -200,6 +218,7 @@ struct ResidualCandidateEvidence {
     ResidualBoundsRank desiredOriginal;
     ResidualBoundsRank currentResidual;
     ResidualBoundsRank desiredResidual;
+    ResidualRefinementEvidence refinement;
 };
 
 /** [Temporary] A connected region of unresolved candidate edges, not a decomposition proposal. */
@@ -215,12 +234,18 @@ struct ResidualGroupEvidence {
     std::vector<ResidualRegionEvidence> regions;
     std::vector<std::size_t> isolatedCurrent;
     std::vector<std::size_t> isolatedDesired;
+    // Counts after hypothetically removing only supported, disjoint residual pairs.
+    std::size_t remainingCurrent{};
+    std::size_t remainingDesired{};
 };
 
 /** [Temporary, WorkerThread] Inspect CCR's remaining graph using its existing owned resource
  * comparisons. Compare bounds only for equal local poses, and retain original as well as residual
  * competitors to expose elimination-induced uniqueness. Regions reveal candidate cardinality,
- * not equivalent geometry. No new resource reads, matches, scores or native admission. */
+ * not equivalent geometry. RCR additionally records provisional support only for original
+ * reciprocal unique nearest edges with positive AABB overlap, equal local pose, exact paired
+ * bindings (or absent on both sides, with at least one exact link), shared bones and matching
+ * selected chunk repetition. No new resource reads, scores, CCR changes or native admission. */
 [[nodiscard]] std::vector<ResidualGroupEvidence>
 InspectResidualCorrespondence(const CorrespondenceInspection& inspection);
 

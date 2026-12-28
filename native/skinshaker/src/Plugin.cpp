@@ -311,7 +311,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         auto state = std::make_unique<PluginState>(GetLogPath(pluginHandle));
         state->lifecycleLogger->info(
             "SkinShaker initialized, awaiting component validation; "
-            "MGB/MCV/MGB2/MFI/RFI/ACI/MRB/ABP/ABL/ABR/ALE/ARR/CCC/SCR/RCE/CCR/CRP/CBA/CDA/DFI/RSE "
+            "MGB/MCV/MGB2/MFI/RFI/ACI/MRB/ABP/ABL/ABR/ALE/ARR/CCC/SCR/RCE/CCR/CRP/CBA/CDA/DFI/RSE/"
+            "RCR "
             "mixed batch, compatibility comparison and shared-appearance round trip probes "
             "available.");
         state->lifecycleLogger->flush();
