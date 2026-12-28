@@ -1511,10 +1511,9 @@ ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolve
     return batch;
 }
 
-CorrespondencePlanInspection
-InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
-                          const CorrespondenceInspection& inspection,
-                          CorrespondencePlanningMode mode)
+CorrespondencePlanInspection InspectCorrespondencePlan(
+    const ResolvedAppearanceReconciliation& resolved, const CorrespondenceInspection& inspection,
+    CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual)
 {
     using PairStatus = CorrespondencePlanStatus;
     CorrespondencePlanInspection result;
@@ -1524,6 +1523,11 @@ InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
         inspection.crossName.size() != count || inspection.combined.size() != count ||
         !comparison.neededDefinitions.empty() ||
         comparison.identity != resolved.observation->assembly.identity) {
+        return result;
+    }
+
+    const bool projectResidual = mode == CorrespondencePlanningMode::Inspect && !residual.empty();
+    if (projectResidual && residual.size() != count) {
         return result;
     }
 
@@ -1645,25 +1649,39 @@ InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
         // Do not infer extra pairs by elimination or use a conflicting group's hypotheses.
         if (refined.status == CrossNameStatus::Enumerated && refined.competingProposals.empty() &&
             refined.inconsistentLinks.empty()) {
-            for (const auto& hypothesis : refined.hypotheses) {
-                if (hypothesis.candidateIndex >= candidates.size()) {
+            const auto projectEdge = [&](std::size_t candidateIndex, bool residualPair) {
+                if (candidateIndex >= candidates.size()) {
                     result.complete = false;
-                    continue;
+                    return;
                 }
 
-                const auto& edge = candidates[hypothesis.candidateIndex];
+                const auto& edge = candidates[candidateIndex];
                 const auto current = std::ranges::find(report.unmatchedCurrent, edge.currentIndex);
                 const auto desired = std::ranges::find(report.unmatchedDesired, edge.desiredIndex);
                 if (current == report.unmatchedCurrent.end() ||
                     desired == report.unmatchedDesired.end()) {
                     result.complete = false;
-                    continue;
+                    return;
                 }
 
                 planPair(edge.currentIndex, edge.desiredIndex, ComponentDifference::OtherFields,
                          &edge);
+                report.pairs.back().residual = residualPair;
                 report.unmatchedCurrent.erase(current);
                 report.unmatchedDesired.erase(desired);
+            };
+            for (const auto& hypothesis : refined.hypotheses) {
+                projectEdge(hypothesis.candidateIndex, false);
+            }
+
+            // RCP is read-only: retain exact/CCR pairs and use only already supported residual
+            // edges, without propagating or admitting these hypotheses into a native batch.
+            if (projectResidual && residual[groupIndex].status == CrossNameStatus::Enumerated) {
+                for (const auto& candidate : residual[groupIndex].candidates) {
+                    if (candidate.refinement.Supported()) {
+                        projectEdge(candidate.candidateIndex, true);
+                    }
+                }
             }
         }
 

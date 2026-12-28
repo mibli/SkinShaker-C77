@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,7 @@ struct CorrespondencePairPlan {
     bool crossName;
     bool retainedDifferentBindings;
     CorrespondencePlanStatus status;
+    bool residual{};
 };
 
 struct CorrespondenceGroupPlan {
@@ -136,6 +138,7 @@ struct CorrespondencePlanInspection {
 };
 
 struct CorrespondenceInspection;
+struct ResidualGroupEvidence;
 
 enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPartialBatch };
 
@@ -145,16 +148,16 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
  * skinned class and observed source/target catalogue evidence. The result is a diagnostic
- * projection. ExperimentalPartialBatch additionally returns a value-only batch if
+ * projection. Inspect optionally projects supported residual evidence from the same inspection;
+ * ExperimentalPartialBatch ignores residual evidence and returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
  * proposed properties are included, even when authored coverage is incomplete. A complete
  * zero-change projection is admitted as a no-op, not an empty batch. Native
  * preflight and renderer verification remain necessary; production admission is unchanged.
  */
-[[nodiscard]] CorrespondencePlanInspection
-InspectCorrespondencePlan(const ResolvedAppearanceReconciliation& resolved,
-                          const CorrespondenceInspection& inspection,
-                          CorrespondencePlanningMode mode = CorrespondencePlanningMode::Inspect);
+[[nodiscard]] CorrespondencePlanInspection InspectCorrespondencePlan(
+    const ResolvedAppearanceReconciliation& resolved, const CorrespondenceInspection& inspection,
+    CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual = {});
 
 enum class ComponentWriteStatus : std::uint8_t {
     Verified,

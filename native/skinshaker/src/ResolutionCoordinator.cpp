@@ -513,9 +513,9 @@ std::size_t LogResourcePairs(spdlog::logger& sink, std::uint64_t request,
 
 // [Temporary, WorkerThread] Diagnostic only. Indices refer to the existing ARR/RCE log.
 std::string LogResidualEvidence(spdlog::logger& sink, std::uint64_t request,
-                                const CorrespondenceInspection& inspection)
+                                const CorrespondenceInspection& inspection,
+                                std::span<const ResidualGroupEvidence> groups)
 {
-    const auto groups = InspectResidualCorrespondence(inspection);
     std::size_t regionCount = 0;
     std::size_t candidateCount = 0;
     std::size_t comparable = 0;
@@ -1954,15 +1954,19 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << combinedDesired
                                 << "; proposal/link conflicts=" << combinedConflicts << "/"
                                 << combinedLinkConflicts << "; accepted=0. No write; see log.";
-                        display << '\n' << LogResidualEvidence(*sink, id, inspection);
+                        const auto residualEvidence = InspectResidualCorrespondence(inspection);
+                        display << '\n'
+                                << LogResidualEvidence(*sink, id, inspection, residualEvidence);
                         auto projected = InspectCorrespondencePlan(
                             *result, inspection,
                             applyCorrespondence
                                 ? CorrespondencePlanningMode::ExperimentalPartialBatch
-                                : CorrespondencePlanningMode::Inspect);
+                                : CorrespondencePlanningMode::Inspect,
+                            residualEvidence);
                         std::array<std::size_t, 4> projectedProperties{};
                         std::size_t exactPairs = 0;
                         std::size_t crossPairs = 0;
+                        std::size_t residualPairs = 0;
                         std::size_t unchanged = 0;
                         std::size_t proposed = 0;
                         std::size_t unsupported = 0;
@@ -2003,6 +2007,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     ++exactPairs;
                                 }
 
+                                residualPairs += pair.residual ? 1 : 0;
                                 retainedBindings += pair.retainedDifferentBindings ? 1 : 0;
                                 if (pair.status == CorrespondencePlanStatus::Unchanged) {
                                     ++unchanged;
@@ -2014,9 +2019,10 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
 
                                 sink->info("[Temporary] [CRP] pair; request={}; target={}; "
                                            "current={}; desired={}; crossName={}; "
-                                           "retainedDifferentBindings={}; status={}",
+                                           "retainedDifferentBindings={}; residual={}; status={}",
                                            id, index, pair.current, pair.desired, pair.crossName,
-                                           pair.retainedDifferentBindings, pairStatus(pair.status));
+                                           pair.retainedDifferentBindings, pair.residual,
+                                           pairStatus(pair.status));
                             }
 
                             for (const auto occurrence : group.unmatchedCurrent) {
@@ -2072,9 +2078,19 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                    projected.changes.size(), projectedProperties[0],
                                    projectedProperties[1], projectedProperties[2],
                                    projectedProperties[3], GetCurrentThreadId());
-                        display << "\n[CRP] Projection: " << projectionStatus
+                        if (!applyCorrespondence) {
+                            sink->info(
+                                "[Temporary] [RCP] Projection; request={}; residualPairs={}; "
+                                "accepted=0; attempted=0",
+                                id, residualPairs);
+                        }
+
+                        display << (applyCorrespondence ? "\n[CRP] Projection: "
+                                                        : "\n[RCP] Projection: ")
+                                << projectionStatus
                                 << "; complete=" << (projected.complete ? "true" : "false")
                                 << "; exact/cross pairs=" << exactPairs << "/" << crossPairs
+                                << "; residual pairs=" << residualPairs
                                 << "; unchanged/proposed/unsupported=" << unchanged << "/"
                                 << proposed << "/" << unsupported
                                 << "; retained bindings=" << retainedBindings
