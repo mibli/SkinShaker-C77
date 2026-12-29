@@ -8,6 +8,7 @@
 #include "NativeLiveAssemblyAccess.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 namespace IronFixer {
 
@@ -1406,46 +1407,59 @@ std::vector<ComponentCallFinding> CheckComponentCalls()
     return findings;
 }
 
-CompositionCapabilityInspection InspectCompositionCapabilities()
+AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
 {
-    CompositionCapabilityInspection result;
+    AssemblyResolutionInspection result;
     auto* rtti = RED4ext::CRTTISystem::Get();
     if (!rtti) {
         return result;
     }
 
     result.available = true;
-    // [Temporary] SDK-declared composition types and classes observed in ACD.
-    // These are inspection roots only, never a production registry or capability allowlist.
-    constexpr const char* roots[] = {"entMeshComponent",
-                                     "entSkinnedMeshComponent",
-                                     "entHardTransformBinding",
-                                     "entSkinningBinding",
-                                     "entITransformBinding",
-                                     "entIBinding",
-                                     "entIPlacedComponent",
-                                     "entIVisualComponent",
-                                     "entIComponent",
-                                     "entAnimatedComponent",
-                                     "entAppearanceProxyMeshComponent",
-                                     "entEffectSpawnerComponent",
-                                     "entSlotComponent",
-                                     "entVisualControllerComponent",
-                                     "WorldWidgetComponent",
-                                     "entEntity",
-                                     "entComponentsStorage",
-                                     "entEntityTemplate",
-                                     "appearanceAppearanceResource",
-                                     "appearanceAppearanceDefinition",
-                                     "appearanceAppearancePart",
-                                     "appearanceAppearancePartOverrides",
-                                     "appearanceCookedAppearanceData",
-                                     "entAppearanceEvent",
-                                     "entAppearanceChangeFinishEvent",
-                                     "gameItemObject",
-                                     "gameweaponObject"};
+    // [Temporary] SDK-known roots, observed script names, and explicitly unconfirmed
+    // suggested names. This is a declaration census, not a production registry.
+    constexpr const char* namedRoots[] = {"gameItemFactorySystem",
+                                          "gameIItemFactorySystem",
+                                          "gameItemFactorySystemPool",
+                                          "gameItemID",
+                                          "gameItemData",
+                                          "gameInnerItemData",
+                                          "gameUniqueItemData",
+                                          "gamePreviewItemData",
+                                          "gameStackedItemData",
+                                          "gameInventoryItemData",
+                                          "gameuiItemPreviewGameController",
+                                          "gameuiBaseGarmentItemPreviewGameController",
+                                          "gameuiWardrobeSetPreviewGameController",
+                                          "InventoryItemPreviewData",
+                                          "gameItemPreviewManager",
+                                          "entAppearanceProxy",
+                                          "entEntitySystem",
+                                          "ScriptGameInstance",
+                                          "gameGameInstance",
+                                          "gameTransactionSystem",
+                                          "gameITransactionSystem",
+                                          "entEntity",
+                                          "entComponentsStorage",
+                                          "entEntityTemplate",
+                                          "entTemplateAppearance",
+                                          "appearanceAppearanceResource",
+                                          "appearanceAppearanceDefinition",
+                                          "appearanceAppearancePart",
+                                          "appearanceAppearancePartOverrides",
+                                          "appearanceCookedAppearanceData",
+                                          "gameVisualTagsAppearanceNamesPreset",
+                                          "gameAppearanceNameVisualTagsPreset",
+                                          "gameEntityTemplateDefaultAppearancePreset",
+                                          "gameItemObject",
+                                          "netEntitySystem",
+                                          "gameSpawnRequestResult"};
     constexpr std::size_t maximumClasses = 128;
     constexpr std::size_t maximumDeclarations = 3072;
+    constexpr std::uint32_t maximumMetadataScan = 100000;
+    constexpr std::size_t maximumDiscoveredTypes = 48;
+    constexpr std::size_t maximumGlobalMatches = 128;
+    std::vector<std::string> roots(std::begin(namedRoots), std::end(namedRoots));
     std::size_t declarations = 0;
     std::vector<const RED4ext::CClass*> visited;
     const auto nameText = [](RED4ext::CName name) -> std::string {
@@ -1458,6 +1472,98 @@ CompositionCapabilityInspection InspectCompositionCapabilities()
     const auto classText = [&](const RED4ext::CClass* type) -> std::string {
         return type ? nameText(type->GetName()) : "n/a";
     };
+    const auto lower = [](std::string value) {
+        std::ranges::transform(value, value.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        return value;
+    };
+    const auto contains = [](const std::string& value, const char* text) {
+        return value.find(text) != std::string::npos;
+    };
+    const auto assemblyName = [&](const std::string& value) {
+        const auto name = lower(value);
+        return contains(name, "itemfactory") || contains(name, "itempreview") ||
+               contains(name, "itemassembl") || contains(name, "appearanceproxy") ||
+               contains(name, "appearanceresolv") || contains(name, "appearancebuild") ||
+               contains(name, "entityassembl") || contains(name, "appearancecomp") ||
+               contains(name, "itemspawn");
+    };
+
+    // Discover related names from public RTTI metadata, never from item/asset catalogues.
+    RED4ext::DynArray<RED4ext::rtti::IType*> nativeTypes;
+    rtti->GetNativeTypes(nativeTypes);
+    result.nativeTypes = nativeTypes.Size();
+    for (std::uint32_t index = 0; index < nativeTypes.Size() && index < maximumMetadataScan;
+         ++index) {
+        ++result.nativeTypesScanned;
+        const auto* type = nativeTypes[index];
+        if (!type || type->GetType() != RED4ext::rtti::ERTTIType::Class) {
+            continue;
+        }
+
+        auto name = nameText(type->GetName());
+        if (!assemblyName(name) || std::ranges::find(roots, name) != roots.end()) {
+            continue;
+        }
+
+        if (roots.size() - std::size(namedRoots) >= maximumDiscoveredTypes) {
+            result.truncated = true;
+            break;
+        }
+
+        roots.push_back(std::move(name));
+    }
+
+    result.truncated |= result.nativeTypesScanned < result.nativeTypes;
+
+    const auto describeMethod = [&](const RED4ext::CBaseFunction& method, std::string declaring) {
+        std::string parameters;
+        for (const auto* parameter : method.params) {
+            if (!parameters.empty()) {
+                parameters += ", ";
+            }
+
+            parameters += parameter ? nameText(parameter->name) : "?";
+        }
+
+        const auto& flags = method.flags;
+        return CompositionMethodDeclaration{
+            nameText(method.shortName), nameText(method.fullName), std::move(declaring),
+            DescribeCall(&method),      std::move(parameters),     flags.isNative != 0,
+            flags.isStatic != 0,        flags.isPublic != 0,       flags.isProtected != 0,
+            flags.isPrivate != 0,       flags.isEvent != 0,        flags.isConst != 0};
+    };
+
+    // Global functions can be entry points even when the factory class declares no methods.
+    RED4ext::DynArray<RED4ext::CBaseFunction*> globals;
+    rtti->GetGlobalFunctions(globals);
+    result.globalFunctions = globals.Size();
+    for (std::uint32_t index = 0; index < globals.Size() && index < maximumMetadataScan; ++index) {
+        ++result.globalFunctionsScanned;
+        const auto* method = globals[index];
+        if (!method) {
+            continue;
+        }
+
+        const auto fullName = nameText(method->fullName);
+        const auto name = lower(fullName);
+        if (!assemblyName(fullName) && !(contains(name, "appearance") &&
+                                         (contains(name, "resolve") || contains(name, "select") ||
+                                          contains(name, "build") || contains(name, "evaluate") ||
+                                          contains(name, "get") || contains(name, "assemble")))) {
+            continue;
+        }
+
+        if (result.globals.size() >= maximumGlobalMatches) {
+            result.truncated = true;
+            break;
+        }
+
+        result.globals.push_back(describeMethod(*method, "global"));
+    }
+
+    result.truncated |= result.globalFunctionsScanned < result.globalFunctions;
     const auto canCapture = [&] {
         if (declarations >= maximumDeclarations) {
             result.truncated = true;
@@ -1467,17 +1573,13 @@ CompositionCapabilityInspection InspectCompositionCapabilities()
         ++declarations;
         return true;
     };
-    for (const auto* name : roots) {
-        const auto* type = rtti->GetClass(name);
-        auto& target = result.targets.emplace_back(
-            CompositionCapabilityTarget{name, type != nullptr, classText(type), std::nullopt});
+    for (std::size_t index = 0; index < roots.size(); ++index) {
+        const auto& name = roots[index];
+        const auto* type = rtti->GetClass(RED4ext::CName(name.c_str()));
+        result.targets.push_back(
+            {name, type != nullptr, classText(type), index >= std::size(namedRoots)});
         if (!type) {
             continue;
-        }
-
-        if (type->GetName() == RED4ext::CName(MeshComponent::NAME) ||
-            type->GetName() == RED4ext::CName(SkinnedMeshComponent::NAME)) {
-            target.resourceSignatureCompatible = Detail::FindMeshChangeMethod(type).has_value();
         }
 
         for (auto* current = type; current; current = current->parent) {
@@ -1506,12 +1608,7 @@ CompositionCapabilityInspection InspectCompositionCapabilities()
                     return;
                 }
 
-                const auto& flags = method->flags;
-                info.methods.push_back(
-                    {nameText(method->shortName), nameText(method->fullName),
-                     classText(method->parent), DescribeCall(method), flags.isNative != 0,
-                     flags.isStatic != 0, flags.isPublic != 0, flags.isProtected != 0,
-                     flags.isPrivate != 0, flags.isEvent != 0, flags.isConst != 0});
+                info.methods.push_back(describeMethod(*method, classText(method->parent)));
             };
             for (const auto* method : current->funcs) {
                 if (!canCapture()) {

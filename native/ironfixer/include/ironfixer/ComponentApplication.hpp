@@ -32,6 +32,7 @@ struct CompositionMethodDeclaration {
     std::string fullName;
     std::string declaringClass;
     std::string signature;
+    std::string parameters;
     bool native;
     bool staticMethod;
     bool publicMethod;
@@ -68,23 +69,28 @@ struct CompositionCapabilityTarget {
     std::string requested;
     bool found;
     std::string resolvedName;
-    std::optional<bool> resourceSignatureCompatible;
+    bool discovered;
 };
 
-struct CompositionCapabilityInspection {
+struct AssemblyResolutionInspection {
     bool available = false;
     bool truncated = false;
     std::size_t missingDeclarations = 0;
     std::vector<CompositionCapabilityTarget> targets;
     std::vector<CompositionClassDeclaration> classes;
+    std::size_t nativeTypes{};
+    std::size_t nativeTypesScanned{};
+    std::size_t globalFunctions{};
+    std::size_t globalFunctionsScanned{};
+    std::vector<CompositionMethodDeclaration> globals;
 };
 
-/** [Temporary, VerifiedEngineContext] Inspect a bounded set of SDK-known composition
- * types and their deduplicated ancestry. Copy reflected methods, flags, signatures and
- * property declarations; check the established ChangeResource signature on rigid and
- * skinned classes. Never invoke methods, access instance values, instantiate classes,
- * load resources, or alter existing startup compatibility/admission. */
-[[nodiscard]] CompositionCapabilityInspection InspectCompositionCapabilities();
+/** [Temporary, VerifiedEngineContext] Inspect item factory, item data, preview and
+ * composition declarations, including their ancestry and bounded name-filtered native type
+ * and global function metadata. Copy signatures, parameter names and flags only.
+ * Never invoke a discovered operation, access instance values, instantiate, load resources,
+ * enumerate item records, or alter existing startup compatibility/admission. */
+[[nodiscard]] AssemblyResolutionInspection InspectAssemblyResolutionCapabilities();
 
 /** [Temporary] Result of the reflected resource read, not a mutation admission. */
 enum class MeshResourceReadStatus : std::uint8_t {
