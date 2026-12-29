@@ -2163,6 +2163,8 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                         std::size_t exactPairs = 0;
                         std::size_t crossPairs = 0;
                         std::size_t residualPairs = 0;
+                        std::size_t rigidCandidates = 0;
+                        std::size_t rigidProposed = 0;
                         std::size_t unchanged = 0;
                         std::size_t proposed = 0;
                         std::size_t unsupported = 0;
@@ -2204,6 +2206,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 }
 
                                 residualPairs += pair.residual ? 1 : 0;
+                                if (pair.rigidResource) {
+                                    ++rigidCandidates;
+                                    rigidProposed +=
+                                        pair.status == CorrespondencePlanStatus::Proposed ? 1 : 0;
+                                }
                                 retainedBindings += pair.retainedDifferentBindings ? 1 : 0;
                                 if (pair.status == CorrespondencePlanStatus::Unchanged) {
                                     ++unchanged;
@@ -2215,10 +2222,11 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
 
                                 sink->info("[Temporary] [CRP] pair; request={}; target={}; "
                                            "current={}; desired={}; crossName={}; "
-                                           "retainedDifferentBindings={}; residual={}; status={}",
+                                           "retainedDifferentBindings={}; residual={}; "
+                                           "rigidResource={}; status={}",
                                            id, index, pair.current, pair.desired, pair.crossName,
                                            pair.retainedDifferentBindings, pair.residual,
-                                           pairStatus(pair.status));
+                                           pair.rigidResource, pairStatus(pair.status));
                             }
 
                             for (const auto occurrence : group.unmatchedCurrent) {
@@ -2276,13 +2284,15 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                    projectedProperties[3], GetCurrentThreadId());
                         if (!applyCorrespondence) {
                             sink->info(
-                                "[Temporary] [RCP] Projection; request={}; residualPairs={}; "
+                                "[Temporary] [RRP] Projection; request={}; residualPairs={}; "
+                                "rigidCandidates={}; rigidProposed={}; rigidRejected={}; "
                                 "accepted=0; attempted=0",
-                                id, residualPairs);
+                                id, residualPairs, rigidCandidates, rigidProposed,
+                                rigidCandidates - rigidProposed);
                         }
 
                         display << (applyCorrespondence ? "\n[RCA] Projection: "
-                                                        : "\n[RCP] Projection: ")
+                                                        : "\n[RRP] Projection: ")
                                 << projectionStatus
                                 << "; complete=" << (projected.complete ? "true" : "false")
                                 << "; exact/cross pairs=" << exactPairs << "/" << crossPairs
@@ -2296,8 +2306,14 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; appearance=" << projectedProperties[0]
                                 << "; mask=" << projectedProperties[1]
                                 << "; enabled=" << projectedProperties[2]
-                                << "; resource=" << projectedProperties[3]
-                                << ". No write; see log.";
+                                << "; resource=" << projectedProperties[3];
+                        if (!applyCorrespondence) {
+                            display << "; rigid candidates/proposed/rejected=" << rigidCandidates
+                                    << "/" << rigidProposed << "/"
+                                    << rigidCandidates - rigidProposed;
+                        }
+
+                        display << ". No write; see log.";
                         if (!applyCorrespondence) {
                             const auto unmatched =
                                 InspectUnmatchedComponents(*result, inspection, projected);

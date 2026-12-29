@@ -228,6 +228,7 @@ struct CorrespondencePairPlan {
     bool retainedDifferentBindings;
     CorrespondencePlanStatus status;
     bool residual{};
+    bool rigidResource{};
 };
 
 struct CorrespondenceGroupPlan {
@@ -259,8 +260,9 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * projection retains the observed name and binding, requiring equal local pose and binding
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
- * skinned class and observed source/target catalogue evidence. The result is a diagnostic
- * projection. Both modes project supported residual evidence from the same inspection.
+ * skinned class and observed source/target catalogue evidence. Inspect also projects
+ * plain rigid resource-only pairs with singleton catalogues; these are diagnostic only.
+ * Both modes project supported residual evidence from the same inspection.
  * ExperimentalPartialBatch returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
  * proposed properties are included, even when authored coverage is incomplete. A complete

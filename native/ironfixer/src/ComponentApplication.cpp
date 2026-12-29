@@ -2069,7 +2069,8 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
     ComponentBatch projection{resolved.observation->assembly, {}};
     bool correspondenceValid = true;
     result.complete = true;
-    const auto hasAppearance = [&](RED4ext::ResourcePath path, RED4ext::CName appearance) {
+    const auto hasAppearance = [&](RED4ext::ResourcePath path, RED4ext::CName appearance,
+                                   bool singleton) {
         const auto found =
             std::ranges::find(inspection.resources, path, &MeshResourceObservation::path);
         const auto* snapshot = found == inspection.resources.end()
@@ -2079,8 +2080,11 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
             return std::optional<bool>{};
         }
 
-        return std::optional<bool>{std::ranges::count(snapshot->appearances, appearance,
-                                                      &MeshAppearanceInspection::name) == 1};
+        return std::optional<bool>{
+            (!singleton || (snapshot->path == path && snapshot->nullAppearances == 0 &&
+                            snapshot->appearances.size() == 1)) &&
+            std::ranges::count(snapshot->appearances, appearance,
+                               &MeshAppearanceInspection::name) == 1};
     };
     for (std::size_t groupIndex = 0; groupIndex < count; ++groupIndex) {
         const auto& group = comparison.comparisons[groupIndex];
@@ -2108,6 +2112,9 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
 
             const auto& current = projection.baseline.components[currentIndex].descriptor;
             const auto& desired = (*target.components)[desiredIndex];
+            pair.rigidResource = current.type == RED4ext::CName(MeshComponent::NAME) &&
+                                 desired.type == current.type && current.mesh && desired.mesh &&
+                                 current.mesh->mesh != desired.mesh->mesh;
             auto projected = desired;
             if (edge) {
                 const auto compatibleBinding = [](const CrossNameBindingEvidence& binding) {
@@ -2151,16 +2158,30 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                 return std::holds_alternative<RED4ext::ResourcePath>(value);
             });
             if (resource) {
+                // RRA established a single rigid resource-only trial, not mixed-batch
+                // execution. Keep rigid proposals out of the executable projection.
+                const bool rigid =
+                    mode == CorrespondencePlanningMode::Inspect && pair.rigidResource;
                 if (!target.allowMeshResourceReplacement ||
                     comparison.identity.context != ItemOwnerContext::World ||
-                    current.type != RED4ext::CName(SkinnedMeshComponent::NAME)) {
+                    (!rigid && current.type != RED4ext::CName(SkinnedMeshComponent::NAME))) {
                     pair.status = PairStatus::UnsupportedResourceClass;
                     return;
                 }
 
-                const auto original = hasAppearance(current.mesh->mesh, current.mesh->appearance);
+                if (rigid && (values.size() != 1 ||
+                              std::ranges::count_if(*target.components, [&](const auto& other) {
+                                  return other.mesh && other.type == desired.type &&
+                                         other.name == desired.name;
+                              }) != 1)) {
+                    pair.status = PairStatus::UnsupportedFields;
+                    return;
+                }
+
+                const auto original =
+                    hasAppearance(current.mesh->mesh, current.mesh->appearance, rigid);
                 const auto replacement =
-                    hasAppearance(projected.mesh->mesh, projected.mesh->appearance);
+                    hasAppearance(projected.mesh->mesh, projected.mesh->appearance, rigid);
                 if (!original || !replacement) {
                     pair.status = PairStatus::ResourceEvidenceUnavailable;
                     return;
