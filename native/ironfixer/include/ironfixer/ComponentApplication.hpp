@@ -69,10 +69,10 @@ struct CompositionCapabilityTarget {
     std::string requested;
     bool found;
     std::string resolvedName;
-    bool discovered;
+    std::string source;
 };
 
-struct AssemblyResolutionInspection {
+struct PreviewLoaderInspection {
     bool available = false;
     bool truncated = false;
     std::size_t missingDeclarations = 0;
@@ -85,12 +85,12 @@ struct AssemblyResolutionInspection {
     std::vector<CompositionMethodDeclaration> globals;
 };
 
-/** [Temporary, VerifiedEngineContext] Inspect item factory, item data, preview and
- * composition declarations, including their ancestry and bounded name-filtered native type
- * and global function metadata. Copy signatures, parameter names and flags only.
+/** [Temporary, VerifiedEngineContext] Inspect preview loader, listener and preset
+ * declarations, their ancestry, direct loader declaration types, and bounded name-filtered
+ * native type and global function metadata. Copy signatures, parameter names and flags only.
  * Never invoke a discovered operation, access instance values, instantiate, load resources,
  * enumerate item records, or alter existing startup compatibility/admission. */
-[[nodiscard]] AssemblyResolutionInspection InspectAssemblyResolutionCapabilities();
+[[nodiscard]] PreviewLoaderInspection InspectPreviewLoaderCapabilities();
 
 /** [Temporary] Result of the reflected resource read, not a mutation admission. */
 enum class MeshResourceReadStatus : std::uint8_t {

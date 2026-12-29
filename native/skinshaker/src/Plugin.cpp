@@ -74,25 +74,24 @@ std::filesystem::path GetLogPath(RED4ext::v1::PluginHandle pluginHandle)
 
 // [Temporary, VerifiedEngineContext] Diagnostic only: a missing declaration must not disable
 // the already validated appearance pipeline. The async sink owns the formatted messages.
-void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
+void LogPreviewLoaderCapabilities(spdlog::logger& sink)
 {
     try {
-        const auto inspection = IronFixer::InspectAssemblyResolutionCapabilities();
+        const auto inspection = IronFixer::InspectPreviewLoaderCapabilities();
         std::size_t missingTargets = 0;
         std::size_t methods = 0;
         std::size_t properties = 0;
         for (const auto& target : inspection.targets) {
             missingTargets += !target.found;
-            sink.info("[Temporary] [NAR] target; requested={}; found={}; resolved={}; "
+            sink.info("[Temporary] [PLI] target; requested={}; found={}; resolved={}; "
                       "source={}",
-                      target.requested, target.found, target.resolvedName,
-                      target.discovered ? "native-type-discovery" : "named");
+                      target.requested, target.found, target.resolvedName, target.source);
         }
 
         for (const auto& type : inspection.classes) {
             methods += type.methods.size();
             properties += type.properties.size();
-            sink.info("[Temporary] [NAR] class; name={}; parent={}; native={}; abstract={}; "
+            sink.info("[Temporary] [PLI] class; name={}; parent={}; native={}; abstract={}; "
                       "declaredMethods={}; capturedMethods={}; declaredProperties={}; "
                       "capturedProperties={}",
                       type.name, type.parent, type.native, type.abstract, type.declaredMethods,
@@ -100,7 +99,7 @@ void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
 
             for (const auto& method : type.methods) {
                 sink.info(
-                    "[Temporary] [NAR] method; class={}; declaringClass={}; name={}; "
+                    "[Temporary] [PLI] method; class={}; declaringClass={}; name={}; "
                     "fullName={}; signature={}; parameters=[{}]; native={}; static={}; public={}; "
                     "protected={}; private={}; event={}; const={}",
                     type.name, method.declaringClass, method.name, method.fullName,
@@ -110,7 +109,7 @@ void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
             }
 
             for (const auto& property : type.properties) {
-                sink.info("[Temporary] [NAR] property; class={}; declaringClass={}; name={}; "
+                sink.info("[Temporary] [PLI] property; class={}; declaringClass={}; name={}; "
                           "type={}; scripted={}; public={}; protected={}; private={}; "
                           "notSerializable={}; overriding={}",
                           type.name, property.declaringClass, property.name, property.type,
@@ -120,7 +119,7 @@ void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
         }
 
         for (const auto& method : inspection.globals) {
-            sink.info("[Temporary] [NAR] global; name={}; fullName={}; signature={}; "
+            sink.info("[Temporary] [PLI] global; name={}; fullName={}; signature={}; "
                       "parameters=[{}]; native={}; static={}; public={}; protected={}; "
                       "private={}; event={}; const={}",
                       method.name, method.fullName, method.signature, method.parameters,
@@ -129,7 +128,7 @@ void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
                       method.constMethod);
         }
 
-        sink.info("[Temporary] [NAR] Native assembly resolution; available={}; targets={}; "
+        sink.info("[Temporary] [PLI] Preview loader capabilities; available={}; targets={}; "
                   "missingTargets={}; classes={}; methods={}; properties={}; "
                   "nativeTypesScanned={}/{}; globalFunctionsScanned={}/{}; globalMatches={}; "
                   "truncated={}; missingDeclarations={}; invoked=0; attempted=0; thread={}",
@@ -139,10 +138,10 @@ void LogAssemblyResolutionCapabilities(spdlog::logger& sink)
                   inspection.globalFunctions, inspection.globals.size(), inspection.truncated,
                   inspection.missingDeclarations, GetCurrentThreadId());
     } catch (const std::exception& error) {
-        sink.warn("[Temporary] [NAR] inspection failed; error={}; invoked=0; attempted=0",
+        sink.warn("[Temporary] [PLI] inspection failed; error={}; invoked=0; attempted=0",
                   error.what());
     } catch (...) {
-        sink.warn("[Temporary] [NAR] inspection failed; invoked=0; attempted=0");
+        sink.warn("[Temporary] [PLI] inspection failed; invoked=0; attempted=0");
     }
 }
 
@@ -165,7 +164,7 @@ bool StartAppearanceProcessing(PluginState& state)
 
         if (compatible && state.flights->Activate()) {
             state.execution = std::make_unique<SkinShaker::ExecutionHost>();
-            LogAssemblyResolutionCapabilities(*state.resolutionLogger);
+            LogPreviewLoaderCapabilities(*state.resolutionLogger);
             return true;
         }
 

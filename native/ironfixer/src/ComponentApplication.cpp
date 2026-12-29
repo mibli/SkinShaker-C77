@@ -1407,53 +1407,42 @@ std::vector<ComponentCallFinding> CheckComponentCalls()
     return findings;
 }
 
-AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
+PreviewLoaderInspection InspectPreviewLoaderCapabilities()
 {
-    AssemblyResolutionInspection result;
+    PreviewLoaderInspection result;
     auto* rtti = RED4ext::CRTTISystem::Get();
     if (!rtti) {
         return result;
     }
 
     result.available = true;
-    // [Temporary] SDK-known roots, observed script names, and explicitly unconfirmed
-    // suggested names. This is a declaration census, not a production registry.
-    constexpr const char* namedRoots[] = {"gameItemFactorySystem",
-                                          "gameIItemFactorySystem",
-                                          "gameItemFactorySystemPool",
-                                          "gameItemID",
-                                          "gameItemData",
-                                          "gameInnerItemData",
-                                          "gameUniqueItemData",
-                                          "gamePreviewItemData",
-                                          "gameStackedItemData",
-                                          "gameInventoryItemData",
-                                          "gameuiItemPreviewGameController",
-                                          "gameuiBaseGarmentItemPreviewGameController",
-                                          "gameuiWardrobeSetPreviewGameController",
-                                          "InventoryItemPreviewData",
-                                          "gameItemPreviewManager",
-                                          "entAppearanceProxy",
-                                          "entEntitySystem",
-                                          "ScriptGameInstance",
-                                          "gameGameInstance",
-                                          "gameTransactionSystem",
-                                          "gameITransactionSystem",
-                                          "entEntity",
-                                          "entComponentsStorage",
-                                          "entEntityTemplate",
-                                          "entTemplateAppearance",
-                                          "appearanceAppearanceResource",
-                                          "appearanceAppearanceDefinition",
-                                          "appearanceAppearancePart",
-                                          "appearanceAppearancePartOverrides",
-                                          "appearanceCookedAppearanceData",
-                                          "gameVisualTagsAppearanceNamesPreset",
-                                          "gameAppearanceNameVisualTagsPreset",
-                                          "gameEntityTemplateDefaultAppearancePreset",
-                                          "gameItemObject",
-                                          "netEntitySystem",
-                                          "gameSpawnRequestResult"};
+    // [Temporary] SDK-known loader/listener roots, observed script entry points, and
+    // declarative preset payloads. This is a declaration census, not a production registry.
+    constexpr const char* namedRoots[] = {
+        "gameuiIUIObjectsLoaderSystem",
+        "gameuiUIObjectsLoaderSystem",
+        "gameuiIUIObjectsLoaderSystemListener",
+        "UIObjectsLoaderSystemListener",
+        "itempreviewUIObjectsLoaderSystemListener",
+        "puppetpreviewPuppetPreview_UIObjectsLoaderSystemListener",
+        "gameuiItemPreviewGameController",
+        "gameuiPreviewGameController",
+        "gameuiBaseGarmentItemPreviewGameController",
+        "gameuiWardrobeSetPreviewGameController",
+        "InventoryItemPreviewData",
+        "ItemPreviewHelper",
+        "ScriptGameInstance",
+        "gameVisualTagsAppearanceNamesPreset",
+        "gameVisualTagsAppearanceNamesPreset_Entity",
+        "gameVisualTagsAppearanceNamesPreset_TagsAppearances",
+        "gameAppearanceNameVisualTagsPreset",
+        "gameAppearanceNameVisualTagsPreset_Entity",
+        "gameAppearanceNameVisualTagsPreset_AppearanceTags",
+        "gameEntityTemplateDefaultAppearancePreset",
+        "gameDefaultAppearancePreset_Entity",
+        "gameEntityTemplateToAppearancesAndColorVariantsMap",
+        "gameEntityToAppearancesAndColorVariantsMapEntry",
+        "gameEntityAppearanceColorVariantsArray"};
     constexpr std::size_t maximumClasses = 128;
     constexpr std::size_t maximumDeclarations = 3072;
     constexpr std::uint32_t maximumMetadataScan = 100000;
@@ -1481,13 +1470,14 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
     const auto contains = [](const std::string& value, const char* text) {
         return value.find(text) != std::string::npos;
     };
-    const auto assemblyName = [&](const std::string& value) {
+    const auto previewName = [&](const std::string& value) {
         const auto name = lower(value);
-        return contains(name, "itemfactory") || contains(name, "itempreview") ||
-               contains(name, "itemassembl") || contains(name, "appearanceproxy") ||
-               contains(name, "appearanceresolv") || contains(name, "appearancebuild") ||
-               contains(name, "entityassembl") || contains(name, "appearancecomp") ||
-               contains(name, "itemspawn");
+        return contains(name, "uiobjectsloader") || contains(name, "itempreview") ||
+               contains(name, "puppetpreview") || contains(name, "previewrequest") ||
+               contains(name, "previewresult") || contains(name, "visualtagsappearance") ||
+               contains(name, "appearancenamevisualtags") ||
+               contains(name, "entitytemplatedefaultappearance") ||
+               contains(name, "entitytemplatetoappearances");
     };
 
     // Discover related names from public RTTI metadata, never from item/asset catalogues.
@@ -1503,7 +1493,7 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
         }
 
         auto name = nameText(type->GetName());
-        if (!assemblyName(name) || std::ranges::find(roots, name) != roots.end()) {
+        if (!previewName(name) || std::ranges::find(roots, name) != roots.end()) {
             continue;
         }
 
@@ -1516,6 +1506,81 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
     }
 
     result.truncated |= result.nativeTypesScanned < result.nativeTypes;
+
+    // Follow only one hop from loader/listener declarations, not from arbitrary
+    // preview UI classes. Unwrap public RTTI array/handle types, never instance data.
+    const auto discoveredEnd = roots.size();
+    constexpr std::size_t maximumReferencedTypes = 32;
+    const auto captureReference = [&](const RED4ext::rtti::IType* type) {
+        using Kind = RED4ext::rtti::ERTTIType;
+        for (std::size_t depth = 0; type && depth < 8; ++depth) {
+            switch (type->GetType()) {
+            case Kind::Class: {
+                auto name = nameText(type->GetName());
+                if (std::ranges::find(roots, name) == roots.end()) {
+                    if (roots.size() - discoveredEnd >= maximumReferencedTypes) {
+                        result.truncated = true;
+                    } else {
+                        roots.push_back(std::move(name));
+                    }
+                }
+                return;
+            }
+            case Kind::Array:
+            case Kind::StaticArray:
+            case Kind::NativeArray:
+                type = static_cast<const RED4ext::CRTTIBaseArrayType*>(type)->GetInnerType();
+                break;
+            case Kind::Handle:
+                type = static_cast<const RED4ext::CRTTIHandleType*>(type)->GetInnerType();
+                break;
+            case Kind::WeakHandle:
+                type = static_cast<const RED4ext::CRTTIWeakHandleType*>(type)->GetInnerType();
+                break;
+            default:
+                return;
+            }
+        }
+        result.truncated |= type != nullptr;
+    };
+    for (std::size_t index = 0; index < discoveredEnd; ++index) {
+        if (!contains(lower(roots[index]), "uiobjectsloader")) {
+            continue;
+        }
+        const auto* type = rtti->GetClass(RED4ext::CName(roots[index].c_str()));
+        if (!type) {
+            continue;
+        }
+        const auto inspectMethodTypes = [&](const RED4ext::CClassFunction* method) {
+            if (!method) {
+                return;
+            }
+            if (method->returnType) {
+                captureReference(method->returnType->type);
+            }
+            for (const auto* parameter : method->params) {
+                if (parameter) {
+                    captureReference(parameter->type);
+                }
+            }
+        };
+        for (const auto* method : type->funcs) {
+            inspectMethodTypes(method);
+        }
+        for (const auto* method : type->staticFuncs) {
+            inspectMethodTypes(method);
+        }
+        for (const auto* property : type->props) {
+            if (property) {
+                captureReference(property->type);
+            }
+        }
+        for (const auto* property : type->overriddenProps) {
+            if (property) {
+                captureReference(property->type);
+            }
+        }
+    }
 
     const auto describeMethod = [&](const RED4ext::CBaseFunction& method, std::string declaring) {
         std::string parameters;
@@ -1535,7 +1600,7 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
             flags.isPrivate != 0,       flags.isEvent != 0,        flags.isConst != 0};
     };
 
-    // Global functions can be entry points even when the factory class declares no methods.
+    // Global script helpers may provide a loader boundary absent from class methods.
     RED4ext::DynArray<RED4ext::CBaseFunction*> globals;
     rtti->GetGlobalFunctions(globals);
     result.globalFunctions = globals.Size();
@@ -1547,11 +1612,7 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
         }
 
         const auto fullName = nameText(method->fullName);
-        const auto name = lower(fullName);
-        if (!assemblyName(fullName) && !(contains(name, "appearance") &&
-                                         (contains(name, "resolve") || contains(name, "select") ||
-                                          contains(name, "build") || contains(name, "evaluate") ||
-                                          contains(name, "get") || contains(name, "assemble")))) {
+        if (!previewName(fullName)) {
             continue;
         }
 
@@ -1576,8 +1637,11 @@ AssemblyResolutionInspection InspectAssemblyResolutionCapabilities()
     for (std::size_t index = 0; index < roots.size(); ++index) {
         const auto& name = roots[index];
         const auto* type = rtti->GetClass(RED4ext::CName(name.c_str()));
-        result.targets.push_back(
-            {name, type != nullptr, classText(type), index >= std::size(namedRoots)});
+        result.targets.push_back({name, type != nullptr, classText(type),
+                                  index < std::size(namedRoots)
+                                      ? "named"
+                                      : (index < discoveredEnd ? "native-type-discovery"
+                                                               : "loader-declaration-reference")});
         if (!type) {
             continue;
         }
