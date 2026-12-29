@@ -1406,6 +1406,162 @@ std::vector<ComponentCallFinding> CheckComponentCalls()
     return findings;
 }
 
+CompositionCapabilityInspection InspectCompositionCapabilities()
+{
+    CompositionCapabilityInspection result;
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return result;
+    }
+
+    result.available = true;
+    // [Temporary] SDK-declared composition types and classes observed in ACD.
+    // These are inspection roots only, never a production registry or capability allowlist.
+    constexpr const char* roots[] = {"entMeshComponent",
+                                     "entSkinnedMeshComponent",
+                                     "entHardTransformBinding",
+                                     "entSkinningBinding",
+                                     "entITransformBinding",
+                                     "entIBinding",
+                                     "entIPlacedComponent",
+                                     "entIVisualComponent",
+                                     "entIComponent",
+                                     "entAnimatedComponent",
+                                     "entAppearanceProxyMeshComponent",
+                                     "entEffectSpawnerComponent",
+                                     "entSlotComponent",
+                                     "entVisualControllerComponent",
+                                     "WorldWidgetComponent",
+                                     "entEntity",
+                                     "entComponentsStorage",
+                                     "entEntityTemplate",
+                                     "appearanceAppearanceResource",
+                                     "appearanceAppearanceDefinition",
+                                     "appearanceAppearancePart",
+                                     "appearanceAppearancePartOverrides",
+                                     "appearanceCookedAppearanceData",
+                                     "entAppearanceEvent",
+                                     "entAppearanceChangeFinishEvent",
+                                     "gameItemObject",
+                                     "gameweaponObject"};
+    constexpr std::size_t maximumClasses = 128;
+    constexpr std::size_t maximumDeclarations = 3072;
+    std::size_t declarations = 0;
+    std::vector<const RED4ext::CClass*> visited;
+    const auto nameText = [](RED4ext::CName name) -> std::string {
+        if (const auto* text = name.ToString(); text && *text) {
+            return text;
+        }
+
+        return std::to_string(name.hash);
+    };
+    const auto classText = [&](const RED4ext::CClass* type) -> std::string {
+        return type ? nameText(type->GetName()) : "n/a";
+    };
+    const auto canCapture = [&] {
+        if (declarations >= maximumDeclarations) {
+            result.truncated = true;
+            return false;
+        }
+
+        ++declarations;
+        return true;
+    };
+    for (const auto* name : roots) {
+        const auto* type = rtti->GetClass(name);
+        auto& target = result.targets.emplace_back(
+            CompositionCapabilityTarget{name, type != nullptr, classText(type), std::nullopt});
+        if (!type) {
+            continue;
+        }
+
+        if (type->GetName() == RED4ext::CName(MeshComponent::NAME) ||
+            type->GetName() == RED4ext::CName(SkinnedMeshComponent::NAME)) {
+            target.resourceSignatureCompatible = Detail::FindMeshChangeMethod(type).has_value();
+        }
+
+        for (auto* current = type; current; current = current->parent) {
+            if (std::ranges::find(visited, current) != visited.end()) {
+                break;
+            }
+
+            if (visited.size() >= maximumClasses) {
+                result.truncated = true;
+                break;
+            }
+
+            visited.push_back(current);
+            auto& info = result.classes.emplace_back(CompositionClassDeclaration{
+                classText(current),
+                classText(current->parent),
+                current->flags.isNative != 0,
+                current->flags.isAbstract != 0,
+                static_cast<std::size_t>(current->funcs.Size()) + current->staticFuncs.Size(),
+                static_cast<std::size_t>(current->props.Size()) + current->overriddenProps.Size(),
+                {},
+                {}});
+            const auto captureMethod = [&](const RED4ext::CClassFunction* method) {
+                if (!method) {
+                    ++result.missingDeclarations;
+                    return;
+                }
+
+                const auto& flags = method->flags;
+                info.methods.push_back(
+                    {nameText(method->shortName), nameText(method->fullName),
+                     classText(method->parent), DescribeCall(method), flags.isNative != 0,
+                     flags.isStatic != 0, flags.isPublic != 0, flags.isProtected != 0,
+                     flags.isPrivate != 0, flags.isEvent != 0, flags.isConst != 0});
+            };
+            for (const auto* method : current->funcs) {
+                if (!canCapture()) {
+                    break;
+                }
+
+                captureMethod(method);
+            }
+            for (const auto* method : current->staticFuncs) {
+                if (!canCapture()) {
+                    break;
+                }
+
+                captureMethod(method);
+            }
+
+            const auto captureProperty = [&](const RED4ext::CProperty* property) {
+                if (!property) {
+                    ++result.missingDeclarations;
+                    return;
+                }
+
+                const auto& flags = property->flags;
+                info.properties.push_back(
+                    {nameText(property->name),
+                     property->type ? nameText(property->type->GetName()) : "n/a",
+                     classText(property->parent), flags.isScripted != 0, flags.isPublic != 0,
+                     flags.isProtected != 0, flags.isPrivate != 0, flags.notSerializable != 0,
+                     flags.isOverriding != 0});
+            };
+            for (const auto* property : current->props) {
+                if (!canCapture()) {
+                    break;
+                }
+
+                captureProperty(property);
+            }
+            for (const auto* property : current->overriddenProps) {
+                if (!canCapture()) {
+                    break;
+                }
+
+                captureProperty(property);
+            }
+        }
+    }
+
+    return result;
+}
+
 ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                  bool previewPeerEvidence)
 {

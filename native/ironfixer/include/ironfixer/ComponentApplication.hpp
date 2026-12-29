@@ -26,6 +26,66 @@ struct ComponentCallFinding {
  */
 [[nodiscard]] std::vector<ComponentCallFinding> CheckComponentCalls();
 
+/** [Temporary] Owned reflected declaration, not an invocable function or property handle. */
+struct CompositionMethodDeclaration {
+    std::string name;
+    std::string fullName;
+    std::string declaringClass;
+    std::string signature;
+    bool native;
+    bool staticMethod;
+    bool publicMethod;
+    bool protectedMethod;
+    bool privateMethod;
+    bool event;
+    bool constMethod;
+};
+
+struct CompositionPropertyDeclaration {
+    std::string name;
+    std::string type;
+    std::string declaringClass;
+    bool scripted;
+    bool publicProperty;
+    bool protectedProperty;
+    bool privateProperty;
+    bool notSerializable;
+    bool overriding;
+};
+
+struct CompositionClassDeclaration {
+    std::string name;
+    std::string parent;
+    bool native;
+    bool abstract;
+    std::size_t declaredMethods;
+    std::size_t declaredProperties;
+    std::vector<CompositionMethodDeclaration> methods;
+    std::vector<CompositionPropertyDeclaration> properties;
+};
+
+struct CompositionCapabilityTarget {
+    std::string requested;
+    bool found;
+    std::string resolvedName;
+    std::optional<bool> resourceSignatureCompatible;
+};
+
+struct CompositionCapabilityInspection {
+    bool available = false;
+    bool truncated = false;
+    std::size_t missingDeclarations = 0;
+    std::vector<CompositionCapabilityTarget> targets;
+    std::vector<CompositionClassDeclaration> classes;
+};
+
+/** [Temporary, VerifiedEngineContext] Inspect a bounded set of SDK-known composition
+ * types and their deduplicated ancestry. Copy reflected methods, flags, signatures and
+ * property declarations; check the established ChangeResource signature on rigid and
+ * skinned classes. Never invoke methods, access instance values, instantiate classes,
+ * load resources, or alter existing startup compatibility/admission. */
+[[nodiscard]] CompositionCapabilityInspection InspectCompositionCapabilities();
+
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
  * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same
  * occurrence may be changed in appearance, mask, enabled order. Initial enabled=false is not

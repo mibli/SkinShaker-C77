@@ -72,6 +72,68 @@ std::filesystem::path GetLogPath(RED4ext::v1::PluginHandle pluginHandle)
     return std::filesystem::path(modulePath).parent_path() / L"SkinShaker.log";
 }
 
+// [Temporary, VerifiedEngineContext] Diagnostic only: a missing declaration must not disable
+// the already validated appearance pipeline. The async sink owns the formatted messages.
+void LogCompositionCapabilities(spdlog::logger& sink)
+{
+    try {
+        const auto inspection = IronFixer::InspectCompositionCapabilities();
+        std::size_t missingTargets = 0;
+        std::size_t methods = 0;
+        std::size_t properties = 0;
+        for (const auto& target : inspection.targets) {
+            missingTargets += !target.found;
+            sink.info("[Temporary] [NCI] target; requested={}; found={}; resolved={}; "
+                      "resourceSignatureCompatible={}",
+                      target.requested, target.found, target.resolvedName,
+                      target.resourceSignatureCompatible
+                          ? (*target.resourceSignatureCompatible ? "true" : "false")
+                          : "n/a");
+        }
+
+        for (const auto& type : inspection.classes) {
+            methods += type.methods.size();
+            properties += type.properties.size();
+            sink.info("[Temporary] [NCI] class; name={}; parent={}; native={}; abstract={}; "
+                      "declaredMethods={}; capturedMethods={}; declaredProperties={}; "
+                      "capturedProperties={}",
+                      type.name, type.parent, type.native, type.abstract, type.declaredMethods,
+                      type.methods.size(), type.declaredProperties, type.properties.size());
+
+            for (const auto& method : type.methods) {
+                sink.info("[Temporary] [NCI] method; class={}; declaringClass={}; name={}; "
+                          "fullName={}; signature={}; native={}; static={}; public={}; "
+                          "protected={}; private={}; event={}; const={}",
+                          type.name, method.declaringClass, method.name, method.fullName,
+                          method.signature, method.native, method.staticMethod, method.publicMethod,
+                          method.protectedMethod, method.privateMethod, method.event,
+                          method.constMethod);
+            }
+
+            for (const auto& property : type.properties) {
+                sink.info("[Temporary] [NCI] property; class={}; declaringClass={}; name={}; "
+                          "type={}; scripted={}; public={}; protected={}; private={}; "
+                          "notSerializable={}; overriding={}",
+                          type.name, property.declaringClass, property.name, property.type,
+                          property.scripted, property.publicProperty, property.protectedProperty,
+                          property.privateProperty, property.notSerializable, property.overriding);
+            }
+        }
+
+        sink.info("[Temporary] [NCI] Native composition capabilities; available={}; targets={}; "
+                  "missingTargets={}; classes={}; methods={}; properties={}; truncated={}; "
+                  "missingDeclarations={}; invoked=0; attempted=0; thread={}",
+                  inspection.available, inspection.targets.size(), missingTargets,
+                  inspection.classes.size(), methods, properties, inspection.truncated,
+                  inspection.missingDeclarations, GetCurrentThreadId());
+    } catch (const std::exception& error) {
+        sink.warn("[Temporary] [NCI] inspection failed; error={}; invoked=0; attempted=0",
+                  error.what());
+    } catch (...) {
+        sink.warn("[Temporary] [NCI] inspection failed; invoked=0; attempted=0");
+    }
+}
+
 // [MainThread] Run once before draining queued notifications or submitting any work.
 bool StartAppearanceProcessing(PluginState& state)
 {
@@ -91,6 +153,7 @@ bool StartAppearanceProcessing(PluginState& state)
 
         if (compatible && state.flights->Activate()) {
             state.execution = std::make_unique<SkinShaker::ExecutionHost>();
+            LogCompositionCapabilities(*state.resolutionLogger);
             return true;
         }
 
@@ -312,7 +375,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle pluginHandle,
         state->lifecycleLogger->info(
             "SkinShaker initialized, awaiting component validation; "
             "MGB/MCV/MGB2/MFI/RFI/ACI/MRB/ABP/ABL/ABR/ALE/ARR/CCC/SCR/RCE/CCR/CRP/CBA/CDA/DFI/RSE/"
-            "RCR/RCP/RCA/UCC/CSC/ACD "
+            "RCR/RCP/RCA/UCC/CSC/ACD/NCI "
             "mixed batch, compatibility comparison and shared-appearance round trip probes "
             "available.");
         state->lifecycleLogger->flush();
