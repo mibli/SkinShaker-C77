@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace IronFixer {
 
@@ -2298,6 +2299,57 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
     }
 
     result.changes = std::move(projection.changes);
+    return result;
+}
+
+std::vector<AuthoredTransformPairEvidence>
+InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
+                         const CorrespondencePlanInspection& projection)
+{
+    std::vector<AuthoredTransformPairEvidence> result;
+    if (!resolved.observation || projection.groups.size() != resolved.targets.size()) {
+        return result;
+    }
+
+    const auto& assembly = resolved.observation->assembly.components;
+    const auto finite = [](const auto& values) {
+        return std::ranges::all_of(values, [](float value) { return std::isfinite(value); });
+    };
+    for (std::size_t target = 0; target < projection.groups.size(); ++target) {
+        const auto& definition = resolved.targets[target].components;
+        if (!definition) {
+            continue;
+        }
+
+        for (const auto& pair : projection.groups[target].pairs) {
+            if (pair.current >= assembly.size() || pair.desired >= definition->size()) {
+                continue;
+            }
+
+            const auto& current = assembly[pair.current].descriptor;
+            const auto& desired = (*definition)[pair.desired];
+            auto& evidence = result.emplace_back(AuthoredTransformPairEvidence{
+                target, pair, current.name, desired.name, current.placement, desired.placement,
+                {}, {}, {}, {}, current.skinning == desired.skinning});
+            if (!current.placement || !desired.placement) {
+                continue;
+            }
+
+            const auto& left = *current.placement;
+            const auto& right = *desired.placement;
+            evidence.samePosition = left.positionBits == right.positionBits;
+            evidence.sameParent = left.parent == right.parent;
+            if (finite(left.rotation) && finite(right.rotation)) {
+                evidence.sameRotation = left.rotation == right.rotation;
+            }
+
+            if (left.diagnosticVisualScale && right.diagnosticVisualScale &&
+                finite(*left.diagnosticVisualScale) && finite(*right.diagnosticVisualScale)) {
+                evidence.sameVisualScale = left.diagnosticVisualScale == right.diagnosticVisualScale;
+            }
+        }
+    }
+
     return result;
 }
 

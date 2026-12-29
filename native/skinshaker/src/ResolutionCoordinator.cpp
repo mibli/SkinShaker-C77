@@ -760,6 +760,76 @@ std::string LogComponentSubtrees(spdlog::logger& sink, std::uint64_t request,
     return summary;
 }
 
+// [Temporary, WorkerThread] Report authored local values independently of binding differences.
+std::string LogAuthoredTransforms(spdlog::logger& sink, std::uint64_t request,
+                                  std::span<const AuthoredTransformPairEvidence> evidence)
+{
+    const auto values = [](const auto& array) {
+        if (!array) {
+            return std::string("n/a");
+        }
+
+        std::string text = "[";
+        for (const auto value : *array) {
+            if (text.size() > 1) {
+                text += ",";
+            }
+
+            text += fmt::format("{}", value);
+        }
+
+        return text + "]";
+    };
+    const auto label = [](const std::optional<bool>& equal) {
+        return !equal ? "n/a" : *equal ? "same" : "different";
+    };
+    std::array<std::size_t, 4> comparable{}, different{};
+    std::size_t absent = 0;
+    std::size_t oneSided = 0;
+    std::size_t skinningDifferent = 0;
+    for (const auto& entry : evidence) {
+        const auto& current = entry.currentPlacement;
+        const auto& desired = entry.desiredPlacement;
+        absent += !current && !desired;
+        oneSided += current.has_value() != desired.has_value();
+        skinningDifferent += !entry.sameSkinning;
+        const std::array comparisons{entry.samePosition, entry.sameRotation,
+                                     entry.sameVisualScale, entry.sameParent};
+        for (std::size_t index = 0; index < comparisons.size(); ++index) {
+            comparable[index] += comparisons[index].has_value();
+            different[index] += comparisons[index] == false;
+        }
+
+        // Raw fixed-point position and quaternion components, not an inferred world transform.
+        sink.info("[Temporary] [ATR] pair; request={}; target={}; current={}; desired={}; "
+                  "currentName={}; desiredName={}; crossName={}; status={}; "
+                  "position={}; rotation={}; visualScale={}; parent={}; skinning={}; "
+                  "positionBits={}/{}; quaternion={}/{}; scale={}/{}; parentName={}/{}",
+                  request, entry.target, entry.pair.current, entry.pair.desired,
+                  DisplayName(entry.currentName), DisplayName(entry.desiredName), entry.pair.crossName,
+                  static_cast<unsigned>(entry.pair.status), label(entry.samePosition),
+                  label(entry.sameRotation), label(entry.sameVisualScale), label(entry.sameParent),
+                  entry.sameSkinning ? "same" : "different",
+                  values(current ? std::optional{current->positionBits} : std::nullopt),
+                  values(desired ? std::optional{desired->positionBits} : std::nullopt),
+                  values(current ? std::optional{current->rotation} : std::nullopt),
+                  values(desired ? std::optional{desired->rotation} : std::nullopt),
+                  values(current ? current->diagnosticVisualScale : std::nullopt),
+                  values(desired ? desired->diagnosticVisualScale : std::nullopt),
+                  current && current->parent ? DisplayName(current->parent->name) : "n/a",
+                  desired && desired->parent ? DisplayName(desired->parent->name) : "n/a");
+    }
+
+    const auto summary = fmt::format(
+        "[ATR] Transform evidence: pairs={}; placement absent/one-sided={}/{}; "
+        "position different/comparable={}/{}; rotation={}/{}; visualScale={}/{}; "
+        "parent={}/{}; skinning different={}; accepted=0. No write; see log.",
+        evidence.size(), absent, oneSided, different[0], comparable[0], different[1],
+        comparable[1], different[2], comparable[2], different[3], comparable[3], skinningDifferent);
+    sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
+    return summary;
+}
+
 // [Temporary, WorkerThread] Composition requirements, not an execution recipe.
 std::string LogAuthoredCompositionDelta(spdlog::logger& sink, std::uint64_t request,
                                         const AuthoredCompositionDelta& delta,
@@ -2317,10 +2387,13 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 InspectComponentSubtrees(*result, projected, unmatched);
                             const auto delta = InspectAuthoredCompositionDelta(*result, projected,
                                                                                unmatched, regions);
+                            const auto transforms = InspectAuthoredTransforms(*result, projected);
                             display << '\n'
                                     << LogUnmatchedComponents(*sink, id, *result, unmatched) << '\n'
                                     << LogComponentSubtrees(*sink, id, regions) << '\n'
-                                    << LogAuthoredCompositionDelta(*sink, id, delta, regions);
+                                    << LogAuthoredCompositionDelta(*sink, id, delta, regions)
+                                    << '\n'
+                                    << LogAuthoredTransforms(*sink, id, transforms);
                         }
                         if (applyCorrespondence) {
                             sink->info("[Temporary] [RBA] worker admission; request={}; "

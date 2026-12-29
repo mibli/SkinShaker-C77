@@ -138,6 +138,11 @@ struct ComponentDescriptorReader {
                                       local.Position.z.Bits};
             placement.rotation = {local.Orientation.i, local.Orientation.j, local.Orientation.k,
                                   local.Orientation.r};
+            if (type->IsA(mesh)) {
+                const auto& scale =
+                    static_cast<const RED4ext::ent::MeshComponent&>(base).visualScale;
+                placement.diagnosticVisualScale = std::array{scale.X, scale.Y, scale.Z};
+            }
 
             if (!ReadBinding(value.parentTransform.GetPtr(), placement.parent)) {
                 return false;

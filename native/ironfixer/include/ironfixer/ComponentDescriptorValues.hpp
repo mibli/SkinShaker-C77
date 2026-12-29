@@ -39,7 +39,15 @@ template <class Name> struct PlacementDescriptorValues {
     std::array<float, 4> rotation{};
     std::optional<BindingDescriptorValues<Name>> parent;
 
-    bool operator==(const PlacementDescriptorValues&) const noexcept = default;
+    // [Temporary] SDK MeshComponent::visualScale is not part of WorldTransform.
+    // Diagnostic only: do not expand the established descriptor comparison contract.
+    std::optional<std::array<float, 3>> diagnosticVisualScale{};
+
+    bool operator==(const PlacementDescriptorValues& other) const noexcept
+    {
+        return positionBits == other.positionBits && rotation == other.rotation &&
+               parent == other.parent;
+    }
 };
 
 /** Value description of one checked authored or live component occurrence. Non-mesh

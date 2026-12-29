@@ -275,6 +275,30 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
     const ResolvedAppearanceReconciliation& resolved, const CorrespondenceInspection& inspection,
     CorrespondencePlanningMode mode, std::span<const ResidualGroupEvidence> residual);
 
+/** [Temporary] Owned local-pose evidence for an existing exact or supported cross-name
+ * pair, including pairs rejected by the mutation planner. Null comparisons mean unavailable.
+ * Scale is a separate MeshComponent visual descriptor, not part of WorldTransform. */
+struct AuthoredTransformPairEvidence {
+    std::size_t target;
+    CorrespondencePairPlan pair;
+    RED4ext::CName currentName;
+    RED4ext::CName desiredName;
+    std::optional<PlacementDescriptor> currentPlacement;
+    std::optional<PlacementDescriptor> desiredPlacement;
+    std::optional<bool> samePosition;
+    std::optional<bool> sameRotation;
+    std::optional<bool> sameVisualScale;
+    std::optional<bool> sameParent;
+    bool sameSkinning;
+};
+
+/** [Temporary, WorkerThread] Inspect only already projected pair hypotheses; retain raw
+ * fixed-point positions, quaternion values and available visual scales. No rematching,
+ * transform writes, native calls or change to batch admission. */
+[[nodiscard]] std::vector<AuthoredTransformPairEvidence>
+InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
+                         const CorrespondencePlanInspection& projection);
+
 /** [Temporary] Classification of remaining endpoints, not evidence that an occurrence
  * can be safely suppressed or constructed. */
 enum class UnmatchedDisposition : std::uint8_t {
