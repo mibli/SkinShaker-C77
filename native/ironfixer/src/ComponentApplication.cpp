@@ -1562,6 +1562,167 @@ CompositionCapabilityInspection InspectCompositionCapabilities()
     return result;
 }
 
+LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
+{
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, token);
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+        return *failure;
+    }
+
+    auto& live = std::get<NativeLiveAssembly>(read);
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return LiveAssemblyFailure{LiveAssemblyError::EngineUnavailable, {}, {}};
+    }
+
+    auto* entity = Detail::CheckedEntity(live.item, Detail::CheckedClass<Entity>(*rtti));
+    const auto* rigid = Detail::CheckedClass<MeshComponent>(*rtti);
+    const auto* skinned = Detail::CheckedClass<SkinnedMeshComponent>(*rtti);
+    const auto* meshType = Detail::CheckedClass<RED4ext::CMesh>(*rtti);
+    const Detail::ComponentDescriptorReader reader(*rtti);
+    if (!entity || !rigid || !skinned || !meshType || !reader.IsValid()) {
+        return LiveAssemblyFailure{LiveAssemblyError::InvalidComponent, {}, {}};
+    }
+
+    using MeshHandle = RED4ext::Handle<RED4ext::CMesh>;
+    using ReadStatus = MeshResourceReadStatus;
+    LiveMeshResourceInspection result{live.snapshot.identity, {}};
+
+    for (const auto& occurrence : live.snapshot.components) {
+        if (token.stop_requested()) {
+            return LiveAssemblyFailure{LiveAssemblyError::Cancelled, {}, {}};
+        }
+
+        if (!occurrence.descriptor.mesh) {
+            continue;
+        }
+
+        const auto& descriptor = occurrence.descriptor;
+        auto& observation = result.meshes.emplace_back();
+        observation.occurrence = occurrence.ordinal;
+        observation.name = descriptor.name;
+        observation.type = descriptor.type;
+        observation.skinned = descriptor.type == skinned->GetName();
+        observation.enabled = descriptor.enabled;
+        observation.declaredResource = descriptor.mesh->mesh;
+        observation.declaredAppearance = descriptor.mesh->appearance;
+
+        if (descriptor.type != rigid->GetName() && descriptor.type != skinned->GetName()) {
+            observation.status = ReadStatus::UnsupportedClass;
+            continue;
+        }
+
+        if (entity->status != RED4ext::EntityStatus::Attached ||
+            entity->entityID != live.snapshot.identity.weapon ||
+            entity->components.Size() != live.snapshot.components.size() ||
+            occurrence.ordinal >= entity->components.Size() ||
+            occurrence.ownership != ComponentOwnership::Assembly) {
+            continue;
+        }
+
+        const auto handle = entity->components[occurrence.ordinal];
+        auto* component = handle.GetPtr();
+        auto* type = component ? component->GetType() : nullptr;
+        ComponentDescriptor checked;
+        if (!component || type != (observation.skinned ? skinned : rigid) ||
+            component->owner != entity || component->id.unk00 != occurrence.id.unk00 ||
+            !reader.Read(*component, checked, Detail::ComponentOwnerPolicy::ObserveLive) ||
+            checked != descriptor) {
+            continue;
+        }
+
+        const auto* property = type->GetProperty(RED4ext::CName("meshResource"));
+        if (!property) {
+            observation.status = ReadStatus::MissingProperty;
+            continue;
+        }
+
+        // Use the SDK property accessor, never a reconstructed mesh layout. Refuse value
+        // holders and invalid reflected storage bounds; a declaration need not have a parent.
+        const auto* propertyType = property->type;
+        if (!propertyType || propertyType->GetName() != RED4ext::CName("handle:CMesh") ||
+            propertyType->GetType() != RED4ext::rtti::ERTTIType::Handle ||
+            propertyType->GetSize() != sizeof(MeshHandle) ||
+            propertyType->GetAlignment() != alignof(MeshHandle) ||
+            static_cast<const RED4ext::CRTTIHandleType*>(propertyType)->GetInnerType() !=
+                meshType ||
+            property->flags.inValueHolder || property->flags.isScripted ||
+            (property->parent && !type->IsA(property->parent)) ||
+            property->valueOffset % alignof(MeshHandle) != 0 ||
+            property->valueOffset > type->GetSize() ||
+            type->GetSize() - property->valueOffset < sizeof(MeshHandle)) {
+            observation.status = ReadStatus::IncompatibleProperty;
+            continue;
+        }
+
+        const auto& reflected = *property->GetValuePtr<MeshHandle>(component);
+        const auto* skin =
+            observation.skinned ? static_cast<SkinnedMeshComponent*>(component) : nullptr;
+        if (skin) {
+            observation.typedHandleMatches = reflected.GetPtr() == skin->meshHandle.GetPtr();
+            if (!*observation.typedHandleMatches) {
+                observation.status = ReadStatus::ControlMismatch;
+                continue;
+            }
+
+            if (skin->appearanceHandle) {
+                observation.typedAppearance = skin->appearanceHandle->name;
+            }
+        }
+
+        if (!reflected) {
+            observation.status = ReadStatus::MissingHandle;
+            continue;
+        }
+
+        if (reflected.GetPtr()->GetType() != meshType) {
+            observation.status = ReadStatus::InvalidResource;
+            continue;
+        }
+
+        observation.observedResource = reflected->path;
+        const auto resource = Detail::CaptureMeshResource(*reflected);
+        if (!resource) {
+            observation.status = ReadStatus::CatalogueLimit;
+            continue;
+        }
+
+        observation.nullAppearances = resource->nullAppearances;
+        for (const auto& appearance : resource->appearances) {
+            observation.catalogue.push_back(appearance.name);
+        }
+
+        if (skin && skin->appearanceHandle) {
+            observation.typedAppearanceInCatalogue = Detail::EffectiveAppearanceInCatalogue(*skin);
+        }
+
+        observation.status = ReadStatus::Observed;
+    }
+
+    // Reacquire the slot and compare value descriptors after the observation. No handle escapes.
+    auto finalRead = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, token);
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&finalRead)) {
+        return *failure;
+    }
+
+    const auto& final = std::get<NativeLiveAssembly>(finalRead);
+    if (final.item.GetPtr() != live.item.GetPtr() ||
+        final.snapshot.identity != live.snapshot.identity ||
+        final.snapshot.entityTemplate != live.snapshot.entityTemplate ||
+        final.snapshot.entityAppearance != live.snapshot.entityAppearance ||
+        !std::ranges::equal(live.snapshot.components, final.snapshot.components,
+                            [](const auto& first, const auto& second) {
+                                return first.ordinal == second.ordinal &&
+                                       first.id.unk00 == second.id.unk00 &&
+                                       first.ownership == second.ownership &&
+                                       first.descriptor == second.descriptor;
+                            })) {
+        return LiveAssemblyFailure{LiveAssemblyError::ChangedDuringRead, {}, {}};
+    }
+
+    return result;
+}
+
 ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,
                                  bool previewPeerEvidence)
 {

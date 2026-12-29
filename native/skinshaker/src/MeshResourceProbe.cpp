@@ -143,6 +143,70 @@ std::string DescribeNames(const std::vector<RED4ext::CName>& names)
     return description + "]";
 }
 
+void PublishLiveMeshResources(spdlog::logger& logger, AppearanceQueryReply& reply,
+                              const IronFixer::LiveMeshResourceRead& read)
+{
+    using IronFixer::MeshResourceReadStatus;
+    if (const auto* failure = std::get_if<IronFixer::LiveAssemblyFailure>(&read)) {
+        reply.Publish(fmt::format("[RRI] Inspection rejected; error={}. No write.",
+                                  static_cast<unsigned>(failure->error)));
+        return;
+    }
+
+    const auto& inspection = std::get<IronFixer::LiveMeshResourceInspection>(read);
+    std::size_t rigid = 0, skinned = 0, unsupported = 0, observed = 0, pathMatches = 0;
+    std::size_t controlMatches = 0, controlMismatches = 0, declaredInCatalogue = 0;
+    const auto optionalBool = [](std::optional<bool> value) {
+        return value ? (*value ? "true" : "false") : "n/a";
+    };
+
+    for (const auto& mesh : inspection.meshes) {
+        const auto status = mesh.status;
+        const bool available = status == MeshResourceReadStatus::Observed;
+        const bool pathMatchesDeclared =
+            available && mesh.observedResource == mesh.declaredResource;
+        const bool declaredFound =
+            available && !mesh.declaredAppearance.IsNone() &&
+            std::ranges::find(mesh.catalogue, mesh.declaredAppearance) != mesh.catalogue.end();
+        if (status == MeshResourceReadStatus::UnsupportedClass) {
+            ++unsupported;
+        } else if (mesh.skinned) {
+            ++skinned;
+        } else {
+            ++rigid;
+        }
+
+        observed += available;
+        pathMatches += pathMatchesDeclared;
+        declaredInCatalogue += declaredFound;
+        controlMatches += mesh.typedHandleMatches == true;
+        controlMismatches += mesh.typedHandleMatches == false;
+        logger.info(
+            "[Temporary] [RRI] occurrence={}; name={}; type={}; enabled={}; status={}; "
+            "declaredResource={}; observedResource={}; pathMatches={}; "
+            "declaredAppearance={}; declaredInCatalogue={}; typedHandleMatches={}; "
+            "typedEffectiveAppearance={}; typedEffectiveInCatalogue={}; "
+            "catalogue={}; nullAppearances={}",
+            mesh.occurrence, DescribeName(mesh.name), DescribeName(mesh.type), mesh.enabled,
+            static_cast<unsigned>(status), mesh.declaredResource.hash, mesh.observedResource.hash,
+            available ? optionalBool(pathMatchesDeclared) : "n/a",
+            DescribeName(mesh.declaredAppearance), available ? optionalBool(declaredFound) : "n/a",
+            optionalBool(mesh.typedHandleMatches), DescribeName(mesh.typedAppearance),
+            optionalBool(mesh.typedAppearanceInCatalogue), DescribeNames(mesh.catalogue),
+            mesh.nullAppearances);
+    }
+
+    const auto summary = fmt::format(
+        "[RRI] Resource inspection: rigid={}; skinned={}; other={}; observed={}; pathMatches={}; "
+        "declaredInCatalogue={}; skinnedControlMatches={}; controlMismatches={}. No write; see "
+        "log.",
+        rigid, skinned, unsupported, observed, pathMatches, declaredInCatalogue, controlMatches,
+        controlMismatches);
+    logger.info("[Temporary] {} weapon={}; attempted=0; thread={}", summary,
+                inspection.identity.weapon.hash, GetCurrentThreadId());
+    reply.Publish(summary);
+}
+
 void PublishBinding(spdlog::logger& logger, const char* side, const char* role,
                     const std::optional<IronFixer::BindingDescriptor>& binding)
 {
@@ -496,6 +560,16 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
+    if (input.action == RED4ext::CName("inspect_resources")) {
+        if (meshTrial.Outstanding() || reply->Token().stop_requested()) {
+            reply->Publish("[RRI] Finish or restore the active trial first. No write.");
+            return;
+        }
+
+        PublishLiveMeshResources(*logger, *reply, InspectLiveMeshResources(*session));
+        return;
+    }
+
     const bool holdApply = input.action == RED4ext::CName("apply_multi_hold");
     const bool holdRestore = input.action == RED4ext::CName("restore_hold");
     const bool autoApply = input.action == RED4ext::CName("apply_multi_auto") || holdApply;
@@ -554,7 +628,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
                        "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-                       "lifetime_status, "
+                       "lifetime_status, inspect_resources, "
                        "advance, verify, restore "
                        "or discard.");
         return;

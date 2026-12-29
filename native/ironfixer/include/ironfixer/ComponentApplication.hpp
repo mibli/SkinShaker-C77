@@ -86,6 +86,50 @@ struct CompositionCapabilityInspection {
  * load resources, or alter existing startup compatibility/admission. */
 [[nodiscard]] CompositionCapabilityInspection InspectCompositionCapabilities();
 
+/** [Temporary] Result of the reflected resource read, not a mutation admission. */
+enum class MeshResourceReadStatus : std::uint8_t {
+    Observed,
+    UnsupportedClass,
+    InvalidOccurrence,
+    MissingProperty,
+    IncompatibleProperty,
+    MissingHandle,
+    ControlMismatch,
+    InvalidResource,
+    CatalogueLimit
+};
+
+struct LiveMeshResourceObservation {
+    std::uint32_t occurrence{};
+    RED4ext::CName name;
+    RED4ext::CName type;
+    bool skinned{};
+    bool enabled{};
+    MeshResourceReadStatus status = MeshResourceReadStatus::InvalidOccurrence;
+    RED4ext::ResourcePath declaredResource;
+    RED4ext::ResourcePath observedResource;
+    RED4ext::CName declaredAppearance;
+    std::optional<bool> typedHandleMatches;
+    std::optional<RED4ext::CName> typedAppearance;
+    std::optional<bool> typedAppearanceInCatalogue;
+    std::vector<RED4ext::CName> catalogue;
+    std::size_t nullAppearances{};
+};
+
+struct LiveMeshResourceInspection {
+    LiveAssemblyIdentity identity;
+    std::vector<LiveMeshResourceObservation> meshes;
+};
+
+using LiveMeshResourceRead = std::variant<LiveMeshResourceInspection, LiveAssemblyFailure>;
+
+/** [Temporary, VerifiedEngineContext] Inspect naturally attached plain mesh occurrences in
+ * the world right-hand slot using the reflected meshResource property. Validate its handle
+ * type, size and instance bounds before reading; compare skinned handles with SDK fields.
+ * Return owned evidence only. Catalogue membership does not establish effective appearance.
+ * No loading, calls to mutation methods or change of admission. */
+[[nodiscard]] LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token);
+
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
  * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same
  * occurrence may be changed in appearance, mask, enabled order. Initial enabled=false is not
