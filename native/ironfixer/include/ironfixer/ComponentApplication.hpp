@@ -158,6 +158,8 @@ struct ComponentBatch {
     std::vector<ComponentChange> changes;
     // [Temporary] Explicit opt-in; only one plain rigid resource change is admitted.
     bool rigidResourceTrial = false;
+    // [Temporary] Authored correspondence inspection/application only.
+    bool allowRigidResources = false;
 };
 
 enum class AssemblyLifetimeStatus : std::uint8_t { Untracked, Alive, Expired };
@@ -260,9 +262,9 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * projection retains the observed name and binding, requiring equal local pose and binding
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
- * skinned class and observed source/target catalogue evidence. Inspect also projects
- * plain rigid resource-only pairs with singleton catalogues; these are diagnostic only.
- * Both modes project supported residual evidence from the same inspection.
+ * skinned class or plain rigid resource-only pairs with singleton catalogues and
+ * observed source/target catalogue evidence. Both modes project supported residual
+ * evidence from the same inspection. Rigid resource admission is experimental only.
  * ExperimentalPartialBatch returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
  * proposed properties are included, even when authored coverage is incomplete. A complete

@@ -2291,7 +2291,7 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 rigidCandidates - rigidProposed);
                         }
 
-                        display << (applyCorrespondence ? "\n[RCA] Projection: "
+                        display << (applyCorrespondence ? "\n[RBA] Projection: "
                                                         : "\n[RRP] Projection: ")
                                 << projectionStatus
                                 << "; complete=" << (projected.complete ? "true" : "false")
@@ -2307,13 +2307,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; mask=" << projectedProperties[1]
                                 << "; enabled=" << projectedProperties[2]
                                 << "; resource=" << projectedProperties[3];
-                        if (!applyCorrespondence) {
-                            display << "; rigid candidates/proposed/rejected=" << rigidCandidates
-                                    << "/" << rigidProposed << "/"
-                                    << rigidCandidates - rigidProposed;
-                        }
-
-                        display << ". No write; see log.";
+                        display << "; rigid candidates/proposed/rejected=" << rigidCandidates
+                                << "/" << rigidProposed << "/"
+                                << rigidCandidates - rigidProposed << ". No write; see log.";
                         if (!applyCorrespondence) {
                             const auto unmatched =
                                 InspectUnmatchedComponents(*result, inspection, projected);
@@ -2327,14 +2323,16 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     << LogAuthoredCompositionDelta(*sink, id, delta, regions);
                         }
                         if (applyCorrespondence) {
-                            sink->info("[Temporary] [RCA] worker admission; request={}; "
+                            sink->info("[Temporary] [RBA] worker admission; request={}; "
                                        "admitted={}; noOp={}; complete={}; residualPairs={}; "
-                                       "changes={}; resource={}; "
-                                       "attempted=0; workerThread={}",
+                                       "changes={}; resource={}; rigidCandidates={}; "
+                                       "rigidProposed={}; rigidRejected={}; attempted=0; "
+                                       "workerThread={}",
                                        id, projected.admittedBatch.has_value(),
                                        projected.admittedNoOp, projected.complete, residualPairs,
                                        projected.changes.size(), projectedProperties[3],
-                                       GetCurrentThreadId());
+                                       rigidCandidates, rigidProposed,
+                                       rigidCandidates - rigidProposed, GetCurrentThreadId());
                         }
 
                         if (!post([sink, reply, result, relevance, targetToken, demand, session, id,

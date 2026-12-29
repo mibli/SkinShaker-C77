@@ -322,7 +322,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
         : result.rigid         ? "RRA"
-        : result.authored      ? "DFI"
+        : result.authored      ? "RBA"
         : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
         : result.resourceFirst ? "RFI"
@@ -778,7 +778,7 @@ void ResolutionCoordinator::StartAutomaticMeshTrial(
                            now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
                            held ? BatchProgressState::Held : BatchProgressState::Running, false,
                            std::nullopt, result.authored, result.rigid});
-    const auto* marker = result.rigid ? "RRA" : result.authored ? "DFI" : "ABR";
+    const auto* marker = result.rigid ? "RRA" : result.authored ? "RBA" : "ABR";
     logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
                  marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
                  adapter->attempted, GetCurrentThreadId());
@@ -805,7 +805,7 @@ void ResolutionCoordinator::StartAuthoredBatch(IronFixer::ComponentBatch batch,
     if (!worldMutationAllowed || session.stop_requested() || target.stop_requested() ||
         relevance.stop_requested() || meshTrial.Active() || automaticMeshTrial || intent ||
         !intentBatches.empty() || material->active) {
-        reply->Publish("[DFI] Native admission rejected; no write.");
+        reply->Publish("[RBA] Native admission rejected; no write.");
         return;
     }
 
@@ -1029,7 +1029,7 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
                      completed.rigid      ? "RRA"
-                     : completed.authored ? "DFI"
+                     : completed.authored ? "RBA"
                                           : "ABR",
                      completed.restoring ? "restore" : "apply", completed.advances,
                      completed.mutations, adapter.verifiedSteps.size(), meshTrial.Active(),
@@ -1044,10 +1044,10 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
                 completed.restoring ? "Backing released." : "Use restore_auto to restore."));
         } else if (completed.authored) {
             const auto summary = EffectiveAppearanceSummary(adapter);
-            logger->info("[Temporary] [DFI] terminal appearance observation; direction={}; {}",
+            logger->info("[Temporary] [RBA] terminal appearance observation; direction={}; {}",
                          completed.restoring ? "restore" : "apply", summary);
             completed.reply->Publish(fmt::format(
-                "[DFI] {} descriptor state verified; mutations={}; verifiedSteps={}; "
+                "[RBA] {} batch state verified; mutations={}; verifiedSteps={}; "
                 "outstanding={}; {}. {}",
                 completed.restoring ? "Restoration" : "Application", completed.mutations,
                 adapter.verifiedSteps.size(), meshTrial.Outstanding(), summary,

@@ -249,7 +249,8 @@ bool ValidBatch(const ComponentBatch& batch)
         return false;
     }
 
-    if (batch.rigidResourceTrial && (batch.changes.size() != 1 || !HasResourceChange(batch))) {
+    if (batch.rigidResourceTrial &&
+        (batch.allowRigidResources || batch.changes.size() != 1 || !HasResourceChange(batch))) {
         return false;
     }
 
@@ -289,6 +290,15 @@ bool ValidBatch(const ComponentBatch& batch)
                  return other.descriptor.mesh && other.descriptor.type == descriptor.type &&
                         other.descriptor.name == descriptor.name;
              }) != 1)) {
+            return false;
+        }
+
+        // A rigid resource witness cannot verify a simultaneous descriptor transition.
+        if (std::holds_alternative<RED4ext::ResourcePath>(change.desired) &&
+            descriptor.type == RED4ext::CName(MeshComponent::NAME) &&
+            ((!batch.rigidResourceTrial && !batch.allowRigidResources) ||
+             std::ranges::count(batch.changes, change.occurrence, &ComponentChange::occurrence) !=
+                 1)) {
             return false;
         }
 
@@ -1035,7 +1045,8 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             result.phase = retained->phase;
             if (!SameResourceObservation(batch.baseline, retained->batch.baseline) ||
                 batch.changes != retained->batch.changes ||
-                batch.rigidResourceTrial != retained->batch.rigidResourceTrial) {
+                batch.rigidResourceTrial != retained->batch.rigidResourceTrial ||
+                batch.allowRigidResources != retained->batch.allowRigidResources) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
@@ -1061,10 +1072,10 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             MeshResourceMutation mutation{batch, {}, {}};
             for (const auto& change : batch.changes) {
                 if (const auto* path = std::get_if<RED4ext::ResourcePath>(&change.desired)) {
-                    if (batch.rigidResourceTrial) {
+                    const auto& descriptor =
+                        batch.baseline.components[change.occurrence].descriptor;
+                    if (descriptor.type == RED4ext::CName(MeshComponent::NAME)) {
                         const auto access = Detail::ReadRigidComponent(live, change.occurrence);
-                        const auto& descriptor =
-                            batch.baseline.components[change.occurrence].descriptor;
                         if (!access || !access->mesh || !descriptor.mesh ||
                             access->mesh->path != descriptor.mesh->mesh ||
                             !Detail::RigidCatalogueMatches(*access->mesh,
@@ -1087,8 +1098,6 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
                         continue;
                     }
                     const auto access = Detail::ReadSkinnedComponent(live, change.occurrence);
-                    const auto& descriptor =
-                        batch.baseline.components[change.occurrence].descriptor;
                     if (!access || !descriptor.mesh ||
                         !Detail::EffectiveMeshMatches(*access->component, descriptor.mesh->mesh,
                                                       descriptor.mesh->appearance) ||
@@ -2158,10 +2167,9 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                 return std::holds_alternative<RED4ext::ResourcePath>(value);
             });
             if (resource) {
-                // RRA established a single rigid resource-only trial, not mixed-batch
-                // execution. Keep rigid proposals out of the executable projection.
-                const bool rigid =
-                    mode == CorrespondencePlanningMode::Inspect && pair.rigidResource;
+                // RRP established the same evidence gates for both directions.
+                // Only authored correspondence may opt in to mixed rigid batches.
+                const bool rigid = pair.rigidResource;
                 if (!target.allowMeshResourceReplacement ||
                     comparison.identity.context != ItemOwnerContext::World ||
                     (!rigid && current.type != RED4ext::CName(SkinnedMeshComponent::NAME))) {
@@ -2190,6 +2198,8 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                     pair.status = PairStatus::AppearanceUnavailable;
                     return;
                 }
+
+                projection.allowRigidResources |= rigid;
             }
 
             for (const auto& value : values) {
