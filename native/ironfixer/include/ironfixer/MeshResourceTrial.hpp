@@ -27,7 +27,9 @@ enum class MeshTrialAction : std::uint8_t {
     ApplyResourceFirstMask,
     ApplyAsymmetric,
     ApplyAsymmetricMask,
-    ApplyMultiResource
+    ApplyMultiResource,
+    CaptureRigid,
+    ApplyRigid
 };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -151,6 +153,7 @@ struct MeshTrialResult {
     bool asymmetric = false;
     bool multiResource = false;
     bool authored = false;
+    bool rigid = false;
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;
@@ -244,6 +247,8 @@ class MeshResourceTrial {
                                                           MeshTrialAction action);
     [[nodiscard]] MeshTrialResult BeginMultiResource(RED4ext::CName component,
                                                      const LifecycleToken& session);
+    [[nodiscard]] MeshTrialResult ExecuteRigid(MeshTrialAction action, RED4ext::CName component,
+                                               const LifecycleToken& session);
     struct Backing;
     std::unique_ptr<Backing> backing;
 };

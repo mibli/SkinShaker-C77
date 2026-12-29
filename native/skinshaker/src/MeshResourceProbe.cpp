@@ -321,6 +321,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
+        : result.rigid         ? "RRA"
         : result.authored      ? "DFI"
         : result.multiResource ? "MRB"
         : result.asymmetric    ? "ACI"
@@ -385,7 +386,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         }
     }
 
-    if (result.multiResource || result.authored) {
+    if (result.multiResource || result.authored || (result.rigid && adapter)) {
         reply.Publish(fmt::format(
             "[{}] {}; adapterStatus={}; phase={}; attempted={}; verifiedSteps={}; "
             "observedComponents={}; outstanding={}; see log",
@@ -572,7 +573,9 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
     const bool holdApply = input.action == RED4ext::CName("apply_multi_hold");
     const bool holdRestore = input.action == RED4ext::CName("restore_hold");
-    const bool autoApply = input.action == RED4ext::CName("apply_multi_auto") || holdApply;
+    const bool rigidApply = input.action == RED4ext::CName("apply_rigid_auto");
+    const bool autoApply =
+        input.action == RED4ext::CName("apply_multi_auto") || holdApply || rigidApply;
     const bool autoRestore = input.action == RED4ext::CName("restore_auto") || holdRestore;
     const auto target = lifecycle.Target(TargetContext::World);
     if ((autoApply || autoRestore) &&
@@ -610,6 +613,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         step = MeshTrialAction::ApplyAsymmetric;
     } else if (input.action == RED4ext::CName("apply_asymmetric_mask")) {
         step = MeshTrialAction::ApplyAsymmetricMask;
+    } else if (input.action == RED4ext::CName("capture_rigid")) {
+        step = MeshTrialAction::CaptureRigid;
+    } else if (rigidApply) {
+        step = MeshTrialAction::ApplyRigid;
     } else if (input.action == RED4ext::CName("apply_multi_resource") || autoApply) {
         step = MeshTrialAction::ApplyMultiResource;
     } else if (input.action == RED4ext::CName("advance")) {
@@ -628,7 +635,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
                        "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-                       "lifetime_status, inspect_resources, "
+                       "lifetime_status, inspect_resources, capture_rigid, apply_rigid_auto, "
                        "advance, verify, restore "
                        "or discard.");
         return;
@@ -770,8 +777,8 @@ void ResolutionCoordinator::StartAutomaticMeshTrial(
         AutomaticMeshTrial{session, target, reply, now + meshObservationInterval,
                            now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
                            held ? BatchProgressState::Held : BatchProgressState::Running, false,
-                           std::nullopt, result.authored});
-    const auto* marker = result.authored ? "DFI" : "ABR";
+                           std::nullopt, result.authored, result.rigid});
+    const auto* marker = result.rigid ? "RRA" : result.authored ? "DFI" : "ABR";
     logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
                  marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
                  adapter->attempted, GetCurrentThreadId());
@@ -1021,10 +1028,21 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         automaticMeshTrial.reset();
         logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
-                     completed.authored ? "DFI" : "ABR", completed.restoring ? "restore" : "apply",
-                     completed.advances, completed.mutations, adapter.verifiedSteps.size(),
-                     meshTrial.Active(), meshTrial.Outstanding());
-        if (completed.authored) {
+                     completed.rigid      ? "RRA"
+                     : completed.authored ? "DFI"
+                                          : "ABR",
+                     completed.restoring ? "restore" : "apply", completed.advances,
+                     completed.mutations, adapter.verifiedSteps.size(), meshTrial.Active(),
+                     meshTrial.Outstanding());
+        if (completed.rigid) {
+            completed.reply->Publish(fmt::format(
+                "[RRA] {} resource and descriptor state verified; mutations={}; "
+                "verifiedSteps={}; outstanding={}. Effective appearance not independently "
+                "observed. {}",
+                completed.restoring ? "Restoration" : "Application", completed.mutations,
+                adapter.verifiedSteps.size(), meshTrial.Outstanding(),
+                completed.restoring ? "Backing released." : "Use restore_auto to restore."));
+        } else if (completed.authored) {
             const auto summary = EffectiveAppearanceSummary(adapter);
             logger->info("[Temporary] [DFI] terminal appearance observation; direction={}; {}",
                          completed.restoring ? "restore" : "apply", summary);

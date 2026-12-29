@@ -23,25 +23,20 @@ using RED4ext::ent::SkinnedMeshComponent;
 // the mesh. Shared by the live inspection probe and asynchronous authored inspection.
 [[nodiscard]] std::optional<MeshResourceSnapshot> CaptureMeshResource(const RED4ext::CMesh& mesh);
 
-struct SkinnedAccess {
-    RED4ext::Handle<IComponent> handle;
-    SkinnedMeshComponent* component;
-};
-
-// Restrict the first trial to a plain skinned mesh: never infer a compatible garment,
-// morph target or renderer from a base-class match.
-inline std::optional<SkinnedAccess>
-ReadSkinnedComponent(NativeLiveAssembly& live, std::size_t index, bool allowDisabled = false)
+// Exact plain mesh access. Never infer compatibility for a derived renderer component.
+inline RED4ext::Handle<IComponent> ReadPlainMeshComponent(NativeLiveAssembly& live,
+                                                          std::size_t index,
+                                                          const RED4ext::CClass* type,
+                                                          bool allowDisabled = false)
 {
     auto* rtti = RED4ext::CRTTISystem::Get();
-    if (!rtti || index >= live.snapshot.components.size()) {
+    if (!rtti || !type || index >= live.snapshot.components.size()) {
         return {};
     }
 
     auto* entity = CheckedEntity(live.item, CheckedClass<RED4ext::ent::Entity>(*rtti));
-    const auto* type = CheckedClass<SkinnedMeshComponent>(*rtti);
     const auto& occurrence = live.snapshot.components[index];
-    if (!entity || !type || entity->status != RED4ext::EntityStatus::Attached ||
+    if (!entity || entity->status != RED4ext::EntityStatus::Attached ||
         entity->entityID != live.snapshot.identity.weapon || index >= entity->components.Size() ||
         occurrence.ordinal != index || occurrence.ownership != ComponentOwnership::Assembly ||
         (!allowDisabled && !occurrence.descriptor.enabled) || !occurrence.descriptor.mesh ||
@@ -52,7 +47,8 @@ ReadSkinnedComponent(NativeLiveAssembly& live, std::size_t index, bool allowDisa
 
     auto handle = entity->components[static_cast<std::uint32_t>(index)];
     auto* component = handle.GetPtr();
-    if (!component || component->GetType() != type || component->owner != entity) {
+    if (!component || component->GetType() != type || component->owner != entity ||
+        component->id.unk00 != occurrence.id.unk00) {
         return {};
     }
 
@@ -64,7 +60,82 @@ ReadSkinnedComponent(NativeLiveAssembly& live, std::size_t index, bool allowDisa
         return {};
     }
 
+    return handle;
+}
+
+struct SkinnedAccess {
+    RED4ext::Handle<IComponent> handle;
+    SkinnedMeshComponent* component;
+};
+
+inline std::optional<SkinnedAccess>
+ReadSkinnedComponent(NativeLiveAssembly& live, std::size_t index, bool allowDisabled = false)
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return {};
+    }
+    auto handle = ReadPlainMeshComponent(live, index, CheckedClass<SkinnedMeshComponent>(*rtti),
+                                         allowDisabled);
+    auto* component = handle.GetPtr();
+    if (!component) {
+        return {};
+    }
     return SkinnedAccess{std::move(handle), static_cast<SkinnedMeshComponent*>(component)};
+}
+
+// RRI's reflected handle contract, shared by observation and the isolated rigid trial.
+using MeshHandle = RED4ext::Handle<RED4ext::CMesh>;
+
+inline const MeshHandle* ReflectedMeshHandle(IComponent& component, const RED4ext::CClass* meshType)
+{
+    auto* type = component.GetType();
+    const auto* property = type ? type->GetProperty(RED4ext::CName("meshResource")) : nullptr;
+    const auto* propertyType = property ? property->type : nullptr;
+    if (!meshType || !propertyType || propertyType->GetName() != RED4ext::CName("handle:CMesh") ||
+        propertyType->GetType() != RED4ext::rtti::ERTTIType::Handle ||
+        propertyType->GetSize() != sizeof(MeshHandle) ||
+        propertyType->GetAlignment() != alignof(MeshHandle) ||
+        static_cast<const RED4ext::CRTTIHandleType*>(propertyType)->GetInnerType() != meshType ||
+        property->flags.inValueHolder || property->flags.isScripted ||
+        (property->parent && !type->IsA(property->parent)) ||
+        property->valueOffset % alignof(MeshHandle) != 0 ||
+        property->valueOffset > type->GetSize() ||
+        type->GetSize() - property->valueOffset < sizeof(MeshHandle)) {
+        return nullptr;
+    }
+    return property->GetValuePtr<MeshHandle>(&component);
+}
+
+struct RigidAccess {
+    RED4ext::Handle<IComponent> handle;
+    MeshHandle mesh;
+};
+
+// A pending transition may have no loaded mesh. Retain the component identity independently.
+inline std::optional<RigidAccess> ReadRigidComponent(NativeLiveAssembly& live, std::size_t index)
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    if (!rtti) {
+        return {};
+    }
+    auto handle =
+        ReadPlainMeshComponent(live, index, CheckedClass<RED4ext::ent::MeshComponent>(*rtti));
+    auto* component = handle.GetPtr();
+    const auto* meshType = CheckedClass<RED4ext::CMesh>(*rtti);
+    const auto* mesh = component ? ReflectedMeshHandle(*component, meshType) : nullptr;
+    if (!mesh || (*mesh && mesh->GetPtr()->GetType() != meshType)) {
+        return {};
+    }
+    return RigidAccess{std::move(handle), *mesh};
+}
+
+// The isolated first trial admits only a single, matching declared appearance on each mesh.
+// This is catalogue evidence, not an effective renderer appearance observation.
+inline bool RigidCatalogueMatches(const RED4ext::CMesh& mesh, RED4ext::CName name)
+{
+    return !name.IsNone() && mesh.appearances.Size() == 1 && mesh.appearances[0] &&
+           mesh.appearances[0]->name == name;
 }
 
 inline bool EffectiveMeshMatches(const SkinnedMeshComponent& component, RED4ext::ResourcePath path,
@@ -154,12 +225,12 @@ inline std::optional<MeshChangeMethod> FindMeshChangeMethod(const RED4ext::CClas
     return {};
 }
 
-inline std::optional<MeshChangeMethod> FindMeshChangeMethod(SkinnedMeshComponent& component)
+inline std::optional<MeshChangeMethod> FindMeshChangeMethod(IComponent& component)
 {
     return FindMeshChangeMethod(component.GetType());
 }
 
-inline bool SubmitMeshChange(SkinnedMeshComponent& component, const MeshChangeMethod& method,
+inline bool SubmitMeshChange(IComponent& component, const MeshChangeMethod& method,
                              RED4ext::ResourcePath path)
 {
     RED4ext::ResRef reference{RED4ext::ResourceAsyncReference<>(path)};

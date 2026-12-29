@@ -156,6 +156,8 @@ struct ComponentChange {
 struct ComponentBatch {
     LiveAssemblySnapshot baseline;
     std::vector<ComponentChange> changes;
+    // [Temporary] Explicit opt-in; only one plain rigid resource change is admitted.
+    bool rigidResourceTrial = false;
 };
 
 enum class AssemblyLifetimeStatus : std::uint8_t { Untracked, Alive, Expired };

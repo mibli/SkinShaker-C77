@@ -298,6 +298,7 @@ class ResolutionCoordinator {
         bool resumeOnLifecycle = false;
         std::optional<std::stop_token> checkedResumeTarget;
         bool authored = false;
+        bool rigid = false;
     };
 
     /** [VerifiedEngineContext] Read-only exact assembly admission for an existing continuation.

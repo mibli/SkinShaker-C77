@@ -24,6 +24,7 @@ struct MeshResourceWitness {
     RED4ext::CName visibilityAnimationParam;
     RED4ext::CName renderingPlaneAnimationParam;
     RED4ext::Handle<RED4ext::CMesh> desired;
+    bool rigid = false;
 };
 
 struct DescriptorWitness {
@@ -248,6 +249,10 @@ bool ValidBatch(const ComponentBatch& batch)
         return false;
     }
 
+    if (batch.rigidResourceTrial && (batch.changes.size() != 1 || !HasResourceChange(batch))) {
+        return false;
+    }
+
     // Resource peer coordination is deliberately separate from world batches.
     if (HasResourceChange(batch) && batch.baseline.identity.context != ItemOwnerContext::World) {
         return false;
@@ -271,6 +276,10 @@ bool ValidBatch(const ComponentBatch& batch)
             ReadValue(descriptor, change.desired) == change.desired ||
             (std::holds_alternative<RED4ext::CName>(change.desired) &&
              std::get<RED4ext::CName>(change.desired).IsNone())) {
+            return false;
+        }
+
+        if (batch.rigidResourceTrial && descriptor.type != RED4ext::CName(MeshComponent::NAME)) {
             return false;
         }
 
@@ -536,8 +545,12 @@ bool MatchesResourceWitness(const AssemblyLifetime* lifetime, NativeLiveAssembly
     }
 
     const bool resources = std::ranges::all_of(retained->resources, [&](const auto& witness) {
-        const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
         const auto exact = witness.component.Lock();
+        if (witness.rigid) {
+            const auto access = Detail::ReadRigidComponent(live, witness.occurrence);
+            return access && exact && exact.GetPtr() == access->handle.GetPtr();
+        }
+        const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
         return access && exact && exact.GetPtr() == access->handle.GetPtr() &&
                access->component->visibilityAnimationParam == witness.visibilityAnimationParam &&
                access->component->renderingPlaneAnimationParam ==
@@ -877,6 +890,15 @@ bool EffectiveResource(const MeshResourceWitness& witness, NativeLiveAssembly& l
                        std::optional<RED4ext::CName> returningAppearance = {},
                        bool allowDisabledRecovery = false)
 {
+    if (witness.rigid) {
+        const auto access = Detail::ReadRigidComponent(live, witness.occurrence);
+        const auto& descriptor = expected.components[witness.occurrence].descriptor;
+        const auto& retained = desired ? witness.desired : witness.original;
+        return access && access->mesh && descriptor.mesh &&
+               access->mesh->path == descriptor.mesh->mesh &&
+               (!retained || retained.GetPtr() == access->mesh.GetPtr()) &&
+               Detail::RigidCatalogueMatches(*access->mesh, descriptor.mesh->appearance);
+    }
     const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
     const auto& descriptor = expected.components[witness.occurrence].descriptor;
     const auto& handle = desired ? witness.desired : witness.original;
@@ -957,8 +979,15 @@ void SubmitResource(MeshResourceMutation& mutation, NativeLiveAssembly& live,
 {
     const auto index = restore ? mutation.prefix - 1 : mutation.prefix;
     const auto& witness = mutation.resources[index];
-    const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence);
-    const auto method = access ? Detail::FindMeshChangeMethod(*access->component) : std::nullopt;
+    RED4ext::Handle<IComponent> handle;
+    if (witness.rigid) {
+        if (auto access = Detail::ReadRigidComponent(live, witness.occurrence)) {
+            handle = std::move(access->handle);
+        }
+    } else if (auto access = Detail::ReadSkinnedComponent(live, witness.occurrence)) {
+        handle = std::move(access->handle);
+    }
+    const auto method = handle ? Detail::FindMeshChangeMethod(*handle.GetPtr()) : std::nullopt;
     if (!method || token.stop_requested()) {
         result.status = token.stop_requested() ? Status::Cancelled : Status::RefreshUnavailable;
         return;
@@ -973,7 +1002,7 @@ void SubmitResource(MeshResourceMutation& mutation, NativeLiveAssembly& live,
     }
 
     ++result.attempted;
-    result.status = Detail::SubmitMeshChange(*access->component, *method,
+    result.status = Detail::SubmitMeshChange(*handle.GetPtr(), *method,
                                              restore ? witness.original->path : witness.desiredPath)
                         ? Status::Pending
                         : Status::RefreshFailed;
@@ -1005,7 +1034,8 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
         if (retained) {
             result.phase = retained->phase;
             if (!SameResourceObservation(batch.baseline, retained->batch.baseline) ||
-                batch.changes != retained->batch.changes) {
+                batch.changes != retained->batch.changes ||
+                batch.rigidResourceTrial != retained->batch.rigidResourceTrial) {
                 result.status = Status::ObservationChanged;
                 return result;
             }
@@ -1031,6 +1061,31 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             MeshResourceMutation mutation{batch, {}, {}};
             for (const auto& change : batch.changes) {
                 if (const auto* path = std::get_if<RED4ext::ResourcePath>(&change.desired)) {
+                    if (batch.rigidResourceTrial) {
+                        const auto access = Detail::ReadRigidComponent(live, change.occurrence);
+                        const auto& descriptor =
+                            batch.baseline.components[change.occurrence].descriptor;
+                        if (!access || !access->mesh || !descriptor.mesh ||
+                            access->mesh->path != descriptor.mesh->mesh ||
+                            !Detail::RigidCatalogueMatches(*access->mesh,
+                                                           descriptor.mesh->appearance) ||
+                            !Detail::FindMeshChangeMethod(*access->handle.GetPtr())) {
+                            result.status = Status::RefreshUnavailable;
+                            return result;
+                        }
+                        mutation.resources.push_back(
+                            {change.occurrence,
+                             *path,
+                             RED4ext::WeakHandle<IComponent>(access->handle),
+                             access->mesh,
+                             {},
+                             descriptor.mesh->appearance,
+                             {},
+                             {},
+                             {},
+                             true});
+                        continue;
+                    }
                     const auto access = Detail::ReadSkinnedComponent(live, change.occurrence);
                     const auto& descriptor =
                         batch.baseline.components[change.occurrence].descriptor;
@@ -1155,6 +1210,14 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
 
             // Preflight resource methods even for components scheduled to be re-enabled.
             for (const auto& witness : retained->resources) {
+                if (witness.rigid) {
+                    const auto access = Detail::ReadRigidComponent(live, witness.occurrence);
+                    if (!access || !Detail::FindMeshChangeMethod(*access->handle.GetPtr())) {
+                        result.status = Status::RefreshUnavailable;
+                        return result;
+                    }
+                    continue;
+                }
                 const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence, true);
                 if (!access || !Detail::FindMeshChangeMethod(*access->component)) {
                     result.status = Status::RefreshUnavailable;
@@ -1233,12 +1296,21 @@ ComponentWriteResult RunResourceBatch(const ComponentBatch& batch, const Lifecyc
             }
 
             if (!restoring) {
-                const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence);
-                if (!access) {
-                    result.status = Status::ObservationChanged;
-                    return result;
+                if (witness.rigid) {
+                    const auto access = Detail::ReadRigidComponent(live, witness.occurrence);
+                    if (!access || !access->mesh) {
+                        result.status = Status::ObservationChanged;
+                        return result;
+                    }
+                    witness.desired = access->mesh;
+                } else {
+                    const auto access = Detail::ReadSkinnedComponent(live, witness.occurrence);
+                    if (!access) {
+                        result.status = Status::ObservationChanged;
+                        return result;
+                    }
+                    witness.desired = access->component->meshHandle;
                 }
-                witness.desired = access->component->meshHandle;
             }
 
             result.verifiedSteps.push_back({witness.occurrence, ComponentProperty::MeshResource});
@@ -1745,7 +1817,6 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
         return LiveAssemblyFailure{LiveAssemblyError::InvalidComponent, {}, {}};
     }
 
-    using MeshHandle = RED4ext::Handle<RED4ext::CMesh>;
     using ReadStatus = MeshResourceReadStatus;
     LiveMeshResourceInspection result{live.snapshot.identity, {}};
 
@@ -1798,25 +1869,12 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
             continue;
         }
 
-        // Use the SDK property accessor, never a reconstructed mesh layout. Refuse value
-        // holders and invalid reflected storage bounds; a declaration need not have a parent.
-        const auto* propertyType = property->type;
-        if (!propertyType || propertyType->GetName() != RED4ext::CName("handle:CMesh") ||
-            propertyType->GetType() != RED4ext::rtti::ERTTIType::Handle ||
-            propertyType->GetSize() != sizeof(MeshHandle) ||
-            propertyType->GetAlignment() != alignof(MeshHandle) ||
-            static_cast<const RED4ext::CRTTIHandleType*>(propertyType)->GetInnerType() !=
-                meshType ||
-            property->flags.inValueHolder || property->flags.isScripted ||
-            (property->parent && !type->IsA(property->parent)) ||
-            property->valueOffset % alignof(MeshHandle) != 0 ||
-            property->valueOffset > type->GetSize() ||
-            type->GetSize() - property->valueOffset < sizeof(MeshHandle)) {
+        const auto* checkedHandle = Detail::ReflectedMeshHandle(*component, meshType);
+        if (!checkedHandle) {
             observation.status = ReadStatus::IncompatibleProperty;
             continue;
         }
-
-        const auto& reflected = *property->GetValuePtr<MeshHandle>(component);
+        const auto& reflected = *checkedHandle;
         const auto* skin =
             observation.skinned ? static_cast<SkinnedMeshComponent*>(component) : nullptr;
         if (skin) {

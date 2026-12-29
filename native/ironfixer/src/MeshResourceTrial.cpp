@@ -173,6 +173,14 @@ void ReadComponentEvidence(Detail::NativeLiveAssembly& live, const LiveAssemblyS
         }
     }
 
+    if (!access && observed.descriptor.type == RED4ext::CName(RED4ext::ent::MeshComponent::NAME)) {
+        const auto rigid = Detail::ReadRigidComponent(live, index);
+        if (rigid && rigid->mesh) {
+            evidence.effectiveResource = rigid->mesh->path;
+            // No independent effective appearance handle has been established for rigid meshes.
+        }
+    }
+
     result.components.push_back(evidence);
 }
 
@@ -291,6 +299,7 @@ struct MeshResourceTrial::Backing {
     bool multiResource = false;
     bool fallback = false;
     bool authored = false;
+    bool rigid = false;
 };
 
 MeshResourceTrial::MeshResourceTrial() noexcept = default;
@@ -308,7 +317,7 @@ bool MeshResourceTrial::Outstanding() const noexcept
 
 bool MeshResourceTrial::AutomaticBatch() const noexcept
 {
-    return Outstanding() && (backing->multiResource || backing->authored);
+    return Outstanding() && (backing->multiResource || backing->authored || backing->rigid);
 }
 
 ComponentWriteResult MeshResourceTrial::CheckResume(const LifecycleToken& session) const
@@ -371,6 +380,17 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     MeshTrialResult result{Status::InvalidPhase};
     if (session.stop_requested() || (backing && backing->session != session)) {
         result.status = Status::Cancelled;
+        return result;
+    }
+
+    if (action == MeshTrialAction::CaptureRigid || action == MeshTrialAction::ApplyRigid) {
+        return ExecuteRigid(action, name, session);
+    }
+
+    // Rigid capture is exclusively for the isolated resource-only experiment.
+    if (backing && backing->rigid && action != MeshTrialAction::Discard &&
+        action != MeshTrialAction::List && action != MeshTrialAction::Advance &&
+        action != MeshTrialAction::Restore && action != MeshTrialAction::Verify) {
         return result;
     }
 
@@ -549,6 +569,7 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     result.asymmetric = trial.asymmetric;
     result.multiResource = trial.multiResource;
     result.authored = trial.authored;
+    result.rigid = trial.rigid;
 
     result.weapon = batch.baseline.identity.weapon;
     if (trial.authored) {
@@ -1212,6 +1233,94 @@ MeshTrialResult MeshResourceTrial::BeginFallback(RED4ext::CName name, const Life
     return result;
 }
 
+MeshTrialResult MeshResourceTrial::ExecuteRigid(MeshTrialAction action, RED4ext::CName name,
+                                                const LifecycleToken& session)
+{
+    MeshTrialResult result{Status::InvalidPhase};
+    result.rigid = true;
+    const bool capture = action == MeshTrialAction::CaptureRigid;
+    if (Outstanding() ||
+        (!capture && (!backing || !backing->rigid || backing->donors.size() != 1))) {
+        return result;
+    }
+
+    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, session);
+    auto* live = std::get_if<Detail::NativeLiveAssembly>(&read);
+    if (!live) {
+        result.status = Status::AssemblyUnavailable;
+        return result;
+    }
+    result.weapon = live->snapshot.identity.weapon;
+    const auto index = FindUnique(live->snapshot, name);
+    const auto access = index ? Detail::ReadRigidComponent(*live, *index) : std::nullopt;
+    if (!index || !access || !access->mesh) {
+        result.status = Status::ComponentUnavailable;
+        return result;
+    }
+
+    const auto& descriptor = live->snapshot.components[*index].descriptor;
+    if (!descriptor.mesh || access->mesh->path != descriptor.mesh->mesh ||
+        !Detail::RigidCatalogueMatches(*access->mesh, descriptor.mesh->appearance)) {
+        result.status = Status::EffectiveResourceNotObserved;
+        return result;
+    }
+    if (capture) {
+        auto captured = std::make_unique<Backing>();
+        captured->session = session;
+        captured->donorIdentity = live->snapshot.identity;
+        captured->donorTemplate = live->snapshot.entityTemplate;
+        captured->rigid = true;
+        captured->donors.push_back({descriptor, access->mesh, name, *index, {}, {}});
+        result.desired = access->mesh->path;
+        backing = std::move(captured);
+        result.status = Status::DonorCaptured;
+        return result;
+    }
+
+    auto& trial = *backing;
+    const auto& donor = trial.donors.front();
+    result.original = descriptor.mesh->mesh;
+    result.desired = donor.mesh->path;
+    if (trial.donorIdentity == live->snapshot.identity ||
+        trial.donorTemplate != live->snapshot.entityTemplate || !donor.descriptor.mesh ||
+        donor.descriptor.type != descriptor.type || donor.mesh->path == descriptor.mesh->mesh) {
+        result.status = Status::IncompatibleDonor;
+        return result;
+    }
+    if (descriptor.mesh->appearance != donor.descriptor.mesh->appearance ||
+        descriptor.mesh->chunkMask != donor.descriptor.mesh->chunkMask ||
+        !Detail::RigidCatalogueMatches(*donor.mesh, descriptor.mesh->appearance)) {
+        result.status = Status::AppearanceMismatch;
+        return result;
+    }
+
+    // Require equal authored local pose and binding metadata. A distinct parent name
+    // is deliberately retained (not interpreted as an equivalent binding).
+    auto placement = descriptor.placement;
+    auto donorPlacement = donor.descriptor.placement;
+    if (placement && placement->parent && donorPlacement && donorPlacement->parent) {
+        placement->parent->name = donorPlacement->parent->name;
+    }
+    if (placement != donorPlacement || descriptor.skinning != donor.descriptor.skinning) {
+        result.status = Status::BindingMismatch;
+        return result;
+    }
+
+    // Single resource mutation; never change a descriptor, bind, mask or component count.
+    ComponentBatch batch{
+        std::move(live->snapshot), {{*index, ComponentValue{donor.mesh->path}}}, true};
+    trial.execution.emplace(std::move(batch), session);
+    result.adapter = trial.execution->Apply(session);
+    ReadTrialEvidence(trial.execution->Batch(), session, result);
+    if (result.adapter->attempted == 0) {
+        trial.execution.reset();
+    }
+    result.status = result.adapter->status == WriteStatus::Pending && result.adapter->attempted
+                        ? Status::ApplySubmitted
+                        : AdapterFailure(result.adapter->status);
+    return result;
+}
+
 MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
                                                      const LifecycleToken& session)
 {
@@ -1221,7 +1330,7 @@ MeshTrialPreparation MeshResourceTrial::PrepareApply(RED4ext::CName name,
         return result;
     }
 
-    if (!backing || Outstanding()) {
+    if (!backing || backing->rigid || Outstanding()) {
         return result;
     }
 
@@ -1393,7 +1502,7 @@ MeshTrialResult MeshResourceTrial::ApplyPrepared(ComponentBatch batch,
         return result;
     }
 
-    if (!backing || Outstanding()) {
+    if (!backing || backing->rigid || Outstanding()) {
         return result;
     }
 
@@ -1469,7 +1578,8 @@ MeshTrialResult MeshResourceTrial::ApplyAuthored(ComponentBatch batch,
         return result;
     }
 
-    if (Active() || batch.baseline.identity.context != ItemOwnerContext::World) {
+    if (Active() || batch.rigidResourceTrial ||
+        batch.baseline.identity.context != ItemOwnerContext::World) {
         return result;
     }
 
