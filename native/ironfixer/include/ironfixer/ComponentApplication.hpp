@@ -578,7 +578,7 @@ using DuplicateMeshRead = std::variant<std::vector<DuplicateMeshPair>, LiveAssem
 [[nodiscard]] DuplicateMeshRead InspectDuplicateMeshes(const ResolvedLiveAppearance& live,
                                                        const LifecycleToken& token);
 
-/** [Temporary] Single-use preview toggle. Retain on the verified context from
+/** [Temporary] Single-use preview visibility or finish trial. Retain on the verified context from
  * first attempt through restoration or expiry. Never pass to the worker. */
 class DuplicateMeshTrial {
   public:
@@ -589,7 +589,15 @@ class DuplicateMeshTrial {
                                             DuplicateMeshSelection selection,
                                             const LifecycleToken& token);
 
-    /** [VerifiedEngineContext] Check the hidden state and all weak witnesses. No writes. */
+    /** [Temporary, VerifiedEngineContext] Apply desired to both peers of the two pairs
+     * sharing the named anchor's installed group and original finish. Require exact loaded
+     * originals and catalogue support. Any attempted batch requires restoration. */
+    [[nodiscard]] ComponentWriteResult ApplyFinish(const ResolvedLiveAppearance& live,
+                                                   RED4ext::CName name, RED4ext::CName original,
+                                                   RED4ext::CName desired,
+                                                   const LifecycleToken& token);
+
+    /** [VerifiedEngineContext] Check held state, witnesses and effective finishes. No writes. */
     [[nodiscard]] ComponentWriteResult Verify(const LifecycleToken& token) const;
 
     /** [VerifiedEngineContext] Restore only the selected original attached components.

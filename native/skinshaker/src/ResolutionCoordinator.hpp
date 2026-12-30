@@ -105,7 +105,7 @@ class ResolutionCoordinator {
     void ProbeMeshResource(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                            ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
-    /** [Temporary, VerifiedEngineContext] Block competing commands while a preview toggle
+    /** [Temporary, VerifiedEngineContext] Block competing commands while a preview trial
      * is outstanding. Only DMR status and restoration may proceed. */
     [[nodiscard]] bool DuplicateMeshOutstanding() const noexcept
     {
@@ -276,7 +276,7 @@ class ResolutionCoordinator {
                               std::int32_t slot, bool resourcePlan, bool applyCorrespondence);
 
     // [Temporary] DMR is bound to the session, preview demand and selected item.
-    struct PreviewToggle {
+    struct PreviewMeshTrial {
         std::stop_token session;
         std::stop_token demand;
         std::stop_token target;
@@ -284,7 +284,7 @@ class ResolutionCoordinator {
         bool cleanupAttempted = false;
     };
 
-    std::optional<PreviewToggle> duplicateMesh;
+    std::optional<PreviewMeshTrial> duplicateMesh;
     bool ProbeDuplicateMesh(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                             const std::shared_ptr<AppearanceQueryReply>& reply);
     void RetireDuplicateMesh(bool closing, bool nativeAccess);

@@ -340,3 +340,9 @@ Military Grad preview 10119202, same record and seed as DMR. Both DMR2 trials ve
 Either Grad body occurrence alone sufficed for visible geometry in these trials. This supports coordinating changes across both peers. Simultaneous rendering, substitution and the shadow source remain unresolved. Attachments stayed fixed, so these runs cannot establish why puppet previews sometimes fail to update after an attachment swap.
 
 Next DMR3 compares a coordinated Neon finish on both Grad body and muzzle pairs against the original Military preview.
+
+**[Temporary] Coordinated preview finish (DMR3), 2026-12-30.**
+
+Military Grad preview 10119203 (57 components, 26 meshes). At 18:53:53 the body (20/38) and muzzle brake (27/45) changed from military1 to neon1 across weapon and installed barrel providers. The 18:54:04 screenshot and player observation showed clean green geometry without the prior visible overlap. At 18:54:30 all four declared and effective appearances matched neon1 exactly. Restore at 18:55:26 verified all four military1 handles, the 18:55:29 screenshot showed the original finish and the final status had no outstanding trial.
+
+Coordinating both sides sufficed here without changing resources, proxy or controller. The run did not isolate the cause of the earlier overlap. Next DMR4 checks whether other families support coordinated finishes on their actual loaded meshes.

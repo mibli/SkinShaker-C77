@@ -2378,8 +2378,112 @@ ComponentWriteResult DuplicateMeshTrial::Hide(const ResolvedLiveAppearance& live
     return WriteBatch(batch, token, false, &lifetime, &lifetime, true, peer);
 }
 
+ComponentWriteResult DuplicateMeshTrial::ApplyFinish(const ResolvedLiveAppearance& live,
+                                                     RED4ext::CName name, RED4ext::CName original,
+                                                     RED4ext::CName desired,
+                                                     const LifecycleToken& token)
+{
+    if (!batch.changes.empty() || name.IsNone() || original.IsNone() || desired.IsNone() ||
+        original == desired) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    const auto read = InspectDuplicateMeshes(live, token);
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+        return {Status::AssemblyUnavailable, 0, 0, *failure};
+    }
+
+    const auto& pairs = std::get<std::vector<DuplicateMeshPair>>(read);
+    const auto& components = live.assembly.components;
+    const auto anchor = std::ranges::find_if(
+        pairs, [&](const auto& pair) { return components[pair.weapon].descriptor.name == name; });
+
+    if (anchor == pairs.end()) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    const auto& source = components[anchor->part].descriptor;
+
+    if (!source.mesh || source.mesh->appearance != original) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    const auto resources = InspectLiveMeshResources(
+        live.assembly.identity.context, MeshInspection::PlainMeshes, token, &live.assembly);
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&resources)) {
+        return {Status::AssemblyUnavailable, 0, 0, *failure};
+    }
+
+    const auto& meshes = std::get<LiveMeshResourceInspection>(resources).meshes;
+    ComponentBatch plan{live.assembly, {}};
+
+    for (const auto& pair : pairs) {
+        const auto& part = components[pair.part].descriptor;
+
+        if (part.appearancePath != source.appearancePath ||
+            part.appearanceName != source.appearanceName || !part.mesh ||
+            part.mesh->appearance != original) {
+            continue;
+        }
+
+        for (auto index : {pair.weapon, pair.part}) {
+            const auto mesh =
+                std::ranges::find(meshes, index, &LiveMeshResourceObservation::occurrence);
+
+            if (mesh == meshes.end() || mesh->status != MeshResourceReadStatus::Observed ||
+                !mesh->skinned || mesh->typedHandleMatches != true ||
+                mesh->declaredResource != mesh->observedResource ||
+                mesh->declaredAppearance != original || mesh->typedAppearance != original ||
+                mesh->typedAppearanceInCatalogue != true ||
+                std::ranges::count(mesh->catalogue, original) != 1 ||
+                std::ranges::count(mesh->catalogue, desired) != 1) {
+                return {Status::RefreshUnavailable, 0, 0, {}};
+            }
+
+            plan.changes.push_back({index, desired});
+        }
+    }
+
+    if (plan.changes.size() != 4) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    batch = std::move(plan);
+    return WriteBatch(batch, token, false, &lifetime, &lifetime, true);
+}
+
+namespace {
+
+// [Temporary] A descriptor write alone cannot confirm which material handle was loaded.
+ComponentWriteResult VerifyDuplicateFinish(const ComponentBatch& batch, bool restored,
+                                           const LifecycleToken& token,
+                                           const AssemblyLifetime& lifetime)
+{
+    auto result = VerifyComponentBatch(batch, restored, token, &lifetime);
+
+    if (result.status == Status::Verified &&
+        (result.effectiveAppearances.size() != batch.changes.size() ||
+         std::ranges::any_of(result.effectiveAppearances, [](const auto& value) {
+             return value.state != EffectiveAppearanceState::Exact;
+         }))) {
+        result.status = Status::VerificationFailed;
+    }
+
+    return result;
+}
+
+} // namespace
+
 ComponentWriteResult DuplicateMeshTrial::Verify(const LifecycleToken& token) const
 {
+    if (!batch.changes.empty() &&
+        std::holds_alternative<RED4ext::CName>(batch.changes.front().desired) &&
+        Detail::AssemblyLifetimeAccess::Descriptors(&lifetime)) {
+        return VerifyDuplicateFinish(batch, false, token, lifetime);
+    }
+
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     NativeLiveAssemblyRead read{LiveAssemblyFailure{}};
     if (!Detail::AssemblyLifetimeAccess::Descriptors(&lifetime) ||
@@ -2403,7 +2507,17 @@ ComponentWriteResult DuplicateMeshTrial::Restore(const LifecycleToken& token)
         return {Status::InvalidBatch, 0, 0, {}};
     }
 
-    return WriteBatch(batch, token, true, nullptr, &lifetime, false, peer);
+    auto result = WriteBatch(batch, token, true, nullptr, &lifetime, false, peer);
+
+    if (result.status == Status::Verified &&
+        std::holds_alternative<RED4ext::CName>(batch.changes.front().desired)) {
+        auto check = VerifyDuplicateFinish(batch, true, token, lifetime);
+        check.attempted = result.attempted;
+        check.refreshed = result.refreshed;
+        return check;
+    }
+
+    return result;
 }
 
 ComponentPlan PlanComponentBatch(const ResolvedAppearanceReconciliation& resolved,

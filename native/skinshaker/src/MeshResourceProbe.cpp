@@ -730,10 +730,12 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
     const bool weapon = input.action == RED4ext::CName("dmr_weapon");
     const bool part = input.action == RED4ext::CName("dmr_part");
     const bool both = input.action == RED4ext::CName("dmr_both");
+    const bool neon = input.action == RED4ext::CName("dmr_neon");
     const bool group = input.action == RED4ext::CName("dmr_group");
     const bool status = input.action == RED4ext::CName("dmr_status");
     const bool restore = input.action == RED4ext::CName("dmr_restore");
-    if (!duplicateMesh && !list && !weapon && !part && !both && !group && !status && !restore) {
+    if (!duplicateMesh && !list && !weapon && !part && !both && !group && !neon && !status &&
+        !restore) {
         return false;
     }
 
@@ -745,26 +747,34 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
 
     if (duplicateMesh) {
         if (!status && !restore) {
-            return publish("Restore the outstanding preview toggle with dmr_restore first.");
+            return publish("Restore the outstanding preview trial with dmr_restore first.");
         }
 
         auto& held = *duplicateMesh;
         const auto result =
             restore ? held.trial.Restore(held.session) : held.trial.Verify(held.session);
         const bool verified = result.status == ComponentWriteStatus::Verified;
+
+        for (const auto& look : result.effectiveAppearances) {
+            logger->info(
+                "[Temporary] [DMR] restore={}; occurrence={}; declared={}; effective={}; exact={}",
+                restore, look.occurrence, DescribeName(look.declared), DescribeName(look.effective),
+                look.state == EffectiveAppearanceState::Exact);
+        }
+
         if (restore && verified) {
             duplicateMesh.reset();
         }
 
-        return publish(fmt::format("{} verified={}; status={}; attempted={}; outstanding={}. {}",
-                                   restore ? "Restore" : "Disabled state", verified,
-                                   static_cast<unsigned>(result.status), result.attempted,
-                                   duplicateMesh.has_value(),
-                                   duplicateMesh ? "Use dmr_restore." : "Baseline restored."));
+        return publish(fmt::format(
+            "{} verified={}; status={}; attempted={}; effectiveChecks={}; outstanding={}. {}",
+            restore ? "Restore" : "Held state", verified, static_cast<unsigned>(result.status),
+            result.attempted, result.effectiveAppearances.size(), duplicateMesh.has_value(),
+            duplicateMesh ? "Use dmr_restore." : "Baseline restored."));
     }
 
     if (status || restore) {
-        return publish("No outstanding preview toggle. No write.");
+        return publish("No outstanding preview trial. No write.");
     }
 
     const auto session = lifecycle.SessionToken();
@@ -804,17 +814,32 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
         return publish(fmt::format("preview={} pairs={}. No write.{}", id, pairs.size(), names));
     }
 
-    auto& held = duplicateMesh.emplace(PreviewToggle{*session, *demand, target->token});
+    auto& held = duplicateMesh.emplace(PreviewMeshTrial{*session, *demand, target->token});
     const auto selection = group    ? DuplicateMeshSelection::Group
                            : both   ? DuplicateMeshSelection::Both
                            : weapon ? DuplicateMeshSelection::Weapon
                                     : DuplicateMeshSelection::Part;
-    const auto result = held.trial.Hide(live, input.component, selection, reply->Token());
+    // [Temporary] DMR3 repeats the Military to Neon experiment on the inventory puppet.
+    const auto result =
+        neon ? held.trial.ApplyFinish(live, input.component, RED4ext::CName("military1"),
+                                      RED4ext::CName("neon1"), reply->Token())
+             : held.trial.Hide(live, input.component, selection, reply->Token());
+
+    if (neon) {
+        for (const auto& step : result.verifiedSteps) {
+            const auto& descriptor = live.assembly.components[step.occurrence].descriptor;
+            logger->info("[Temporary] [DMR] neon1 preview={}; occurrence={}; name={}; provider={}",
+                         id, step.occurrence, DescribeName(descriptor.name),
+                         descriptor.appearancePath.hash);
+        }
+    }
+
     const bool verified = result.status == ComponentWriteStatus::Verified;
     const char* next = "Use dmr_status then dmr_restore.";
     if (!result.attempted) {
         duplicateMesh.reset();
-        next = "No write. Check dmr_list for exact names.";
+        next = neon ? "No write. Check Military pairs and loaded catalogues."
+                    : "No write. Check dmr_list for exact names.";
     } else if (!verified) {
         const auto recovery = held.trial.Restore(*session);
         if (recovery.status == ComponentWriteStatus::Verified) {
@@ -826,14 +851,14 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
     }
 
     return publish(fmt::format(
-        "preview={} side={} name={} disableVerified={} status={} attempted={} outstanding={}. {}",
-        id,
-        group    ? "group"
+        "preview={} side={} name={} {}={} status={} attempted={} outstanding={}. {}", id,
+        neon     ? "neon1"
+        : group  ? "group"
         : both   ? "both"
         : weapon ? "weapon"
                  : "part",
-        DescribeName(input.component), verified, static_cast<unsigned>(result.status),
-        result.attempted, duplicateMesh.has_value(), next));
+        DescribeName(input.component), neon ? "descriptorsVerified" : "disableVerified", verified,
+        static_cast<unsigned>(result.status), result.attempted, duplicateMesh.has_value(), next));
 }
 
 void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
@@ -1116,19 +1141,20 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
-                       "apply_compatible, apply_fallback, apply_fallback_mask, "
-                       "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
-                       "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
-                       "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-                       "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
-                       "inspect_composition, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
-                       "dmr_status, dmr_restore, "
-                       "stop_template_watch, "
-                       "capture_rigid, apply_rigid_auto, "
-                       "capture_position, apply_position_auto, "
-                       "advance, verify, restore "
-                       "or discard.");
+        reply->Publish(
+            "Expected capture, capture_more, map, list, compare, apply, "
+            "apply_compatible, apply_fallback, apply_fallback_mask, "
+            "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
+            "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
+            "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
+            "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
+            "inspect_composition, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, dmr_neon, "
+            "dmr_status, dmr_restore, "
+            "stop_template_watch, "
+            "capture_rigid, apply_rigid_auto, "
+            "capture_position, apply_position_auto, "
+            "advance, verify, restore "
+            "or discard.");
         return;
     }
 
