@@ -26,7 +26,14 @@ struct RawNotification {
 enum class IngressFailure : std::uint8_t { None, Overflow, InvalidEvent };
 
 // Registered RTTI functions can outlive PluginState. No ingress call retains a plugin pointer.
+struct TemplateWatch {
+    std::uint64_t path;
+    std::stop_token session;
+    std::weak_ptr<spdlog::logger> sink;
+};
+
 struct Ingress {
+    std::atomic<std::shared_ptr<const TemplateWatch>> watch;
     std::mutex mutex;
     std::array<RawNotification, 256> events{};
     std::size_t next = 0;
@@ -260,6 +267,40 @@ void ReadSelectionResult(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, voi
     *static_cast<RED4ext::CString*>(result) = RED4ext::CString(text);
 }
 
+// [Temporary] Entity/Extract can run outside the plugin tick. Only read value arguments.
+void WatchedTemplate(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                     const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+    if (result) {
+        const auto watch = Queue().watch.load();
+        *static_cast<std::uint64_t*>(result) =
+            watch && !watch->session.stop_requested() ? watch->path : 0;
+    }
+}
+
+void TemplateEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                      const RED4ext::rtti::IType*)
+{
+    RED4ext::EntityID entity{};
+    std::uint64_t path{};
+    std::int32_t count{};
+    RED4ext::CString components;
+    RED4ext::GetParameter(frame, &entity);
+    RED4ext::GetParameter(frame, &path);
+    RED4ext::GetParameter(frame, &count);
+    RED4ext::GetParameter(frame, &components);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+    if (watch && watch->path == path && !watch->session.stop_requested()) {
+        if (const auto sink = watch->sink.lock()) {
+            sink->info("[Temporary] [VCD] EntityBuilderTemplateWrapper entity={}; template={}; "
+                       "count={}; components={}",
+                       entity.hash, path, count, components.c_str());
+        }
+    }
+}
+
 void RegisterTypes()
 {
 }
@@ -279,6 +320,23 @@ void PostRegisterTypes()
     function->AddParam("gameItemID", "item");
     function->AddParam("gameItemID", "part");
     rtti->RegisterFunction(function);
+
+    auto* watched = RED4ext::CGlobalFunction::Create("SkinShakerWatchedTemplate",
+                                                     "SkinShakerWatchedTemplate", &WatchedTemplate);
+    watched->flags.isNative = true;
+    watched->flags.isStatic = true;
+    watched->SetReturnType("Uint64");
+    rtti->RegisterFunction(watched);
+
+    auto* report = RED4ext::CGlobalFunction::Create(
+        "SkinShakerTemplateEvidence", "SkinShakerTemplateEvidence", &TemplateEvidence);
+    report->flags.isNative = true;
+    report->flags.isStatic = true;
+    report->AddParam("entEntityID", "entity");
+    report->AddParam("Uint64", "path");
+    report->AddParam("Int32", "count");
+    report->AddParam("String", "components");
+    rtti->RegisterFunction(report);
 
     auto* inspect = RED4ext::CGlobalFunction::Create("SkinShakerQueryWeapon",
                                                      "SkinShakerQueryWeapon", &InspectSelection);
@@ -570,6 +628,11 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
             continue;
         }
 
+        if (raw.kind == RED4ext::CName("Bridge/TemplateUnavailable")) {
+            logger.warn("[Temporary] [VCD] Entity/Extract registration unavailable");
+            continue;
+        }
+
         const auto event = Decode(raw);
 
         if (!event) {
@@ -623,9 +686,17 @@ std::optional<AppearanceSelectionCommand> EngineNotificationBridge::TakeSelectio
     return std::exchange(queue.selectionCommand, std::nullopt);
 }
 
+void EngineNotificationBridge::WatchTemplate(std::uint64_t path, std::stop_token session,
+                                             const std::shared_ptr<spdlog::logger>& sink)
+{
+    Queue().watch.store(path ? std::make_shared<TemplateWatch>(path, std::move(session), sink)
+                             : nullptr);
+}
+
 void EngineNotificationBridge::Close(LifecycleCoordinator& coordinator) noexcept
 {
     Queue().accepting.store(false);
+    Queue().watch.store(nullptr);
     coordinator.Close();
 }
 

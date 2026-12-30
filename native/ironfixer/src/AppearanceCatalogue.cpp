@@ -29,7 +29,8 @@ bool CopyTags(const RED4ext::red::TagList& source, std::vector<RED4ext::CName>& 
     return true;
 }
 
-AppearanceCatalogueRead CaptureCatalogue(ResourceFlight& flight, RED4ext::ResourcePath provider)
+AppearanceCatalogueRead CaptureCatalogue(ResourceFlight& flight, RED4ext::ResourcePath provider,
+                                         bool inspectVisuals)
 {
     if (provider.IsEmpty()) {
         return AppearanceCatalogueError::InvalidProvider;
@@ -73,6 +74,31 @@ AppearanceCatalogueRead CaptureCatalogue(ResourceFlight& flight, RED4ext::Resour
             return AppearanceCatalogueError::LimitExceeded;
         }
 
+        if (inspectVisuals) {
+            constexpr std::uint32_t maximumPaths = 256;
+            if (definition->resolvedDependencies.Size() > maximumPaths ||
+                definition->looseDependencies.Size() > maximumPaths) {
+                return AppearanceCatalogueError::LimitExceeded;
+            }
+
+            auto& visuals = header.visuals.emplace();
+            visuals.proxy = definition->proxyMesh.path;
+            visuals.appearance = definition->proxyMeshAppearance;
+            visuals.cooked = definition->cookedDataPathOverride.path;
+            visuals.masks = definition->partsMasks.Size();
+            visuals.parts = definition->partsValues.Size();
+            visuals.overrides = definition->partsOverrides.Size();
+            visuals.forcedLod = definition->forcedLodDistance;
+
+            for (const auto& entry : definition->resolvedDependencies) {
+                visuals.resolved.push_back(entry.path);
+            }
+
+            for (const auto& entry : definition->looseDependencies) {
+                visuals.loose.push_back(entry.path);
+            }
+        }
+
         result.definitions.push_back(std::move(header));
     }
 
@@ -83,7 +109,8 @@ AppearanceCatalogueRead CaptureCatalogue(ResourceFlight& flight, RED4ext::Resour
 
 AppearanceCatalogueRequest
 MakeAppearanceCatalogueRequest(const NativeFlightRegistry::RequestFactory& factory,
-                               PostNativeTask native, RED4ext::ResourcePath provider)
+                               PostNativeTask native, RED4ext::ResourcePath provider,
+                               bool inspectVisuals)
 {
     return factory.MakeFlightRequest<ResourceFlight>(
         std::move(native),
@@ -95,7 +122,9 @@ MakeAppearanceCatalogueRequest(const NativeFlightRegistry::RequestFactory& facto
         [](ResourceFlight& flight, const LifecycleToken&, bool) noexcept {
             return flight.IsFinished();
         },
-        [provider](ResourceFlight& flight) { return CaptureCatalogue(flight, provider); });
+        [provider, inspectVisuals](ResourceFlight& flight) {
+            return CaptureCatalogue(flight, provider, inspectVisuals);
+        });
 }
 
 AppearanceDefinitionLookup FindAppearanceDefinition(const AppearanceCatalogue& catalogue,

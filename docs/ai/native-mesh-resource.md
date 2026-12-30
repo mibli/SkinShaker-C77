@@ -280,3 +280,24 @@
 
 - IronFixer already reads `appearanceAppearanceDefinition` as `RED4ext::appearance::AppearanceDefinition`. AppearanceCatalogue reads name, parent and tags. AppearancePackage selects the definition by provider and name and copies its compiledData asynchronously. The pinned SDK also exposes proxyMesh, proxyMeshAppearance, cookedDataPathOverride, resolvedDependencies and looseDependencies. API sampled the live controller only. Compare those definition fields separately from controller tuples.
 - The legacy WeaponLifecycleRecorder used the inferred result of `evt.GetEntityBuilder().GetTemplate()` during Entity/Extract. A temporary Redscript type check against the local Codeware bundle confirmed `ref<EntityBuilderTemplateWrapper>`, GetComponents() and GetEntity(). In [E21](weapon-appearance-evidence.md#e21--live-observer-validation-world-hand-switch-and-secondary-assembly), 10 template components plus a later placeholder and 46 extracted group occurrences matched 57 reassembled component names with multiplicity. The secondary entity's owner was unresolved. This supports checking template contributions separately from appearance groups. It provides no identity join to the API preview or evidence of a headless resolver.
+
+**[Temporary] Visual controller dependencies (VCD), 2026-12-30.**
+
+The 13:13–13:18 native session contains 20 read-only inspections. Pair world and preview by record and seed, keeping entity IDs and flags separate. Counts below are per inspection. A dash means no controller.
+
+| Weapon | World rows | Preview rows | Preview rows matching twice | Uncovered preview meshes |
+| --- | ---: | ---: | ---: | ---: |
+| Military Grad | — | 9 | 9 | 7 |
+| Panam Grad | 16 | 16 | 0 | 0 |
+| Military Knife | 2 | 2 | 0 | 0 |
+| Boar Carver | — | — | 0 | 2 |
+| Nowaki / Masamune (each) | 13 | 13 | 0 | 0 |
+| Nue | — | 15 | 15 | 0 |
+| Tamayura | — | 10 | 10 | 0 |
+
+- Including repeat world samples, 106 of 140 controller rows matched one non-proxy mesh by name, declared path and mesh appearance. The other 34 matched two enabled occurrences each. No missing or repeated controller tuples. In every row exactly one match carried the weapon catalogue provider stamp. This distinguishes occurrences in this sample. Rendering and ownership remain open.
+- Military Grad, Nue and Tamayura retained all 16, 15 and 10 world meshes respectively in preview by name, class, declared path, appearance, enabled state and source stamp. Preview added 9, 15 and 10 non-proxy meshes. The second match in each pair carried a part provider stamp. Grad's seven uncovered meshes were all pimp2 scope components.
+- The sampled proxy-bearing definitions included the proxy path in resolvedDependencies and no controller mesh paths. The two proxy paths recur across weapon families. All inspected definitions had empty looseDependencies and zero part mask, value and override counts, no proxy appearance and no cooked override.
+- Military Knife and Boar Carver share a catalogue. Military had a proxy and controller. Boar Carver's tw3 definition had zero proxy path and two resolved paths matching its live meshes. World 10119318, preview 10119327 and world again each logged all 17 occurrences and four definitions. Both CET and native counts were zero for attached proxies and controllers. No evidence of dropped rows or a shared controller. These reads cannot exclude an external reference.
+- EntityBuilderTemplateWrapper produced 23 nonzero entity reports with the same ten non-mesh components and 54 zero-ID empty reports. For 13 entity IDs matched to live inspections all ten names/classes were present with multiplicity. All sampled weapons used the same template path. A path alone cannot identify an extraction.
+- Next EAC compares template, main and custom appearance groups at Entity/Extract with live VCD rows by entity and template, preserving duplicates and missing stamps. No change to mutation admission.

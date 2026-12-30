@@ -32,6 +32,7 @@ struct AppearanceResolutionPayload {
     std::optional<RED4ext::ResourcePath> provider;
     std::optional<AppearanceCatalogue> catalogue;
     std::optional<AppearancePackage> package;
+    bool inspectVisuals = false; // [Temporary] VCD catalogue request only.
 };
 
 /** Available authored candidates, with record and factory provenance only when discovered.

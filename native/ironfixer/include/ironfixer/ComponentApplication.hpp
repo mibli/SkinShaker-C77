@@ -130,6 +130,14 @@ struct VisualDependency {
     RED4ext::CName appearance;
 };
 
+/** [Temporary] Cumulative matches by name, then mesh path, then appearance.
+ * Exact indices preserve every matching non-proxy occurrence in the supplied assembly.
+ */
+struct VisualDependencyMatches {
+    std::size_t names{}, paths{}, multiplicity{};
+    std::vector<std::size_t> exact;
+};
+
 /** [Temporary] Controller references without loading either resource. */
 struct VisualControllerObservation {
     LiveComponentOccurrence component;
@@ -137,6 +145,12 @@ struct VisualControllerObservation {
     RED4ext::ResourcePath cookedData;
     bool proxyLoaded;
     std::vector<VisualDependency> dependencies;
+
+    /** [ThreadSafe, Temporary] Compare one row with this controller's rows and the supplied
+     * rechecked assembly, excluding the listed proxies. No ownership inference or writes. */
+    [[nodiscard]] VisualDependencyMatches
+    Compare(const VisualDependency& row, const LiveAssemblySnapshot& assembly,
+            const std::vector<LiveMeshResourceObservation>& proxies) const;
 };
 
 /** [Temporary] Select the exact classes inspected in the requested slot. */
@@ -153,13 +167,15 @@ struct LiveMeshResourceInspection {
 using LiveMeshResourceRead = std::variant<LiveMeshResourceInspection, LiveAssemblyFailure>;
 
 /** [Temporary, VerifiedEngineContext] Inspect plain meshes or proxies and controllers in
- * the selected right-hand slot once. Honor cancellation and recheck identity before delivery.
- * Validate reflected meshResource type, size and bounds before reading. Compare skinned handles
- * with SDK fields. Return owned evidence only. Catalogue membership does not establish effective
- * appearance. No loading, calls to mutation methods or change of admission. */
-[[nodiscard]] LiveMeshResourceRead InspectLiveMeshResources(ItemOwnerContext context,
-                                                            MeshInspection selection,
-                                                            const LifecycleToken& token);
+ * the selected right-hand slot once. If expected is supplied require identical descriptors. Honor
+ * cancellation and recheck identity before delivery. Validate reflected meshResource type, size and
+ * bounds before reading. Compare skinned handles with SDK fields. Return owned evidence only.
+ * Catalogue membership does not establish effective appearance. No loading, calls to mutation
+ * methods or change of admission. */
+[[nodiscard]] LiveMeshResourceRead
+InspectLiveMeshResources(ItemOwnerContext context, MeshInspection selection,
+                         const LifecycleToken& token,
+                         const LiveAssemblySnapshot* expected = nullptr);
 
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
  * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same

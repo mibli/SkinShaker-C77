@@ -1953,8 +1953,46 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     return result;
 }
 
+VisualDependencyMatches
+VisualControllerObservation::Compare(const VisualDependency& row,
+                                     const LiveAssemblySnapshot& assembly,
+                                     const std::vector<LiveMeshResourceObservation>& proxies) const
+{
+    VisualDependencyMatches result;
+    for (const auto& other : dependencies) {
+        if (row.component == other.component && row.mesh == other.mesh &&
+            row.appearance == other.appearance) {
+            ++result.multiplicity;
+        }
+    }
+
+    for (std::size_t i = 0; i < assembly.components.size(); ++i) {
+        const auto& occurrence = assembly.components[i];
+        const auto& descriptor = occurrence.descriptor;
+        if (!descriptor.mesh || descriptor.name != row.component ||
+            std::ranges::any_of(proxies, [&](const auto& proxy) {
+                return proxy.occurrence == occurrence.ordinal;
+            })) {
+            continue;
+        }
+
+        ++result.names;
+        if (descriptor.mesh->mesh != row.mesh) {
+            continue;
+        }
+
+        ++result.paths;
+        if (descriptor.mesh->appearance == row.appearance) {
+            result.exact.push_back(i);
+        }
+    }
+
+    return result;
+}
+
 LiveMeshResourceRead InspectLiveMeshResources(ItemOwnerContext context, MeshInspection selection,
-                                              const LifecycleToken& token)
+                                              const LifecycleToken& token,
+                                              const LiveAssemblySnapshot* expected)
 {
     auto read = Detail::ReadNativeLiveAssembly(context, token);
     if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
@@ -2149,17 +2187,21 @@ LiveMeshResourceRead InspectLiveMeshResources(ItemOwnerContext context, MeshInsp
     }
 
     const auto& final = std::get<NativeLiveAssembly>(finalRead);
-    if (final.item.GetPtr() != live.item.GetPtr() ||
-        final.snapshot.identity != live.snapshot.identity ||
-        final.snapshot.entityTemplate != live.snapshot.entityTemplate ||
-        final.snapshot.entityAppearance != live.snapshot.entityAppearance ||
-        !std::ranges::equal(live.snapshot.components, final.snapshot.components,
-                            [](const auto& first, const auto& second) {
-                                return first.ordinal == second.ordinal &&
-                                       first.id.unk00 == second.id.unk00 &&
-                                       first.ownership == second.ownership &&
-                                       first.descriptor == second.descriptor;
-                            })) {
+    const auto unchanged = [&](const LiveAssemblySnapshot& snapshot) {
+        return snapshot.identity == live.snapshot.identity &&
+               snapshot.entityTemplate == live.snapshot.entityTemplate &&
+               snapshot.entityAppearance == live.snapshot.entityAppearance &&
+               std::ranges::equal(live.snapshot.components, snapshot.components,
+                                  [](const auto& first, const auto& second) {
+                                      return first.ordinal == second.ordinal &&
+                                             first.id.unk00 == second.id.unk00 &&
+                                             first.ownership == second.ownership &&
+                                             first.descriptor == second.descriptor;
+                                  });
+    };
+
+    if (final.item.GetPtr() != live.item.GetPtr() || !unchanged(final.snapshot) ||
+        (expected && !unchanged(*expected))) {
         return LiveAssemblyFailure{LiveAssemblyError::ChangedDuringRead, {}, {}};
     }
 

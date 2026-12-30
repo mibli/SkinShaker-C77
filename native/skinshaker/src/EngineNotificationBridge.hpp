@@ -36,6 +36,11 @@ struct AppearanceSelectionCommand {
 /** Native ingress for the scoped REDscript notification service. No worker or engine handles. */
 class EngineNotificationBridge {
   public:
+    /** [Temporary, VerifiedEngineContext] Trace future Codeware extracts for one template
+     * to the async sink until session cancellation or replacement. Zero disarms the watch. */
+    static void WatchTemplate(std::uint64_t path, std::stop_token session,
+                              const std::shared_ptr<spdlog::logger>& sink);
+
     /** [PluginLoad] Register value ingress. Native RTTI callbacks require process lifetime. */
     [[nodiscard]] static bool Register();
 

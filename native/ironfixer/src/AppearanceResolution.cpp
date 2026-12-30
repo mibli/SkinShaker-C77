@@ -142,12 +142,13 @@ Step ReadCatalogue(Context& context, const NativeFlightRegistry::RequestFactory&
         return Advance{};
     }
 
-    if (!context.GetPayload().provider) {
+    const auto& payload = context.GetPayload();
+    if (!payload.provider) {
         return PipelineError::InvalidStageResult;
     }
 
     return context.Await<AppearanceCatalogueResult>(
-        MakeAppearanceCatalogueRequest(factory, native, *context.GetPayload().provider),
+        MakeAppearanceCatalogueRequest(factory, native, *payload.provider, payload.inspectVisuals),
         [](Context& resumed, AppearanceCatalogueResult result) {
             return Consume(std::move(result), [&](AppearanceCatalogue catalogue) -> Step {
                 resumed.GetPayload().catalogue = std::move(catalogue);

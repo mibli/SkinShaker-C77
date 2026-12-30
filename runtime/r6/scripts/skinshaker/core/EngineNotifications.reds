@@ -1,6 +1,10 @@
 // Value-only ingress. Owner registration and initial slot reads run on the verified native context.
 public static native func SkinShakerNotify(kind: CName, epoch: Int32, context: Int32, binding: Int32, owner: EntityID, item: ItemID, part: ItemID) -> Void
 
+// [Temporary] VCD only observes future extractions of the requested template.
+public static native func SkinShakerWatchedTemplate() -> Uint64
+public static native func SkinShakerTemplateEvidence(entity: EntityID, path: Uint64, count: Int32, components: String) -> Void
+
 public class SkinShakerSlotCallback extends AttachmentSlotsScriptCallback {
   public let epoch: Int32;
   public let context: Int32;
@@ -169,9 +173,46 @@ public class SkinShakerNotificationService extends ScriptableService {
       this.Register(n"Session/BeforeEnd", n"OnBeforeEnd");
     if this.enabled {
       this.Emit(n"Bridge/Ready");
+      if !this.Register(n"Entity/Extract", n"OnTemplateExtract") {
+        this.Emit(n"Bridge/TemplateUnavailable");
+      }
     } else {
       this.Emit(n"Bridge/RegistrationFailed");
     }
+  }
+
+  // [Temporary] Copy names and classes while the Codeware wrapper is valid.
+  private cb func OnTemplateExtract(evt: ref<EntityBuilderEvent>) -> Void {
+    let path = SkinShakerWatchedTemplate();
+    if path == 0ul {
+      return;
+    }
+    let builder = evt.GetEntityBuilder();
+    if !IsDefined(builder) || ResRef.GetHash(builder.GetTemplatePath()) != path {
+      return;
+    }
+    let template: ref<EntityBuilderTemplateWrapper> = builder.GetTemplate();
+    if !IsDefined(template) {
+      SkinShakerTemplateEvidence(builder.GetEntityID(), path, -1, "wrapper unavailable");
+      return;
+    }
+    let components = template.GetComponents();
+    let names = "";
+    let index = 0;
+    while index < ArraySize(components) {
+      let component = components[index];
+      if index >= 128 {
+        names += " [truncated]";
+        break;
+      }
+      if IsDefined(component) {
+        names += " " + NameToString(component.GetName()) + "/" + NameToString(component.GetClassName());
+      } else {
+        names += " [null]";
+      }
+      index += 1;
+    }
+    SkinShakerTemplateEvidence(builder.GetEntityID(), path, ArraySize(components), names);
   }
 
   private cb func OnBeforeStart(evt: ref<GameSessionEvent>) -> Void {

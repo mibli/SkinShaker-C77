@@ -1,3 +1,4 @@
+#include "EngineNotificationBridge.hpp"
 #include "ResolutionCoordinator.hpp"
 
 #include <spdlog/spdlog.h>
@@ -208,6 +209,133 @@ void PublishLiveMeshResources(spdlog::logger& logger, AppearanceQueryReply& repl
 }
 
 // [Temporary] A loaded proxy or a matching dependency does not establish visibility.
+// [Temporary] VCD retains occurrence multiplicity even for repeated names and CRUIDs.
+std::string LogVisualDependencies(spdlog::logger& logger,
+                                  const IronFixer::ResolvedLiveAppearance& live,
+                                  const IronFixer::LiveMeshResourceInspection& read)
+{
+    const auto& assembly = live.assembly;
+    const auto& identity = assembly.identity;
+    std::vector<std::size_t> hits(assembly.components.size());
+    std::size_t rows{}, missing{}, ambiguous{}, uncovered{};
+    const auto label =
+        fmt::format("[VCD] {} weapon={}",
+                    identity.context == IronFixer::ItemOwnerContext::World ? "world" : "preview",
+                    identity.weapon.hash);
+    logger.info(
+        "[Temporary] {} record={}; seed={}; flags={}; template={}; components={}; groups={}", label,
+        identity.item.tdbid.value, identity.item.rngSeed, identity.item.flags,
+        assembly.entityTemplate.hash, assembly.components.size(), live.groups.size());
+
+    for (const auto& proxy : read.meshes) {
+        logger.info("[Temporary] [VCD] proxy={}; declared={}; loaded={}; status={}",
+                    proxy.occurrence, proxy.declaredResource.hash, proxy.observedResource.hash,
+                    static_cast<unsigned>(proxy.status));
+    }
+
+    for (const auto& controller : read.controllers) {
+        const auto ordinal = controller.component.ordinal;
+        logger.info("[Temporary] [VCD] controller={}; proxy={}; loaded={}; cooked={}; rows={}",
+                    ordinal, controller.meshProxy.hash, controller.proxyLoaded,
+                    controller.cookedData.hash, controller.dependencies.size());
+
+        for (const auto& row : controller.dependencies) {
+            const auto matches = controller.Compare(row, assembly, read.meshes);
+            ++rows;
+            if (matches.exact.empty()) {
+                ++missing;
+            } else if (matches.exact.size() > 1 || matches.multiplicity > 1) {
+                ++ambiguous;
+            }
+
+            std::string indices;
+            for (const auto index : matches.exact) {
+                ++hits[index];
+                indices += fmt::format(" {}", assembly.components[index].ordinal);
+            }
+
+            logger.info("[Temporary] [VCD] controller={}; row={}; name={}; mesh={}; appearance={}; "
+                        "copies={}; nameHits={}; pathHits={}; exact=[{}]",
+                        ordinal, rows, DescribeName(row.component), row.mesh.hash,
+                        DescribeName(row.appearance), matches.multiplicity, matches.names,
+                        matches.paths, indices);
+        }
+    }
+
+    for (std::size_t i = 0; i < live.groups.size(); ++i) {
+        const auto& group = live.groups[i];
+        std::string candidates;
+        for (const auto logical : group.logicalCandidates) {
+            const auto& part = live.logical[logical].partIndex;
+            if (!part) {
+                candidates += " root";
+            } else if (live.composition) {
+                const auto& installed = live.composition->parts[*part];
+                candidates += fmt::format(" part={} slot={} record={}", *part, installed.slot.value,
+                                          installed.item.tdbid.value);
+            }
+        }
+
+        logger.info("[Temporary] [VCD] group={}; provider={}; source={}; candidates=[{}]", i,
+                    group.provider.hash, DescribeName(group.definition), candidates);
+        for (const auto index : group.componentIndices) {
+            const auto& component = assembly.components[index];
+            const auto& descriptor = component.descriptor;
+            const bool proxy = std::ranges::any_of(read.meshes, [&](const auto& value) {
+                return value.occurrence == component.ordinal;
+            });
+
+            if (descriptor.mesh && !proxy && !hits[index]) {
+                ++uncovered;
+            }
+
+            logger.info(
+                "[Temporary] [VCD] occurrence={}; group={}; name={}; class={}; enabled={}; "
+                "proxy={}; mesh={}; appearance={}; exactRows={}",
+                component.ordinal, i, DescribeName(descriptor.name), DescribeName(descriptor.type),
+                descriptor.enabled, proxy, descriptor.mesh ? descriptor.mesh->mesh.hash : 0,
+                descriptor.mesh ? DescribeName(descriptor.mesh->appearance) : "n/a", hits[index]);
+        }
+    }
+
+    return fmt::format("{} proxies={} controllers={} rows={} missing={} ambiguous={} uncovered={}",
+                       label, read.meshes.size(), read.controllers.size(), rows, missing, ambiguous,
+                       uncovered);
+}
+
+// [Temporary] Keep resource references separate from the controller's component tuples.
+void LogDefinitionVisuals(spdlog::logger& logger, const IronFixer::AppearanceCatalogue& catalogue,
+                          const IronFixer::ResolvedLiveAppearance& observed)
+{
+    const auto paths = [](const auto& entries) {
+        std::string text;
+        for (const auto& entry : entries) {
+            text += fmt::format(" {}", entry.hash);
+        }
+
+        return text;
+    };
+
+    for (const auto& header : catalogue.definitions) {
+        if (!header.visuals) {
+            continue;
+        }
+
+        const auto& fields = *header.visuals;
+        const auto stamped = std::ranges::any_of(observed.groups, [&](const auto& group) {
+            return group.provider == catalogue.provider && group.definition == header.name;
+        });
+        logger.info("[Temporary] [VCD] appearanceAppearanceDefinition provider={}; name={}; "
+                    "stamped={}; parent={}; proxy={}; appearance={}; cookedOverride={}; "
+                    "forcedLod={}; masks={}; parts={}; overrides={}; resolved=[{}]; loose=[{}]",
+                    catalogue.provider.hash, DescribeName(header.name), stamped,
+                    DescribeName(header.parentAppearance), fields.proxy.hash,
+                    DescribeName(fields.appearance), fields.cooked.hash, fields.forcedLod,
+                    fields.masks, fields.parts, fields.overrides, paths(fields.resolved),
+                    paths(fields.loose));
+    }
+}
+
 void PublishAppearanceProxies(spdlog::logger& logger, AppearanceQueryReply& reply,
                               IronFixer::ItemOwnerContext context,
                               const IronFixer::LiveMeshResourceRead& read)
@@ -562,22 +690,110 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 {
     using namespace IronFixer;
     // [Temporary] Observe only the active context. Leave trial state and its mailbox alone.
-    if (input.action == RED4ext::CName("inspect_proxy")) {
+    if (input.action == RED4ext::CName("stop_template_watch")) {
+        EngineNotificationBridge::WatchTemplate(0, {}, logger);
+        reply->Publish("[VCD] Template watch stopped. No write.");
+        return;
+    }
+
+    const bool dependencies = input.action == RED4ext::CName("inspect_dependencies");
+    if (dependencies || input.action == RED4ext::CName("inspect_proxy")) {
         const auto session = lifecycle.SessionToken();
 
         if (!session || !lifecycle.SessionReady() || automaticMeshTrial ||
             meshTrial.Outstanding() || intent || !intentBatches.empty() || material->active ||
             reply->Token().stop_requested()) {
             reply->Publish(
-                "[API] Requires a ready session and no active trial or intent. No write.");
+                dependencies
+                    ? "[VCD] Requires ready session without trial or intent. No write."
+                    : "[API] Requires a ready session and no active trial or intent. No write.");
             return;
         }
 
         const auto context =
             lifecycle.PreviewOpen() ? ItemOwnerContext::InventoryPreview : ItemOwnerContext::World;
-        PublishAppearanceProxies(
-            *logger, *reply, context,
-            InspectLiveMeshResources(context, MeshInspection::AppearanceProxies, *session));
+        if (!dependencies) {
+            PublishAppearanceProxies(
+                *logger, *reply, context,
+                InspectLiveMeshResources(context, MeshInspection::AppearanceProxies, *session));
+            return;
+        }
+
+        const auto slot = lifecycle.PreviewOpen() ? TargetContext::Preview : TargetContext::World;
+        const auto current = Live(slot);
+        const auto target = lifecycle.Target(slot);
+        if (!current || !target) {
+            reply->Publish("[VCD] Wait for live resolution and retry. No write.");
+            return;
+        }
+
+        const auto& assembly = current->observed.assembly;
+        const auto read = InspectLiveMeshResources(context, MeshInspection::AppearanceProxies,
+                                                   *session, &assembly);
+        if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+            reply->Publish(
+                fmt::format("[VCD] Assembly check failed ({}). Re-equip and retry. No write.",
+                            static_cast<unsigned>(failure->error)));
+            return;
+        }
+
+        const auto& inspection = std::get<LiveMeshResourceInspection>(read);
+        auto summary = LogVisualDependencies(*logger, current->observed, inspection);
+        EngineNotificationBridge::WatchTemplate(assembly.entityTemplate.hash, *session, logger);
+        AppearanceResolutionPayload payload;
+        payload.inspectVisuals = true;
+        logger->info("[Temporary] {} watch={}; requesting weapon record catalogue", summary,
+                     assembly.entityTemplate.hash);
+        meshOperation = host.Submit(
+            authoredPipeline,
+            AppearanceResolutionRecipe{RecordAppearanceSource{
+                assembly.identity.item.tdbid, {FactoryCatalogueScope::WeaponAppearances}}},
+            std::move(payload),
+            [post = native, sink = logger, reply, current, summary, token = target->token,
+             session = *session](AppearanceResolutionPipeline::Outcome outcome) noexcept {
+                try {
+                    if (reply->Token().stop_requested() || session.stop_requested() ||
+                        token.stop_requested()) {
+                        reply->Publish("[VCD] Target changed. Repeat inspection.");
+                        return;
+                    }
+
+                    auto* result = std::get_if<AppearanceResolutionResult>(&outcome);
+                    auto* resolved =
+                        result ? std::get_if<ResolvedAppearanceCatalogue>(result) : nullptr;
+                    if (!resolved) {
+                        reply->Publish(summary + " catalogue unavailable. No write.");
+                        return;
+                    }
+
+                    if (!post([sink, reply, current, summary, token, session,
+                               catalogue =
+                                   std::move(resolved->catalogue)](NativeAccess access) noexcept {
+                            try {
+                                if (access != NativeAccess::Available || session.stop_requested() ||
+                                    token.stop_requested() || reply->Token().stop_requested()) {
+                                    reply->Publish("[VCD] Target changed or session closed. Repeat "
+                                                   "inspection.");
+                                    return;
+                                }
+
+                                LogDefinitionVisuals(*sink, catalogue, current->observed);
+                                reply->Publish(fmt::format("{} definitions={}. No write.", summary,
+                                                           catalogue.definitions.size()));
+                            } catch (...) {
+                                reply->Cancel();
+                            }
+                        })) {
+                        reply->Publish(summary + " catalogue delivery rejected. No write.");
+                    }
+                } catch (...) {
+                    reply->Cancel();
+                }
+            });
+        if (!meshOperation) {
+            reply->Publish(summary + " catalogue request rejected. No write.");
+        }
+
         return;
     }
 
@@ -736,16 +952,17 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish(
-            "Expected capture, capture_more, map, list, compare, apply, "
-            "apply_compatible, apply_fallback, apply_fallback_mask, "
-            "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
-            "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
-            "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-            "lifetime_status, inspect_resources, inspect_proxy, capture_rigid, apply_rigid_auto, "
-            "capture_position, apply_position_auto, "
-            "advance, verify, restore "
-            "or discard.");
+        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
+                       "apply_compatible, apply_fallback, apply_fallback_mask, "
+                       "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
+                       "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
+                       "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
+                       "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
+                       "stop_template_watch, "
+                       "capture_rigid, apply_rigid_auto, "
+                       "capture_position, apply_position_auto, "
+                       "advance, verify, restore "
+                       "or discard.");
         return;
     }
 
