@@ -2378,20 +2378,14 @@ ComponentWriteResult DuplicateMeshTrial::Hide(const ResolvedLiveAppearance& live
     return WriteBatch(batch, token, false, &lifetime, &lifetime, true, peer);
 }
 
-ComponentWriteResult DuplicateMeshTrial::ApplyFinish(const ResolvedLiveAppearance& live,
-                                                     RED4ext::CName name, RED4ext::CName original,
-                                                     RED4ext::CName desired,
-                                                     const LifecycleToken& token)
+DuplicateFinishRead InspectDuplicateFinishes(const ResolvedLiveAppearance& live,
+                                             RED4ext::CName name, DuplicateFinishScope scope,
+                                             const LifecycleToken& token)
 {
-    if (!batch.changes.empty() || name.IsNone() || original.IsNone() || desired.IsNone() ||
-        original == desired) {
-        return {Status::InvalidBatch, 0, 0, {}};
-    }
-
     const auto read = InspectDuplicateMeshes(live, token);
 
-    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
-        return {Status::AssemblyUnavailable, 0, 0, *failure};
+    if (std::holds_alternative<LiveAssemblyFailure>(read)) {
+        return Status::AssemblyUnavailable;
     }
 
     const auto& pairs = std::get<std::vector<DuplicateMeshPair>>(read);
@@ -2400,54 +2394,97 @@ ComponentWriteResult DuplicateMeshTrial::ApplyFinish(const ResolvedLiveAppearanc
         pairs, [&](const auto& pair) { return components[pair.weapon].descriptor.name == name; });
 
     if (anchor == pairs.end()) {
-        return {Status::InvalidBatch, 0, 0, {}};
+        return Status::InvalidBatch;
     }
 
     const auto& source = components[anchor->part].descriptor;
 
-    if (!source.mesh || source.mesh->appearance != original) {
-        return {Status::InvalidBatch, 0, 0, {}};
+    if (!source.mesh || source.mesh->appearance.IsNone()) {
+        return Status::InvalidBatch;
     }
 
     const auto resources = InspectLiveMeshResources(
         live.assembly.identity.context, MeshInspection::PlainMeshes, token, &live.assembly);
 
-    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&resources)) {
-        return {Status::AssemblyUnavailable, 0, 0, *failure};
+    if (std::holds_alternative<LiveAssemblyFailure>(resources)) {
+        return Status::AssemblyUnavailable;
     }
 
     const auto& meshes = std::get<LiveMeshResourceInspection>(resources).meshes;
-    ComponentBatch plan{live.assembly, {}};
 
-    for (const auto& pair : pairs) {
-        const auto& part = components[pair.part].descriptor;
+    const auto original = source.mesh->appearance;
+    DuplicateFinishes result{original, {anchor->weapon, anchor->part}, {}};
 
-        if (part.appearancePath != source.appearancePath ||
-            part.appearanceName != source.appearanceName || !part.mesh ||
-            part.mesh->appearance != original) {
-            continue;
+    if (scope == DuplicateFinishScope::TwoMatchingPairs) {
+        for (const auto& pair : pairs) {
+            const auto& part = components[pair.part].descriptor;
+
+            if (pair.part != anchor->part && part.appearancePath == source.appearancePath &&
+                part.appearanceName == source.appearanceName && part.mesh &&
+                part.mesh->appearance == original) {
+                result.occurrences.push_back(pair.weapon);
+                result.occurrences.push_back(pair.part);
+            }
         }
 
-        for (auto index : {pair.weapon, pair.part}) {
-            const auto mesh =
-                std::ranges::find(meshes, index, &LiveMeshResourceObservation::occurrence);
-
-            if (mesh == meshes.end() || mesh->status != MeshResourceReadStatus::Observed ||
-                !mesh->skinned || mesh->typedHandleMatches != true ||
-                mesh->declaredResource != mesh->observedResource ||
-                mesh->declaredAppearance != original || mesh->typedAppearance != original ||
-                mesh->typedAppearanceInCatalogue != true ||
-                std::ranges::count(mesh->catalogue, original) != 1 ||
-                std::ranges::count(mesh->catalogue, desired) != 1) {
-                return {Status::RefreshUnavailable, 0, 0, {}};
-            }
-
-            plan.changes.push_back({index, desired});
+        if (result.occurrences.size() != 4) {
+            return Status::InvalidBatch;
         }
     }
 
-    if (plan.changes.size() != 4) {
+    for (auto index : result.occurrences) {
+        const auto mesh =
+            std::ranges::find(meshes, index, &LiveMeshResourceObservation::occurrence);
+
+        if (mesh == meshes.end() || mesh->status != MeshResourceReadStatus::Observed ||
+            !mesh->skinned || mesh->typedHandleMatches != true ||
+            mesh->declaredResource != mesh->observedResource ||
+            mesh->declaredAppearance != original || mesh->typedAppearance != original ||
+            mesh->typedAppearanceInCatalogue != true ||
+            std::ranges::count(mesh->catalogue, original) != 1) {
+            return Status::RefreshUnavailable;
+        }
+
+        if (index == anchor->weapon) {
+            result.alternatives = mesh->catalogue;
+        }
+
+        std::erase_if(result.alternatives, [&](RED4ext::CName candidate) {
+            return candidate.IsNone() || candidate == original ||
+                   std::ranges::count(mesh->catalogue, candidate) != 1;
+        });
+    }
+
+    return result;
+}
+
+ComponentWriteResult
+DuplicateMeshTrial::ApplyFinish(const ResolvedLiveAppearance& live, RED4ext::CName name,
+                                DuplicateFinishScope scope, RED4ext::CName original,
+                                RED4ext::CName desired, const LifecycleToken& token)
+{
+    if (!batch.changes.empty() || name.IsNone() || original.IsNone() || desired.IsNone() ||
+        original == desired) {
         return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    const auto read = InspectDuplicateFinishes(live, name, scope, token);
+
+    if (const auto* failure = std::get_if<ComponentWriteStatus>(&read)) {
+        return {*failure, 0, 0, {}};
+    }
+
+    const auto& selection = std::get<DuplicateFinishes>(read);
+
+    if (selection.original != original ||
+        std::ranges::find(selection.alternatives, desired) == selection.alternatives.end()) {
+        return {Status::InvalidBatch, 0, 0, {}};
+    }
+
+    ComponentBatch plan{live.assembly, {}};
+
+    for (auto index : selection.occurrences) {
+        plan.changes.push_back({index, desired});
     }
 
     batch = std::move(plan);

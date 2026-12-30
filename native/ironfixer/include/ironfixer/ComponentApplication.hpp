@@ -578,6 +578,26 @@ using DuplicateMeshRead = std::variant<std::vector<DuplicateMeshPair>, LiveAssem
 [[nodiscard]] DuplicateMeshRead InspectDuplicateMeshes(const ResolvedLiveAppearance& live,
                                                        const LifecycleToken& token);
 
+/** [Temporary] Select the anchor pair alone or the DMR3 two-pair control. */
+enum class DuplicateFinishScope : std::uint8_t { Anchor, TwoMatchingPairs };
+
+/** [Temporary] Value-only evidence in anchor weapon catalogue order. */
+struct DuplicateFinishes {
+    RED4ext::CName original;
+    std::vector<std::size_t> occurrences;
+    std::vector<RED4ext::CName> alternatives;
+};
+
+using DuplicateFinishRead = std::variant<DuplicateFinishes, ComponentWriteStatus>;
+
+/** [Temporary, VerifiedEngineContext] Recheck the named preview pair and selected scope.
+ * Return unique shared alternatives to the exact loaded finish or a failure status.
+ * Empty alternatives indicate a valid selection without a compatible change. No writes. */
+[[nodiscard]] DuplicateFinishRead InspectDuplicateFinishes(const ResolvedLiveAppearance& live,
+                                                           RED4ext::CName name,
+                                                           DuplicateFinishScope scope,
+                                                           const LifecycleToken& token);
+
 /** [Temporary] Single-use preview visibility or finish trial. Retain on the verified context from
  * first attempt through restoration or expiry. Never pass to the worker. */
 class DuplicateMeshTrial {
@@ -589,12 +609,12 @@ class DuplicateMeshTrial {
                                             DuplicateMeshSelection selection,
                                             const LifecycleToken& token);
 
-    /** [Temporary, VerifiedEngineContext] Apply desired to both peers of the two pairs
-     * sharing the named anchor's installed group and original finish. Require exact loaded
-     * originals and catalogue support. Any attempted batch requires restoration. */
+    /** [Temporary, VerifiedEngineContext] Recheck the named selection and apply desired to all
+     * peers only if they still share the exact original and support the new finish. Any attempted
+     * batch requires restoration. */
     [[nodiscard]] ComponentWriteResult ApplyFinish(const ResolvedLiveAppearance& live,
-                                                   RED4ext::CName name, RED4ext::CName original,
-                                                   RED4ext::CName desired,
+                                                   RED4ext::CName name, DuplicateFinishScope scope,
+                                                   RED4ext::CName original, RED4ext::CName desired,
                                                    const LifecycleToken& token);
 
     /** [VerifiedEngineContext] Check held state, witnesses and effective finishes. No writes. */

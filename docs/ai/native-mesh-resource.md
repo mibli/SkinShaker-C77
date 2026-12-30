@@ -346,3 +346,10 @@ Next DMR3 compares a coordinated Neon finish on both Grad body and muzzle pairs 
 Military Grad preview 10119203 (57 components, 26 meshes). At 18:53:53 the body (20/38) and muzzle brake (27/45) changed from military1 to neon1 across weapon and installed barrel providers. The 18:54:04 screenshot and player observation showed clean green geometry without the prior visible overlap. At 18:54:30 all four declared and effective appearances matched neon1 exactly. Restore at 18:55:26 verified all four military1 handles, the 18:55:29 screenshot showed the original finish and the final status had no outstanding trial.
 
 Coordinating both sides sufficed here without changing resources, proxy or controller. The run did not isolate the cause of the earlier overlap. Next DMR4 checks whether other families support coordinated finishes on their actual loaded meshes.
+
+**[Temporary] Cross-weapon preview finishes (DMR4), 2026-12-30.**
+
+Four inventory trials verified 10 changes and 10 restorations, all with exact effective handles. Panam Grad had zero eligible pairs. Military Grad repeated the four-occurrence neon1 control. Nue changed both body occurrences from default to neon1 and Tamayura from default to old. Screenshots showed green Grad, turquoise Nue and visible wear on Tamayura, followed by the original finishes.
+
+- The same Nue record and seed went from 62 components / 31 meshes / 4 installed parts to 83 / 43 / 6 with optic and suppressor. Both previews exposed the same eight body alternatives and both changed and restored cleanly. The attachments remained visible. A Grad command against the attached Nue was rejected with zero attempts.
+- The player reports that closing and reopening inventory or switching weapons in inventory and switching back corrects stale attachment geometry. DMR4 tested settled assemblies. It did not capture a stale transition or establish its cause. Next ACO compares live attachment records, mesh occurrences, effective finishes and controller dependencies across these transitions without writes.
