@@ -105,6 +105,13 @@ class ResolutionCoordinator {
     void ProbeMeshResource(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                            ExecutionHost& host, const std::shared_ptr<AppearanceQueryReply>& reply);
 
+    /** [Temporary, VerifiedEngineContext] Block competing commands while a preview toggle
+     * is outstanding. Only DMR status and restoration may proceed. */
+    [[nodiscard]] bool DuplicateMeshOutstanding() const noexcept
+    {
+        return duplicateMesh.has_value();
+    }
+
     /** [VerifiedEngineContext] Advance at most one due automatic mesh trial step after
      * lifecycle ingress. Suspended work is reconsidered only on lifecycle or world
      * observation delivery; idle calls do no engine reads. */
@@ -267,6 +274,20 @@ class ResolutionCoordinator {
                               ExecutionHost& host, const std::stop_token& session,
                               const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
                               std::int32_t slot, bool resourcePlan, bool applyCorrespondence);
+
+    // [Temporary] DMR is bound to the session, preview demand and selected item.
+    struct PreviewToggle {
+        std::stop_token session;
+        std::stop_token demand;
+        std::stop_token target;
+        IronFixer::DuplicateMeshTrial trial{};
+        bool cleanupAttempted = false;
+    };
+
+    std::optional<PreviewToggle> duplicateMesh;
+    bool ProbeDuplicateMesh(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
+                            const std::shared_ptr<AppearanceQueryReply>& reply);
+    void RetireDuplicateMesh(bool closing, bool nativeAccess);
 
     // [Temporary, VerifiedEngineContext] Inspect one settled slot without changing trial state.
     void InspectComposition(const LifecycleCoordinator& lifecycle, ExecutionHost& host,

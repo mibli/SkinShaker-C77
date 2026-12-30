@@ -560,6 +560,60 @@ struct ComponentWriteResult {
     std::vector<ComponentEffectiveAppearance> effectiveAppearances{};
 };
 
+struct ResolvedLiveAppearance;
+
+/** [Temporary] Indices of two enabled preview meshes sharing one controller dependency.
+ * The weapon provider resolves from the root record and the other from an installed part. */
+struct DuplicateMeshPair {
+    std::size_t weapon;
+    std::size_t part;
+};
+
+enum class DuplicateMeshSelection : std::uint8_t { Weapon, Part, Both, Group };
+
+using DuplicateMeshRead = std::variant<std::vector<DuplicateMeshPair>, LiveAssemblyFailure>;
+
+/** [Temporary, VerifiedEngineContext] Recheck the preview and return unambiguous pairs in
+ * controller order. No engine handles escape. Empty means no eligible pairs. */
+[[nodiscard]] DuplicateMeshRead InspectDuplicateMeshes(const ResolvedLiveAppearance& live,
+                                                       const LifecycleToken& token);
+
+/** [Temporary] Single-use preview toggle. Retain on the verified context from
+ * first attempt through restoration or expiry. Never pass to the worker. */
+class DuplicateMeshTrial {
+  public:
+    /** [VerifiedEngineContext] Recheck the named anchor. Disable one side, both sides or both
+     * sides of all eligible pairs sharing its installed provider and definition.
+     * Verify the full assembly. Any attempt requires restoration. */
+    [[nodiscard]] ComponentWriteResult Hide(const ResolvedLiveAppearance& live, RED4ext::CName name,
+                                            DuplicateMeshSelection selection,
+                                            const LifecycleToken& token);
+
+    /** [VerifiedEngineContext] Check the hidden state and all weak witnesses. No writes. */
+    [[nodiscard]] ComponentWriteResult Verify(const LifecycleToken& token) const;
+
+    /** [VerifiedEngineContext] Restore only the selected original attached components.
+     * Retain the trial if the returned status is not Verified. */
+    [[nodiscard]] ComponentWriteResult Restore(const LifecycleToken& token);
+
+    /** [VerifiedEngineContext] Return the weak item state without acquiring a new target. */
+    [[nodiscard]] AssemblyLifetimeStatus Lifetime() const noexcept
+    {
+        return lifetime.Status();
+    }
+
+    /** [ContextClosing] Abandon native backing when engine access has already ended. */
+    void Abandon() noexcept
+    {
+        static_cast<void>(lifetime.Abandon());
+    }
+
+  private:
+    ComponentBatch batch{};
+    AssemblyLifetime lifetime;
+    std::optional<std::size_t> peer;
+};
+
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the
  * entire baseline and every affected occurrence/method before changing any field.
  * Synchronous batches apply appearance, mask, enabled in order; resource batches

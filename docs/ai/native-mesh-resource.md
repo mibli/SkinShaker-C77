@@ -325,3 +325,18 @@ The 16:56–17:01 session produced 26 native inspections including two initial P
 - Each preview changed exactly one installed part record to the weapon's own record. The configured base and preset slot lists stayed identical. The slot was Receiver for Military Grad, Panam Grad, Nue, Tamayura, Nowaki and Masamune, and Grip for Military Knife and Boar Carver. The alias lookup then gave the root and that installed occurrence the same provider. All eight final world reports matched the initial world reports.
 - Only Military Grad, Nue and Tamayura also exchanged a stamped Receiver group for the weapon group. The other five already had a weapon group in both contexts. Logical substitution alone cannot determine visual composition. Nue and Tamayura shared the same world Receiver record and weapon provider despite distinct root records and definition names.
 - Session ended with the EAC watch armed, resource flights drained and clean shutdown. Next DMR isolates each side of one exact duplicate pair in preview, restoring between observations. Human visual confirmation is needed even when descriptor changes verify.
+
+**[Temporary] Duplicate mesh rendering (DMR and DMR2), 2026-12-30.**
+
+Inventory preview exposed 0 eligible pairs for Panam Grad, 9 for Military Grad, 15 for Nue and 10 for Tamayura. Each pair matched one controller dependency across the weapon and an installed provider. In the complete DMR run, disabling either side of the selected body pair alone produced no obvious visual change on any of the three weapons. All six disables, delayed checks and restorations verified. An earlier Grad session ended before the part restore could be verified.
+
+Military Grad preview 10119202, same record and seed as DMR. Both DMR2 trials verified again while held and restored the original descriptors and visible weapon.
+
+| Disabled occurrences | Screenshot | Observed result |
+| --- | --- | --- |
+| Both sides of six barrel-group pairs (12) | 18:29:16 | Body, barrel, muzzle and weapon-shaped shadow on the torso disappeared. |
+| Both sides of the body pair (2) | 18:30:33 | Body and barrel disappeared. Muzzle and shadow remained. |
+
+Either Grad body occurrence alone sufficed for visible geometry in these trials. This supports coordinating changes across both peers. Simultaneous rendering, substitution and the shadow source remain unresolved. Attachments stayed fixed, so these runs cannot establish why puppet previews sometimes fail to update after an attachment swap.
+
+Next DMR3 compares a coordinated Neon finish on both Grad body and muzzle pairs against the original Military preview.

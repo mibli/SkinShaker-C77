@@ -683,12 +683,169 @@ ResolutionCoordinator::ReconcileMeshTrialLifetime(const char* source)
     return evidence;
 }
 
+// [Temporary] A disappearing preview never authorizes a write to its replacement.
+void ResolutionCoordinator::RetireDuplicateMesh(bool closing, bool nativeAccess)
+{
+    if (!duplicateMesh) {
+        return;
+    }
+
+    auto& held = *duplicateMesh;
+    if (!nativeAccess) {
+        held.trial.Abandon();
+        duplicateMesh.reset();
+        return;
+    }
+
+    if (held.session.stop_requested() ||
+        held.trial.Lifetime() == IronFixer::AssemblyLifetimeStatus::Expired) {
+        duplicateMesh.reset();
+        logger->warn(
+            "[Temporary] [DMR] Session or original preview expired. Restoration unverified.");
+        return;
+    }
+
+    if (closing || ((!held.cleanupAttempted) &&
+                    (held.target.stop_requested() || held.demand.stop_requested()))) {
+        held.cleanupAttempted = true;
+        const auto result = held.trial.Restore(held.session);
+        const bool restored = result.status == IronFixer::ComponentWriteStatus::Verified;
+        if (restored || closing) {
+            duplicateMesh.reset();
+        }
+
+        logger->info(
+            "[Temporary] [DMR] Lifecycle restore verified={}; status={}; attempted={}; retained={}",
+            restored, static_cast<unsigned>(result.status), result.attempted,
+            duplicateMesh.has_value());
+    }
+}
+
+bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
+                                               const LifecycleCoordinator& lifecycle,
+                                               const std::shared_ptr<AppearanceQueryReply>& reply)
+{
+    using namespace IronFixer;
+    const bool list = input.action == RED4ext::CName("dmr_list");
+    const bool weapon = input.action == RED4ext::CName("dmr_weapon");
+    const bool part = input.action == RED4ext::CName("dmr_part");
+    const bool both = input.action == RED4ext::CName("dmr_both");
+    const bool group = input.action == RED4ext::CName("dmr_group");
+    const bool status = input.action == RED4ext::CName("dmr_status");
+    const bool restore = input.action == RED4ext::CName("dmr_restore");
+    if (!duplicateMesh && !list && !weapon && !part && !both && !group && !status && !restore) {
+        return false;
+    }
+
+    const auto publish = [&](std::string message) {
+        logger->info("[Temporary] [DMR] {}", message);
+        reply->Publish("[DMR] " + message);
+        return true;
+    };
+
+    if (duplicateMesh) {
+        if (!status && !restore) {
+            return publish("Restore the outstanding preview toggle with dmr_restore first.");
+        }
+
+        auto& held = *duplicateMesh;
+        const auto result =
+            restore ? held.trial.Restore(held.session) : held.trial.Verify(held.session);
+        const bool verified = result.status == ComponentWriteStatus::Verified;
+        if (restore && verified) {
+            duplicateMesh.reset();
+        }
+
+        return publish(fmt::format("{} verified={}; status={}; attempted={}; outstanding={}. {}",
+                                   restore ? "Restore" : "Disabled state", verified,
+                                   static_cast<unsigned>(result.status), result.attempted,
+                                   duplicateMesh.has_value(),
+                                   duplicateMesh ? "Use dmr_restore." : "Baseline restored."));
+    }
+
+    if (status || restore) {
+        return publish("No outstanding preview toggle. No write.");
+    }
+
+    const auto session = lifecycle.SessionToken();
+    const auto demand = lifecycle.PreviewDemandToken();
+    const auto target = lifecycle.Target(TargetContext::Preview);
+    const auto current = Live(TargetContext::Preview);
+    if (!session || !demand || !target || !current || !lifecycle.SessionReady() ||
+        !lifecycle.PreviewOpen() || automaticMeshTrial || meshTrial.Outstanding() || intent ||
+        !intentBatches.empty() || material->active || reply->Token().stop_requested()) {
+        return publish(
+            "Requires a resolved inventory preview without another trial or intent. No write.");
+    }
+
+    const auto& live = current->observed;
+    const auto id = live.assembly.identity.weapon.hash;
+    if (list) {
+        const auto read = InspectDuplicateMeshes(live, *demand);
+        if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+            return publish(fmt::format("Preview check failed ({}). No write.",
+                                       static_cast<unsigned>(failure->error)));
+        }
+
+        const auto& pairs = std::get<std::vector<DuplicateMeshPair>>(read);
+        std::string names;
+        for (const auto& pair : pairs) {
+            const auto& root = live.assembly.components[pair.weapon].descriptor;
+            const auto& installed = live.assembly.components[pair.part].descriptor;
+            logger->info("[Temporary] [DMR] preview={}; name={}; mesh={}; look={}; weaponIndex={}; "
+                         "weaponProvider={}; partIndex={}; partProvider={}",
+                         id, DescribeName(root.name), root.mesh ? root.mesh->mesh.hash : 0,
+                         root.mesh ? DescribeName(root.mesh->appearance) : "n/a", pair.weapon,
+                         root.appearancePath.hash, pair.part, installed.appearancePath.hash);
+            const auto* name = root.name.ToString();
+            names += fmt::format(" {}", name ? name : "?");
+        }
+
+        return publish(fmt::format("preview={} pairs={}. No write.{}", id, pairs.size(), names));
+    }
+
+    auto& held = duplicateMesh.emplace(PreviewToggle{*session, *demand, target->token});
+    const auto selection = group    ? DuplicateMeshSelection::Group
+                           : both   ? DuplicateMeshSelection::Both
+                           : weapon ? DuplicateMeshSelection::Weapon
+                                    : DuplicateMeshSelection::Part;
+    const auto result = held.trial.Hide(live, input.component, selection, reply->Token());
+    const bool verified = result.status == ComponentWriteStatus::Verified;
+    const char* next = "Use dmr_status then dmr_restore.";
+    if (!result.attempted) {
+        duplicateMesh.reset();
+        next = "No write. Check dmr_list for exact names.";
+    } else if (!verified) {
+        const auto recovery = held.trial.Restore(*session);
+        if (recovery.status == ComponentWriteStatus::Verified) {
+            duplicateMesh.reset();
+            next = "Recovery verified.";
+        } else {
+            next = "Recovery unverified. Use dmr_restore.";
+        }
+    }
+
+    return publish(fmt::format(
+        "preview={} side={} name={} disableVerified={} status={} attempted={} outstanding={}. {}",
+        id,
+        group    ? "group"
+        : both   ? "both"
+        : weapon ? "weapon"
+                 : "part",
+        DescribeName(input.component), verified, static_cast<unsigned>(result.status),
+        result.attempted, duplicateMesh.has_value(), next));
+}
+
 void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const LifecycleCoordinator& lifecycle,
                                               ExecutionHost& host,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
+    if (ProbeDuplicateMesh(input, lifecycle, reply)) {
+        return;
+    }
+
     // [Temporary] Observe only the active context. Leave trial state and its mailbox alone.
     if (input.action == RED4ext::CName("inspect_composition")) {
         InspectComposition(lifecycle, host, reply);
@@ -965,7 +1122,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
                        "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
                        "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
-                       "inspect_composition, "
+                       "inspect_composition, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
+                       "dmr_status, dmr_restore, "
                        "stop_template_watch, "
                        "capture_rigid, apply_rigid_auto, "
                        "capture_position, apply_position_auto, "

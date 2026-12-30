@@ -1258,6 +1258,7 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
+    RetireDuplicateMesh(false, true);
     meshResumeOpportunity = true;
     const auto world = lifecycle.Target(TargetContext::World);
     worldMutationAllowed = lifecycle.SessionReady() && !lifecycle.PreviewOpen() && world &&
@@ -1546,6 +1547,12 @@ void ResolutionCoordinator::Close(bool nativeAccess) noexcept
     if (automaticMeshTrial) {
         automaticMeshTrial->reply->Cancel();
         automaticMeshTrial.reset();
+    }
+
+    try {
+        RetireDuplicateMesh(true, nativeAccess);
+    } catch (...) {
+        duplicateMesh.reset();
     }
 
     compositionRequest.reset();

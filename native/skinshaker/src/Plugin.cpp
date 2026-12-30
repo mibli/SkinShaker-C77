@@ -236,7 +236,10 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
 
                 // [Temporary] Optional explicit CET command, consumed only after lifecycle ingress.
                 if (auto command = state.notifications.TakeSelectionCommand()) {
-                    if (command->kind == SkinShaker::AppearanceCommandKind::Query) {
+                    if (state.resolution.DuplicateMeshOutstanding() &&
+                        command->kind != SkinShaker::AppearanceCommandKind::ProbeMeshResource) {
+                        command->reply->Publish("[DMR] Use dmr_restore before other commands.");
+                    } else if (command->kind == SkinShaker::AppearanceCommandKind::Query) {
                         state.resolution.QueryEquipped(command->slot, state.lifecycle, execution,
                                                        command->reply);
                     } else if (command->kind == SkinShaker::AppearanceCommandKind::Restore) {
