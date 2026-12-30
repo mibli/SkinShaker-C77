@@ -3,6 +3,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+
 namespace SkinShaker {
 namespace {
 
@@ -303,6 +305,272 @@ std::string ResolutionCoordinator::InspectAttachments(RED4ext::CName stage,
 
     return report(fmt::format("{} meshes={} controllers={}", summary, plain.meshes.size(),
                               proxies.controllers.size()));
+}
+
+namespace {
+
+// [Temporary, VerifiedEngineContext] Names are formatted only after native delivery.
+std::string
+ReportGeometry(spdlog::logger& log, std::uint64_t id,
+               const ResolvedAppearanceReconciliation& resolved,
+               const CorrespondencePlanInspection& plan,
+               const std::vector<std::pair<DuplicateMeshPair, PreviewPeerOutcome>>& peers)
+{
+    if (!resolved.observation || !resolved.inspection || plan.groups.size() != 2 ||
+        plan.projectionStatus != ProjectionStatus::EvidenceOnly) {
+        return "[PGP] Projection unavailable. No write.";
+    }
+
+    const auto& inspection = *resolved.inspection;
+    const auto& assembly = resolved.observation->assembly;
+    std::size_t agreed{}, unchanged{}, different{}, unsupported{}, missing{};
+    const auto outcome = [&](PreviewPeerOutcome value) {
+        switch (value) {
+        case PreviewPeerOutcome::Agreed:
+            ++agreed;
+            return "agreed";
+        case PreviewPeerOutcome::Unchanged:
+            ++unchanged;
+            return "unchanged";
+        case PreviewPeerOutcome::Different:
+            ++different;
+            return "different";
+        case PreviewPeerOutcome::Unsupported:
+            ++unsupported;
+            return "unsupported";
+        case PreviewPeerOutcome::Missing:
+            ++missing;
+            return "missing";
+        }
+
+        return "unknown";
+    };
+
+    for (const auto& [peer, comparison] : peers) {
+        const auto& part = assembly.components[peer.part].descriptor;
+        const auto& weapon = assembly.components[peer.weapon].descriptor;
+        log.info(
+            "[Temporary] [PGP] request={} part={} weapon={} name={} outcome={} samePlacement={} "
+            "sameSkinning={} sameMask={}",
+            id, peer.part, peer.weapon, Name(part.name), outcome(comparison),
+            part.placement == weapon.placement, part.skinning == weapon.skinning,
+            part.mesh && weapon.mesh && part.mesh->chunkMask == weapon.mesh->chunkMask);
+    }
+
+    std::array<std::size_t, 2> resources{};
+    std::array<std::size_t, 2> steps{};
+
+    for (std::size_t side = 0; side < plan.groups.size(); ++side) {
+        const auto& group = plan.groups[side];
+        const auto& target = resolved.targets[side];
+        const auto& combined = inspection.combined[side];
+        const char* role = side ? "weapon" : "barrel";
+        log.info("[Temporary] [PGP] request={} side={} provider={} from={} to={} pairs={} "
+                 "unmatched={}/{} ambiguous={}/{} conflicts={}/{} refinement={}",
+                 id, role, target.current.provider.hash, Name(target.current.definition),
+                 Name(target.desired.definition), group.pairs.size(), group.unmatchedCurrent.size(),
+                 group.unmatchedDesired.size(), group.ambiguousCurrent.size(),
+                 group.ambiguousDesired.size(), combined.competingProposals.size(),
+                 combined.inconsistentLinks.size(), static_cast<unsigned>(combined.status));
+
+        if (!target.components) {
+            continue;
+        }
+
+        for (const auto& pair : group.pairs) {
+            const auto& before = assembly.components.at(pair.current).descriptor;
+            const auto& after = target.components->at(pair.desired);
+            const auto changes =
+                std::ranges::count(plan.changes, pair.current, &ComponentChange::occurrence);
+            const bool resource = std::ranges::any_of(plan.changes, [&](const auto& change) {
+                return change.occurrence == pair.current &&
+                       std::holds_alternative<RED4ext::ResourcePath>(change.desired);
+            });
+            steps[side] += changes;
+            resources[side] += resource ? 1 : 0;
+
+            if (pair.status == CorrespondencePlanStatus::Unchanged) {
+                continue;
+            }
+
+            log.info("[Temporary] [PGP] request={} side={} current={} desired={} name={} to={} "
+                     "mesh={}/{} look={}/{} cross={} residual={} retainBinding={} rigid={} "
+                     "status={} steps={} resource={}",
+                     id, role, pair.current, pair.desired, Name(before.name), Name(after.name),
+                     before.mesh ? before.mesh->mesh.hash : 0,
+                     after.mesh ? after.mesh->mesh.hash : 0,
+                     before.mesh ? Name(before.mesh->appearance) : "n/a",
+                     after.mesh ? Name(after.mesh->appearance) : "n/a", pair.crossName,
+                     pair.residual, pair.retainedDifferentBindings, pair.rigidResource,
+                     static_cast<unsigned>(pair.status), changes, resource);
+        }
+
+        for (auto index : group.unmatchedCurrent) {
+            log.info("[Temporary] [PGP] request={} side={} unmatchedCurrent={} name={}", id, role,
+                     index, Name(assembly.components.at(index).descriptor.name));
+        }
+
+        for (auto index : group.unmatchedDesired) {
+            log.info("[Temporary] [PGP] request={} side={} unmatchedDesired={} name={}", id, role,
+                     index, Name(target.components->at(index).name));
+        }
+    }
+
+    auto summary =
+        fmt::format("[PGP] request={} preview={} pairs={} agreed={} unchanged={} "
+                    "different={} unsupported={} missing={} barrel/weapon steps={}/{} "
+                    "resources={}/{} paths={}/{} limited={} readError={}. No write.",
+                    id, assembly.identity.weapon.hash, peers.size(), agreed, unchanged, different,
+                    unsupported, missing, steps[0], steps[1], resources[0], resources[1],
+                    inspection.resources.size(), inspection.distinctPaths,
+                    inspection.resourceLimitExceeded, inspection.requestError.has_value());
+    log.info("[Temporary] {}", summary);
+    return summary;
+}
+
+} // namespace
+
+void ResolutionCoordinator::InspectPreviewGeometry(
+    RED4ext::CName definition, const LifecycleCoordinator& lifecycle, ExecutionHost& host,
+    const std::shared_ptr<AppearanceQueryReply>& reply)
+{
+    using namespace IronFixer;
+    constexpr auto slot = TargetContext::Preview;
+    const auto demand = lifecycle.PreviewDemandToken();
+    const auto target = lifecycle.Target(slot);
+    const auto current = Live(slot);
+
+    if (definition.IsNone() || !lifecycle.SessionReady() || !lifecycle.PreviewOpen() || !demand ||
+        !target || !current || automaticMeshTrial || meshTrial.Outstanding() || intent ||
+        !intentBatches.empty() || material->active || reply->Token().stop_requested()) {
+        reply->Publish("[PGP] Requires a settled inventory preview, target definition and no "
+                       "active trial or intent. No write.");
+        return;
+    }
+
+    const auto& observed = current->observed;
+    const auto read = InspectDuplicateMeshes(observed, *demand);
+    const auto* pairs = std::get_if<std::vector<DuplicateMeshPair>>(&read);
+
+    if (!pairs || !observed.composition) {
+        reply->Publish("[PGP] Live preview check failed. Retry once settled. No write.");
+        return;
+    }
+
+    // Only the independently identified installed barrel and its controller-backed peers.
+    const auto& parts = observed.composition->parts;
+    const auto barrel = RED4ext::TweakDBID("AttachmentSlots.Barrel");
+    std::vector<DuplicateMeshPair> peers;
+    std::vector<AppearanceGroupTarget> targets;
+
+    for (const auto& pair : *pairs) {
+        const auto group = std::ranges::find_if(observed.groups, [&](const auto& value) {
+            return std::ranges::find(value.componentIndices, pair.part) !=
+                   value.componentIndices.end();
+        });
+
+        if (group == observed.groups.end() || group->logicalCandidates.size() != 1) {
+            continue;
+        }
+
+        const auto partIndex = observed.logical.at(group->logicalCandidates.front()).partIndex;
+
+        if (!partIndex || parts.at(*partIndex).slot != barrel) {
+            continue;
+        }
+
+        const auto& part = observed.assembly.components[pair.part].descriptor;
+        const auto& root = observed.assembly.components[pair.weapon].descriptor;
+        const AppearanceDefinitionKey installed{part.appearancePath, part.appearanceName};
+        const AppearanceDefinitionKey weapon{root.appearancePath, root.appearanceName};
+
+        if (targets.empty()) {
+            targets.push_back({installed, {installed.provider, definition}, {}, true});
+            targets.push_back({weapon, {weapon.provider, definition}, {}, true});
+        } else if (targets[0].current != installed || targets[1].current != weapon) {
+            reply->Publish("[PGP] Multiple barrel or weapon groups. No write.");
+            return;
+        }
+
+        peers.push_back(pair);
+    }
+
+    if (peers.empty()) {
+        reply->Publish("[PGP] No matched barrel and weapon pairs. No write.");
+        return;
+    }
+
+    auto& request = selections[static_cast<std::size_t>(slot)].emplace(
+        *target, *demand, RequestStamp{++nextRequestId, lifecycle.Epoch()});
+    request.reply = reply;
+    const auto id = request.stamp.id;
+    logger->info("[Temporary] [PGP] request={} preview={} definition={} peers={}", id,
+                 observed.assembly.identity.weapon.hash, Name(definition), peers.size());
+    const std::shared_ptr<const ResolvedLiveAppearance> snapshot(current, &observed);
+    request.operation = host.Submit(
+        reconciliationPipeline, AppearanceReconciliationRecipe{snapshot, std::move(targets), true},
+        {},
+        [post = native, sink = logger, reply, id, peers = std::move(peers),
+         relevance = request.relevance.get_token()](
+            AppearanceReconciliationPipeline::Outcome outcome) noexcept {
+            try {
+                if (relevance.stop_requested() || reply->Token().stop_requested()) {
+                    return;
+                }
+
+                auto* result = std::get_if<ResolvedAppearanceReconciliation>(&outcome);
+
+                if (const auto* failure =
+                        std::get_if<AppearanceReconciliationPipeline::Failed>(&outcome)) {
+                    reply->Publish(
+                        fmt::format("[PGP] request={} resolution failed at stage={}. No write.", id,
+                                    failure->stageIndex));
+                    return;
+                }
+
+                if (!result || !result->inspection) {
+                    reply->Publish("[PGP] Could not resolve both definitions and resource "
+                                   "evidence. No write.");
+                    return;
+                }
+
+                const auto& evidence = *result->inspection;
+                auto plan = InspectCorrespondencePlan(*result, evidence,
+                                                      CorrespondencePlanningMode::PreviewEvidence,
+                                                      InspectResidualCorrespondence(evidence));
+
+                std::vector<std::pair<DuplicateMeshPair, PreviewPeerOutcome>> comparisons;
+
+                for (const auto& peer : peers) {
+                    comparisons.emplace_back(peer, ComparePreviewPeer(*result, plan, peer));
+                }
+
+                if (!post([sink, reply, id, relevance, peers = std::move(comparisons),
+                           result = std::move(*result),
+                           plan = std::move(plan)](NativeAccess access) noexcept {
+                        try {
+                            if (access != NativeAccess::Available || relevance.stop_requested() ||
+                                reply->Token().stop_requested()) {
+                                reply->Cancel();
+                                return;
+                            }
+
+                            reply->Publish(ReportGeometry(*sink, id, result, plan, peers));
+                        } catch (...) {
+                            reply->Cancel();
+                        }
+                    })) {
+                    reply->Publish("[PGP] Report delivery rejected. No write.");
+                }
+            } catch (...) {
+                reply->Cancel();
+            }
+        });
+    request.Link();
+
+    if (!request.operation) {
+        reply->Publish("[PGP] Request rejected. No write.");
+    }
 }
 
 void ResolutionCoordinator::InspectComposition(const LifecycleCoordinator& lifecycle,

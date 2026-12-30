@@ -912,6 +912,11 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     // [Temporary] Observe only the active context. Leave trial state and its mailbox alone.
+    if (input.action == RED4ext::CName("pgp")) {
+        InspectPreviewGeometry(input.component, lifecycle, host, reply);
+        return;
+    }
+
     if (input.action == RED4ext::CName("inspect_composition")) {
         InspectComposition(lifecycle, host, reply);
         return;
@@ -1202,7 +1207,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
             "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
             "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
             "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
-            "inspect_composition, aco, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
+            "inspect_composition, pgp, aco, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
             "dmr_neon, dmr_options, dmr_finish, "
             "dmr_status, dmr_restore, "
             "stop_template_watch, "

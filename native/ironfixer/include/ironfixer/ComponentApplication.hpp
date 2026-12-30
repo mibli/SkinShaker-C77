@@ -287,7 +287,7 @@ struct CorrespondenceGroupPlan {
     std::vector<std::size_t> ambiguousDesired;
 };
 
-enum class ProjectionStatus : std::uint8_t { NoChanges, Valid, Invalid, Unavailable };
+enum class ProjectionStatus : std::uint8_t { NoChanges, Valid, Invalid, Unavailable, EvidenceOnly };
 
 struct CorrespondencePlanInspection {
     std::vector<CorrespondenceGroupPlan> groups;
@@ -301,7 +301,11 @@ struct CorrespondencePlanInspection {
 struct CorrespondenceInspection;
 struct ResidualGroupEvidence;
 
-enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPartialBatch };
+enum class CorrespondencePlanningMode : std::uint8_t {
+    Inspect,
+    ExperimentalPartialBatch,
+    PreviewEvidence
+};
 
 /** [Temporary, WorkerThread] Inspect exact and supported cross-name pairs using the same
  * property derivation and value-only batch validation as PlanComponentBatch. Cross-name
@@ -309,8 +313,10 @@ enum class CorrespondencePlanningMode : std::uint8_t { Inspect, ExperimentalPart
  * metadata; differing reference names are reported, not rewritten. Unsupported pairs and
  * unmatched/ambiguous occurrences stay untouched. Resource proposals require the supported
  * skinned class or plain rigid resource-only pairs with singleton catalogues and
- * observed source/target catalogue evidence. Both modes project supported residual
+ * observed source/target catalogue evidence. All modes project supported residual
  * evidence from the same inspection. Rigid resource admission is experimental only.
+ * PreviewEvidence compares authored inventory targets without validating an executable
+ * batch or admitting any writes. EvidenceOnly does not imply complete coverage.
  * ExperimentalPartialBatch returns a value-only batch if
  * inspection is complete, conflict-free and unambiguous and the projection is valid. Only
  * proposed properties are included, even when authored coverage is incomplete. A complete
@@ -568,6 +574,17 @@ struct DuplicateMeshPair {
     std::size_t weapon;
     std::size_t part;
 };
+
+/** [Temporary] Independent barrel and weapon projections for one controller dependency.
+ * Missing means an endpoint was not paired. Agreement concerns desired mesh values and
+ * enabled state only. It never authorizes retaining or replacing a binding. */
+enum class PreviewPeerOutcome : std::uint8_t { Missing, Unsupported, Different, Unchanged, Agreed };
+
+/** [Temporary, WorkerThread] Compare one observed part/weapon pair against the first and
+ * second authored targets respectively. Reads only owned values. No batch is created. */
+[[nodiscard]] PreviewPeerOutcome
+ComparePreviewPeer(const ResolvedAppearanceReconciliation& resolved,
+                   const CorrespondencePlanInspection& projection, DuplicateMeshPair pair);
 
 enum class DuplicateMeshSelection : std::uint8_t { Weapon, Part, Both, Group };
 

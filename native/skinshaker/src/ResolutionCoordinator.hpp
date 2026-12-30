@@ -294,6 +294,12 @@ class ResolutionCoordinator {
     [[nodiscard]] std::string InspectAttachments(RED4ext::CName stage,
                                                  const IronFixer::LifecycleToken& token);
 
+    /** [Temporary, VerifiedEngineContext] Compare a requested definition independently on
+     * the preview barrel and weapon providers. Publish the evidence without a write. */
+    void InspectPreviewGeometry(RED4ext::CName definition, const LifecycleCoordinator& lifecycle,
+                                ExecutionHost& host,
+                                const std::shared_ptr<AppearanceQueryReply>& reply);
+
     // [Temporary, VerifiedEngineContext] Inspect one settled slot without changing trial state.
     void InspectComposition(const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                             const std::shared_ptr<AppearanceQueryReply>& reply);

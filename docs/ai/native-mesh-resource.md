@@ -361,3 +361,16 @@ Seven inventory snapshots of Nue record 103941575327, seed 2608668328. Scope rem
 After closing and reopening inventory, preview 10119199 had five parts, 67 components and 35 meshes, down from 84 and 44. The world weapon also changed during that interval. Later installation and replacement of two instances of the same scope record coincided with new equipment notifications. Both owners already had six parts before the inventory switch. Switching away and back replaced preview 10119205 with 10119208 and preserved the scoped appearance. All 15 controller dependency rows stayed identical across the seven samples.
 
 Treat each owner and entity as an independent observation. A player part event alone cannot establish preview freshness. No direction of authority, caching purpose or vanilla bug cause was established. The player reports both workarounds correct stale geometry. No further vanilla bug investigation planned.
+
+**[Temporary] Preview geometry projection (PGP), 2026-12-30.** Seven read-only requests independently projected the barrel and weapon definitions for controller-backed duplicates. All 54 observations agreed on current placement, skinning and mask. No conflicting or unsupported peer projections, read errors or limits. Group totals include components outside those peers.
+
+| Preview → definition | Changed / unchanged / missing pairs | Resource swaps per side |
+| --- | --- | --- |
+| Military Grad → neon1 | 2 / 4 / 0 | 0 |
+| Military Grad → panam | 4 / 2 / 0 | 3 |
+| Nue → tamayura_2077 or tamayura_default, each twice | 6 / 0 / 3 | 6 |
+| Tamayura → default | 6 / 0 / 0 | 6 |
+
+- Both Nue previews (75 and 62 components) projected the same six resource mappings across both variants. The reverse projected their exact inverses. Nue sight mapped to Tamayura front diode. Nue front and rear diodes and decal_d012730 remained unmatched.
+- Panam lacked a source for the silencer decal and the weapon group also lacked sources for the scope tree. Every geometry run flagged unsupported fields on the weapon proxy outside the peer comparison. Agreement establishes neither complete composition nor safe writes.
+- Defer coordinated resource writes. Next ATS investigates whether a queued selection can substitute an authored group during natural assembly, with re-equipping as a fallback. Check item identity, callback order and supported mutation interfaces first.

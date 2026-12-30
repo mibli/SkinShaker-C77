@@ -2681,6 +2681,13 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
         return result;
     }
 
+    const bool preview = mode == CorrespondencePlanningMode::PreviewEvidence;
+
+    if (preview &&
+        (comparison.identity.context != ItemOwnerContext::InventoryPreview || count != 2)) {
+        return result;
+    }
+
     ComponentBatch projection{resolved.observation->assembly, {}};
     bool correspondenceValid = true;
     result.complete = true;
@@ -2777,7 +2784,7 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
                 // Only authored correspondence may opt in to mixed rigid batches.
                 const bool rigid = pair.rigidResource;
                 if (!target.allowMeshResourceReplacement ||
-                    comparison.identity.context != ItemOwnerContext::World ||
+                    (!preview && comparison.identity.context != ItemOwnerContext::World) ||
                     (!rigid && current.type != RED4ext::CName(SkinnedMeshComponent::NAME))) {
                     pair.status = PairStatus::UnsupportedResourceClass;
                     return;
@@ -2870,6 +2877,7 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
     }
 
     result.projectionStatus = !correspondenceValid         ? ProjectionStatus::Invalid
+                              : preview                    ? ProjectionStatus::EvidenceOnly
                               : projection.changes.empty() ? ProjectionStatus::NoChanges
                               : ValidBatch(projection)     ? ProjectionStatus::Valid
                                                            : ProjectionStatus::Invalid;
@@ -2905,6 +2913,58 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
 
     result.changes = std::move(projection.changes);
     return result;
+}
+
+PreviewPeerOutcome ComparePreviewPeer(const ResolvedAppearanceReconciliation& resolved,
+                                      const CorrespondencePlanInspection& projection,
+                                      DuplicateMeshPair pair)
+{
+    using Outcome = PreviewPeerOutcome;
+
+    if (projection.projectionStatus != ProjectionStatus::EvidenceOnly ||
+        projection.groups.size() != 2 || resolved.targets.size() != 2 || !resolved.observation) {
+        return Outcome::Missing;
+    }
+
+    const auto& components = resolved.observation->assembly.components;
+    std::array<const ComponentDescriptor*, 2> desired{};
+    bool changed = false;
+
+    for (std::size_t side = 0; side < 2; ++side) {
+        const auto index = side == 0 ? pair.part : pair.weapon;
+        const auto& pairs = projection.groups[side].pairs;
+        const auto match = std::ranges::find(pairs, index, &CorrespondencePairPlan::current);
+        const auto& target = resolved.targets[side];
+
+        if (index >= components.size() || match == pairs.end() || !target.components ||
+            match->desired >= target.components->size() ||
+            std::ranges::count(pairs, index, &CorrespondencePairPlan::current) != 1) {
+            return Outcome::Missing;
+        }
+
+        const auto& current = components[index].descriptor;
+
+        if (current.appearancePath != target.current.provider ||
+            current.appearanceName != target.current.definition ||
+            (match->status != CorrespondencePlanStatus::Unchanged &&
+             match->status != CorrespondencePlanStatus::Proposed)) {
+            return Outcome::Unsupported;
+        }
+
+        desired[side] = &(*target.components)[match->desired];
+        changed |= match->status == CorrespondencePlanStatus::Proposed;
+    }
+
+    const auto& part = *desired[0];
+    const auto& weapon = *desired[1];
+
+    if (!SameMeshKey(components[pair.part].descriptor, components[pair.weapon].descriptor) ||
+        !part.mesh || part.type != weapon.type || part.mesh != weapon.mesh ||
+        part.enabled != weapon.enabled) {
+        return Outcome::Different;
+    }
+
+    return changed ? Outcome::Agreed : Outcome::Unchanged;
 }
 
 std::vector<AuthoredTransformPairEvidence>
