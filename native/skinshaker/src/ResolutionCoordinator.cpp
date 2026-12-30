@@ -1095,7 +1095,8 @@ ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::Request
       equipmentPipeline(MakeEquippedWeaponAppearancePipeline(factory, native)),
       livePipeline(MakeLiveAppearanceResolutionPipeline(factory, native)),
       authoredPipeline(MakeAppearanceResolutionPipeline(factory, native)),
-      reconciliationPipeline(MakeAppearanceReconciliationPipeline(factory, native))
+      reconciliationPipeline(MakeAppearanceReconciliationPipeline(factory, native)),
+      compositionPipeline(MakeCompositionInspectionPipeline(factory, native))
 {
 }
 
@@ -1547,6 +1548,7 @@ void ResolutionCoordinator::Close(bool nativeAccess) noexcept
         automaticMeshTrial.reset();
     }
 
+    compositionRequest.reset();
     meshOperation.reset();
     const bool meshOutstanding = meshTrial.Outstanding();
     meshTrial.Close(nativeAccess);

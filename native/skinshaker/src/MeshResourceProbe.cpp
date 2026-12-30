@@ -690,6 +690,11 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 {
     using namespace IronFixer;
     // [Temporary] Observe only the active context. Leave trial state and its mailbox alone.
+    if (input.action == RED4ext::CName("inspect_composition")) {
+        InspectComposition(lifecycle, host, reply);
+        return;
+    }
+
     if (input.action == RED4ext::CName("stop_template_watch")) {
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         reply->Publish("[VCD] Template watch stopped. No write.");
@@ -960,6 +965,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                        "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
                        "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
                        "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
+                       "inspect_composition, "
                        "stop_template_watch, "
                        "capture_rigid, apply_rigid_auto, "
                        "capture_position, apply_position_auto, "

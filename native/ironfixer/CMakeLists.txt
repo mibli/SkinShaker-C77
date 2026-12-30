@@ -41,6 +41,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         src/AppearanceCatalogue.cpp
         include/ironfixer/AppearancePackage.hpp
         src/AppearancePackage.cpp
+        include/ironfixer/CompositionInspection.hpp
+        src/CompositionInspection.cpp
         include/ironfixer/AppearanceResolution.hpp
         src/AppearanceResolution.cpp
         include/ironfixer/ComponentDescriptor.hpp

@@ -92,6 +92,8 @@ FindDefinition(const RED4ext::appearance::AppearanceResource& app, RED4ext::CNam
  */
 struct PackageBacking {
     ResourceFlight provider;
+    RED4ext::CName partType{};
+    RED4ext::ResourcePath proxyMesh{};
     RED4ext::SharedPtr<RED4ext::DeferredDataBufferCopyToken> copy;
     RED4ext::EntityLayout layout;
     RED4ext::SharedPtr<RED4ext::PackageObjectLoader> loader;
@@ -142,7 +144,10 @@ struct PackageBacking {
             return true;
         }
 
-        auto& source = std::get<Definition*>(selected)->compiledData;
+        const auto definition = std::get<Definition*>(selected);
+        partType = app.partType;
+        proxyMesh = definition->proxyMesh.path;
+        auto& source = definition->compiledData;
         {
             // RF preflight: do not wait for or hold this lock across the SDK submission.
             const std::shared_lock lock(source.lock, std::try_to_lock);
@@ -330,7 +335,7 @@ struct PackageBacking {
             return AppearancePackageError::ResultsInvalid;
         }
 
-        AppearancePackage result{key, {}};
+        AppearancePackage result{key, {}, partType, proxyMesh};
         result.components.reserve(loader->results.Size());
 
         for (const auto& handle : loader->results) {

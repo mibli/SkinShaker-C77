@@ -7,6 +7,7 @@
 #include <ironfixer/AppearanceReconciliation.hpp>
 #include <ironfixer/AppearanceResolution.hpp>
 #include <ironfixer/ComponentApplication.hpp>
+#include <ironfixer/CompositionInspection.hpp>
 #include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
 #include <ironfixer/MeshResourceTrial.hpp>
@@ -267,6 +268,10 @@ class ResolutionCoordinator {
                               const std::shared_ptr<AppearanceQueryReply>& reply, bool apply,
                               std::int32_t slot, bool resourcePlan, bool applyCorrespondence);
 
+    // [Temporary, VerifiedEngineContext] Inspect one settled slot without changing trial state.
+    void InspectComposition(const LifecycleCoordinator& lifecycle, ExecutionHost& host,
+                            const std::shared_ptr<AppearanceQueryReply>& reply);
+
     void SubmitLive(TargetContext context, LiveRequest& request, ExecutionHost& host);
     void SubmitCatalogue(CatalogueRequest& request, ExecutionHost& host);
 
@@ -277,6 +282,8 @@ class ResolutionCoordinator {
     IronFixer::LiveAppearanceResolutionPipeline livePipeline;
     IronFixer::AppearanceResolutionPipeline authoredPipeline;
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
+    IronFixer::CompositionInspectionPipeline compositionPipeline;
+    std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
     IronFixer::MeshResourceTrial meshTrial;
     std::optional<IronFixer::OperationHandle> meshOperation;
 

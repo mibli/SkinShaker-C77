@@ -18,6 +18,9 @@ namespace IronFixer {
 struct AppearancePackage {
     AppearanceDefinitionKey key;
     std::vector<ComponentDescriptor> components;
+    // [Temporary] RWC provider and definition metadata from the same checked resource.
+    RED4ext::CName partType{};
+    RED4ext::ResourcePath proxyMesh{};
 };
 
 enum class AppearancePackageError : std::uint8_t {
