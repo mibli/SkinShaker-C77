@@ -1,9 +1,9 @@
 // Value-only ingress. Owner registration and initial slot reads run on the verified native context.
 public static native func SkinShakerNotify(kind: CName, epoch: Int32, context: Int32, binding: Int32, owner: EntityID, item: ItemID, part: ItemID) -> Void
 
-// [Temporary] VCD only observes future extractions of the requested template.
+// [Temporary] EAC only observes future extractions of the requested template.
 public static native func SkinShakerWatchedTemplate() -> Uint64
-public static native func SkinShakerTemplateEvidence(entity: EntityID, path: Uint64, count: Int32, components: String) -> Void
+public static native func SkinShakerExtractionEvidence(entity: EntityID, path: Uint64, count: Int32, components: String) -> Void
 
 public class SkinShakerSlotCallback extends AttachmentSlotsScriptCallback {
   public let epoch: Int32;
@@ -181,38 +181,112 @@ public class SkinShakerNotificationService extends ScriptableService {
     }
   }
 
-  // [Temporary] Copy names and classes while the Codeware wrapper is valid.
+  // [Temporary] EAC keeps each extraction in one log entry. The budget spans all groups.
+  private func ExtractComponents(components: array<ref<IComponent>>, out remaining: Int32) -> String {
+    let rows = " count=" + IntToString(ArraySize(components));
+    let index = 0;
+    while index < ArraySize(components) {
+      if remaining <= 0 {
+        return rows + " [truncated]";
+      }
+
+      let component = components[index];
+      rows += " | " + IntToString(index);
+      if IsDefined(component) {
+        rows += " name=" + NameToString(component.GetName()) + " class=" + NameToString(component.GetClassName())
+          + " enabled=" + ToString(component.IsEnabled())
+          + " stamp=" + ToString(ResRef.GetHash(component.appearancePath)) + "/" + NameToString(component.appearanceName);
+        let skinned = component as entSkinnedMeshComponent;
+        let rigid = component as MeshComponent;
+        if IsDefined(skinned) {
+          rows += " mesh=" + ToString(ResourceAsyncRef.GetHash(skinned.mesh)) + " look=" + NameToString(skinned.meshAppearance);
+        } else {
+          if IsDefined(rigid) {
+            rows += " mesh=" + ToString(ResourceAsyncRef.GetHash(rigid.mesh)) + " look=" + NameToString(rigid.meshAppearance);
+          }
+        }
+      } else {
+        rows += " [null]";
+      }
+
+      remaining -= 1;
+      index += 1;
+    }
+
+    return rows;
+  }
+
+  private func ExtractGroup(group: ref<EntityBuilderAppearanceWrapper>, out remaining: Int32) -> String {
+    if !IsDefined(group) {
+      return " [wrapper unavailable]";
+    }
+
+    let header = "";
+    let definition = group.GetDefinition();
+    if IsDefined(definition) {
+      header += " definition=" + NameToString(definition.name)
+        + " proxy=" + ToString(ResourceAsyncRef.GetHash(definition.proxyMesh))
+        + " dependencies=" + IntToString(ArraySize(definition.resolvedDependencies));
+    } else {
+      header += " [definition unavailable]";
+    }
+
+    let resource = group.GetResource();
+    if IsDefined(resource) {
+      header += " provider=" + ToString(ResRef.GetHash(resource.path)) + " partType=" + NameToString(resource.partType);
+    } else {
+      header += " [resource unavailable]";
+    }
+
+    return header + this.ExtractComponents(group.GetComponents(), remaining);
+  }
+
+  // Read only callback-local Codeware wrappers. Entity IDs may be zero at extraction.
   private cb func OnTemplateExtract(evt: ref<EntityBuilderEvent>) -> Void {
     let path = SkinShakerWatchedTemplate();
     if path == 0ul {
       return;
     }
+
     let builder = evt.GetEntityBuilder();
     if !IsDefined(builder) || ResRef.GetHash(builder.GetTemplatePath()) != path {
       return;
     }
+
+    let remaining = 256;
+    let report = "requested=" + NameToString(builder.GetAppearanceName()) + " || template";
     let template: ref<EntityBuilderTemplateWrapper> = builder.GetTemplate();
-    if !IsDefined(template) {
-      SkinShakerTemplateEvidence(builder.GetEntityID(), path, -1, "wrapper unavailable");
-      return;
+    if IsDefined(template) {
+      report += this.ExtractComponents(template.GetComponents(), remaining);
+    } else {
+      report += " [wrapper unavailable]";
     }
-    let components = template.GetComponents();
-    let names = "";
-    let index = 0;
-    while index < ArraySize(components) {
-      let component = components[index];
-      if index >= 128 {
-        names += " [truncated]";
-        break;
-      }
-      if IsDefined(component) {
-        names += " " + NameToString(component.GetName()) + "/" + NameToString(component.GetClassName());
-      } else {
-        names += " [null]";
-      }
-      index += 1;
+
+    report += " || main";
+    if builder.HasAppearance() {
+      report += this.ExtractGroup(builder.GetAppearance(), remaining);
+    } else {
+      report += " [absent]";
     }
-    SkinShakerTemplateEvidence(builder.GetEntityID(), path, ArraySize(components), names);
+
+    if builder.HasCustomAppearances() {
+      let groups = builder.GetCustomAppearances();
+      report += " || customCount=" + IntToString(ArraySize(groups));
+      let index = 0;
+      while index < ArraySize(groups) {
+        if index >= 32 || remaining <= 0 {
+          report += " [truncated]";
+          break;
+        }
+
+        report += " || custom=" + IntToString(index) + this.ExtractGroup(groups[index], remaining);
+        index += 1;
+      }
+    } else {
+      report += " || customCount=0";
+    }
+
+    SkinShakerExtractionEvidence(builder.GetEntityID(), path, 256 - remaining, report);
   }
 
   private cb func OnBeforeStart(evt: ref<GameSessionEvent>) -> Void {

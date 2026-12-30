@@ -301,3 +301,19 @@ The 13:13–13:18 native session contains 20 read-only inspections. Pair world a
 - Military Knife and Boar Carver share a catalogue. Military had a proxy and controller. Boar Carver's tw3 definition had zero proxy path and two resolved paths matching its live meshes. World 10119318, preview 10119327 and world again each logged all 17 occurrences and four definitions. Both CET and native counts were zero for attached proxies and controllers. No evidence of dropped rows or a shared controller. These reads cannot exclude an external reference.
 - EntityBuilderTemplateWrapper produced 23 nonzero entity reports with the same ten non-mesh components and 54 zero-ID empty reports. For 13 entity IDs matched to live inspections all ten names/classes were present with multiplicity. All sampled weapons used the same template path. A path alone cannot identify an extraction.
 - Next EAC compares template, main and custom appearance groups at Entity/Extract with live VCD rows by entity and template, preserving duplicates and missing stamps. No change to mutation admission.
+
+**[Temporary] Extracted appearance composition (EAC), 2026-12-30.**
+
+The 13:50–13:55 session yielded 22 live inspections and 94 complete Entity/Extract reports. The 24 nonzero-ID reports contained ten template components each. The 70 zero-ID reports each contained one custom group and no template components. No main appearance was present. All 920 component stamps were zero/None at extraction. The wrappers supplied 22 distinct provider/definition pairs. Only 13 inspected entity IDs matched a template report. Custom group correspondence is by content, with no instance identity inferred from timing.
+
+All 52 live stamped groups matched the corresponding extracted group as multisets of name, class, mesh path, mesh appearance and enabled state. The ten template descriptors and one additional live entPlaceholderComponent per inspection account for the remainder of all 720 live occurrences. All seven world → preview → world runs returned identical world VCD payloads.
+
+| Weapon | World → preview components | World Receiver group | Preview weapon group | Duplicated meshes by Base / Magazine / Magazine Reload |
+| --- | ---: | ---: | ---: | ---: |
+| Military Grad | 39 → 57 | 2 | 20 | 6 / 2 / 1 |
+| Nue | 38 → 62 | 5 | 29 | 9 / 3 / 3 |
+| Tamayura | 33 → 52 | 5 | 24 | 6 / 2 / 2 |
+
+- In these three previews the weapon provider group took the place of the mesh-free Receiver group. The other stamped groups persisted, including Grad's separate scope. This accounts for all 34 double matches. Which occurrences render and what selects the replacement remain open.
+- Panam Grad kept its 30-component weapon group. The shared knife provider yielded four military extractions with ten components including the proxy and controller, and four tw3 extractions with six components and neither. Boar Carver remained identical on both sides of Military Knife. No evidence of controller sharing, truncation or dropped groups.
+- Next RWC compares installed slot and record aliases with authored part types and passive native packages. Keep exact live keys separate from candidate counterparts. No changes to application or rendering.

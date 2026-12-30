@@ -742,7 +742,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         EngineNotificationBridge::WatchTemplate(assembly.entityTemplate.hash, *session, logger);
         AppearanceResolutionPayload payload;
         payload.inspectVisuals = true;
-        logger->info("[Temporary] {} watch={}; requesting weapon record catalogue", summary,
+        logger->info("[Temporary] {} [EAC] watch={}; requesting weapon record catalogue", summary,
                      assembly.entityTemplate.hash);
         meshOperation = host.Submit(
             authoredPipeline,
@@ -778,8 +778,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                 }
 
                                 LogDefinitionVisuals(*sink, catalogue, current->observed);
-                                reply->Publish(fmt::format("{} definitions={}. No write.", summary,
-                                                           catalogue.definitions.size()));
+                                reply->Publish(
+                                    fmt::format("{} definitions={} [EAC] watch={}. No write.",
+                                                summary, catalogue.definitions.size(),
+                                                current->observed.assembly.entityTemplate.hash));
                             } catch (...) {
                                 reply->Cancel();
                             }

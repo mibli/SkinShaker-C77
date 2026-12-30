@@ -279,8 +279,8 @@ void WatchedTemplate(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* r
     }
 }
 
-void TemplateEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
-                      const RED4ext::rtti::IType*)
+void ExtractionEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                        const RED4ext::rtti::IType*)
 {
     RED4ext::EntityID entity{};
     std::uint64_t path{};
@@ -294,8 +294,8 @@ void TemplateEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
     const auto watch = Queue().watch.load();
     if (watch && watch->path == path && !watch->session.stop_requested()) {
         if (const auto sink = watch->sink.lock()) {
-            sink->info("[Temporary] [VCD] EntityBuilderTemplateWrapper entity={}; template={}; "
-                       "count={}; components={}",
+            sink->info("[Temporary] [EAC] entity={}; template={}; "
+                       "copied={}; {}",
                        entity.hash, path, count, components.c_str());
         }
     }
@@ -329,7 +329,7 @@ void PostRegisterTypes()
     rtti->RegisterFunction(watched);
 
     auto* report = RED4ext::CGlobalFunction::Create(
-        "SkinShakerTemplateEvidence", "SkinShakerTemplateEvidence", &TemplateEvidence);
+        "SkinShakerExtractionEvidence", "SkinShakerExtractionEvidence", &ExtractionEvidence);
     report->flags.isNative = true;
     report->flags.isStatic = true;
     report->AddParam("entEntityID", "entity");
@@ -629,7 +629,7 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
         }
 
         if (raw.kind == RED4ext::CName("Bridge/TemplateUnavailable")) {
-            logger.warn("[Temporary] [VCD] Entity/Extract registration unavailable");
+            logger.warn("[Temporary] [EAC] Entity/Extract registration unavailable");
             continue;
         }
 
