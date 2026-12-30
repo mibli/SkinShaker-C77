@@ -85,11 +85,11 @@ struct PreviewLoaderInspection {
     std::vector<CompositionMethodDeclaration> globals;
 };
 
-/** [Temporary, VerifiedEngineContext] Inspect preview loader, listener and preset
- * declarations, their ancestry, direct loader declaration types, and bounded name-filtered
- * native type and global function metadata. Copy signatures, parameter names and flags only.
- * Never invoke a discovered operation, access instance values, instantiate, load resources,
- * enumerate item records, or alter existing startup compatibility/admission. */
+/** [Temporary, VerifiedEngineContext] Inspect appearance proxy, controller, preview loader,
+ * listener and preset declarations, their ancestry, direct loader declaration types, and bounded
+ * name-filtered native type and global function metadata. Copy signatures, parameter names and
+ * flags only. Never invoke a discovered operation, access instance values, instantiate, load
+ * resources, enumerate item records, or alter existing startup compatibility/admission. */
 [[nodiscard]] PreviewLoaderInspection InspectPreviewLoaderCapabilities();
 
 /** [Temporary] Result of the reflected resource read, not a mutation admission. */
@@ -120,28 +120,56 @@ struct LiveMeshResourceObservation {
     std::optional<bool> typedAppearanceInCatalogue;
     std::vector<RED4ext::CName> catalogue;
     std::size_t nullAppearances{};
+    std::optional<LiveComponentOccurrence> proxy{};
 };
 
+/** [Temporary] Authored dependency copied from a live visual controller. */
+struct VisualDependency {
+    RED4ext::CName component;
+    RED4ext::ResourcePath mesh;
+    RED4ext::CName appearance;
+};
+
+/** [Temporary] Controller references without loading either resource. */
+struct VisualControllerObservation {
+    LiveComponentOccurrence component;
+    RED4ext::ResourcePath meshProxy;
+    RED4ext::ResourcePath cookedData;
+    bool proxyLoaded;
+    std::vector<VisualDependency> dependencies;
+};
+
+/** [Temporary] Select the exact classes inspected in the requested slot. */
+enum class MeshInspection : std::uint8_t { PlainMeshes, AppearanceProxies };
+
+/** [Temporary] Owned observations from a single rechecked assembly. */
 struct LiveMeshResourceInspection {
     LiveAssemblyIdentity identity;
     std::vector<LiveMeshResourceObservation> meshes;
+    RED4ext::CName entityAppearance{};
+    std::vector<VisualControllerObservation> controllers{};
 };
 
 using LiveMeshResourceRead = std::variant<LiveMeshResourceInspection, LiveAssemblyFailure>;
 
-/** [Temporary, VerifiedEngineContext] Inspect naturally attached plain mesh occurrences in
- * the world right-hand slot using the reflected meshResource property. Validate its handle
- * type, size and instance bounds before reading; compare skinned handles with SDK fields.
- * Return owned evidence only. Catalogue membership does not establish effective appearance.
- * No loading, calls to mutation methods or change of admission. */
-[[nodiscard]] LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token);
+/** [Temporary, VerifiedEngineContext] Inspect plain meshes or proxies and controllers in
+ * the selected right-hand slot once. Honor cancellation and recheck identity before delivery.
+ * Validate reflected meshResource type, size and bounds before reading. Compare skinned handles
+ * with SDK fields. Return owned evidence only. Catalogue membership does not establish effective
+ * appearance. No loading, calls to mutation methods or change of admission. */
+[[nodiscard]] LiveMeshResourceRead InspectLiveMeshResources(ItemOwnerContext context,
+                                                            MeshInspection selection,
+                                                            const LifecycleToken& token);
 
 /** One explicit renderer-facing property per matched mesh occurrence. No raw object writes
  * for enabled state: use the runtime-validated Toggle API. Distinct properties of the same
  * occurrence may be changed in appearance, mask, enabled order. Initial enabled=false is not
  * admitted: re-enabling is restricted to restoring a previously enabled mesh.
  */
-using ComponentValue = std::variant<RED4ext::CName, std::uint64_t, bool, RED4ext::ResourcePath>;
+// [Temporary] Exact SDK fixed-point local position; never a world-space offset.
+using LocalPositionBits = std::array<std::int32_t, 3>;
+using ComponentValue =
+    std::variant<RED4ext::CName, std::uint64_t, bool, RED4ext::ResourcePath, LocalPositionBits>;
 
 struct ComponentChange {
     std::size_t occurrence;
@@ -160,6 +188,8 @@ struct ComponentBatch {
     bool rigidResourceTrial = false;
     // [Temporary] Authored correspondence inspection/application only.
     bool allowRigidResources = false;
+    // [Temporary] Explicit single rigid leaf position-only trial.
+    bool localPositionTrial = false;
 };
 
 enum class AssemblyLifetimeStatus : std::uint8_t { Untracked, Alive, Expired };
@@ -297,7 +327,7 @@ struct AuthoredTransformPairEvidence {
  * transform writes, native calls or change to batch admission. */
 [[nodiscard]] std::vector<AuthoredTransformPairEvidence>
 InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
-                         const CorrespondencePlanInspection& projection);
+                          const CorrespondencePlanInspection& projection);
 
 /** [Temporary] Classification of remaining endpoints, not evidence that an occurrence
  * can be safely suppressed or constructed. */
@@ -475,7 +505,13 @@ enum class ComponentBatchPhase : std::uint8_t {
     AwaitRestoredAppearanceVerification
 };
 
-enum class ComponentProperty : std::uint8_t { MeshAppearance, ChunkMask, Enabled, MeshResource };
+enum class ComponentProperty : std::uint8_t {
+    MeshAppearance,
+    ChunkMask,
+    Enabled,
+    MeshResource,
+    LocalPosition
+};
 
 struct VerifiedComponentChange {
     std::size_t occurrence;

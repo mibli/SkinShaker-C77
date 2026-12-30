@@ -207,6 +207,74 @@ void PublishLiveMeshResources(spdlog::logger& logger, AppearanceQueryReply& repl
     reply.Publish(summary);
 }
 
+// [Temporary] A loaded proxy or a matching dependency does not establish visibility.
+void PublishAppearanceProxies(spdlog::logger& logger, AppearanceQueryReply& reply,
+                              IronFixer::ItemOwnerContext context,
+                              const IronFixer::LiveMeshResourceRead& read)
+{
+    const auto* slot = context == IronFixer::ItemOwnerContext::World ? "world" : "preview";
+
+    if (const auto* failure = std::get_if<IronFixer::LiveAssemblyFailure>(&read)) {
+        const auto message = fmt::format("[API] {} inspection rejected; error={}. No write.", slot,
+                                         static_cast<unsigned>(failure->error));
+        logger.info("[Temporary] {}", message);
+        reply.Publish(message);
+        return;
+    }
+
+    const auto& inspection = std::get<IronFixer::LiveMeshResourceInspection>(read);
+    const auto& identity = inspection.identity;
+    const auto summary =
+        fmt::format("[API] {}; weapon={}; proxies={}; controllers={}. No write.", slot,
+                    identity.weapon.hash, inspection.meshes.size(), inspection.controllers.size());
+    logger.info("[Temporary] {} owner={}; record={}; seed={}; flags={}; appearance={}; thread={}",
+                summary, identity.owner.hash, identity.item.tdbid.value, identity.item.rngSeed,
+                identity.item.flags, DescribeName(inspection.entityAppearance),
+                GetCurrentThreadId());
+
+    for (const auto& mesh : inspection.meshes) {
+        if (!mesh.proxy) {
+            continue;
+        }
+
+        const auto& component = mesh.proxy->descriptor;
+        const auto& placement = component.placement;
+        const auto* parent = placement && placement->parent ? &*placement->parent : nullptr;
+        logger.info(
+            "[Temporary] [API] proxy={}; id={}; name={}; class={}; enabled={}; provider={}; "
+            "source={}; "
+            "parent={}; binding={}; bindingEnabled={}; slot={}; status={}; declared={}; loaded={}; "
+            "appearance={}; catalogue={}; mask={}",
+            mesh.occurrence, mesh.proxy->id.unk00, DescribeName(mesh.name), DescribeName(mesh.type),
+            mesh.enabled, component.appearancePath.hash, DescribeName(component.appearanceName),
+            parent ? DescribeName(parent->name) : "n/a",
+            parent ? DescribeName(parent->type) : "n/a", parent && parent->enabled,
+            parent ? DescribeName(parent->slot) : "n/a", static_cast<unsigned>(mesh.status),
+            mesh.declaredResource.hash, mesh.observedResource.hash,
+            DescribeName(mesh.declaredAppearance), DescribeNames(mesh.catalogue),
+            component.mesh ? component.mesh->chunkMask : 0);
+    }
+
+    for (const auto& visual : inspection.controllers) {
+        const auto& component = visual.component;
+        logger.info(
+            "[Temporary] [API] controller={}; id={}; name={}; class={}; enabled={}; meshProxy={}; "
+            "proxyLoaded={}; cookedData={}; dependencies={}",
+            component.ordinal, component.id.unk00, DescribeName(component.descriptor.name),
+            DescribeName(component.descriptor.type), component.descriptor.enabled,
+            visual.meshProxy.hash, visual.proxyLoaded, visual.cookedData.hash,
+            visual.dependencies.size());
+
+        for (const auto& dependency : visual.dependencies) {
+            logger.info("[Temporary] [API] controller={}; component={}; mesh={}; appearance={}",
+                        component.ordinal, DescribeName(dependency.component), dependency.mesh.hash,
+                        DescribeName(dependency.appearance));
+        }
+    }
+
+    reply.Publish(summary);
+}
+
 void PublishBinding(spdlog::logger& logger, const char* side, const char* role,
                     const std::optional<IronFixer::BindingDescriptor>& binding)
 {
@@ -321,6 +389,7 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
     const auto* marker =
         action == IronFixer::MeshTrialAction::Compare || action == IronFixer::MeshTrialAction::List
             ? "MCV"
+        : result.localPosition ? "LTA"
         : result.rigid         ? "RRA"
         : result.authored      ? "RBA"
         : result.multiResource ? "MRB"
@@ -386,7 +455,17 @@ void PublishResult(spdlog::logger& logger, AppearanceQueryReply& reply,
         }
     }
 
-    if (result.multiResource || result.authored || (result.rigid && adapter)) {
+    if (result.position) {
+        const auto& pose = *result.position;
+        logger.info("[Temporary] [LTA] original=[{},{},{}]; desired=[{},{},{}]; "
+                    "observed=[{},{},{}]; world=[{},{},{}]",
+                    pose.original[0], pose.original[1], pose.original[2], pose.desired[0],
+                    pose.desired[1], pose.desired[2], pose.observed[0], pose.observed[1],
+                    pose.observed[2], pose.world[0], pose.world[1], pose.world[2]);
+    }
+
+    if (result.localPosition || result.multiResource || result.authored ||
+        (result.rigid && adapter)) {
         reply.Publish(fmt::format(
             "[{}] {}; adapterStatus={}; phase={}; attempted={}; verifiedSteps={}; "
             "observedComponents={}; outstanding={}; see log",
@@ -482,6 +561,26 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
+    // [Temporary] Observe only the active context. Leave trial state and its mailbox alone.
+    if (input.action == RED4ext::CName("inspect_proxy")) {
+        const auto session = lifecycle.SessionToken();
+
+        if (!session || !lifecycle.SessionReady() || automaticMeshTrial ||
+            meshTrial.Outstanding() || intent || !intentBatches.empty() || material->active ||
+            reply->Token().stop_requested()) {
+            reply->Publish(
+                "[API] Requires a ready session and no active trial or intent. No write.");
+            return;
+        }
+
+        const auto context =
+            lifecycle.PreviewOpen() ? ItemOwnerContext::InventoryPreview : ItemOwnerContext::World;
+        PublishAppearanceProxies(
+            *logger, *reply, context,
+            InspectLiveMeshResources(context, MeshInspection::AppearanceProxies, *session));
+        return;
+    }
+
     const auto lifetime = ReconcileMeshTrialLifetime("command");
     if (input.action == RED4ext::CName("lifetime_status")) {
         if (automaticMeshTrial) {
@@ -567,15 +666,18 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
             return;
         }
 
-        PublishLiveMeshResources(*logger, *reply, InspectLiveMeshResources(*session));
+        PublishLiveMeshResources(*logger, *reply,
+                                 InspectLiveMeshResources(ItemOwnerContext::World,
+                                                          MeshInspection::PlainMeshes, *session));
         return;
     }
 
     const bool holdApply = input.action == RED4ext::CName("apply_multi_hold");
     const bool holdRestore = input.action == RED4ext::CName("restore_hold");
     const bool rigidApply = input.action == RED4ext::CName("apply_rigid_auto");
-    const bool autoApply =
-        input.action == RED4ext::CName("apply_multi_auto") || holdApply || rigidApply;
+    const bool positionApply = input.action == RED4ext::CName("apply_position_auto");
+    const bool autoApply = input.action == RED4ext::CName("apply_multi_auto") || holdApply ||
+                           rigidApply || positionApply;
     const bool autoRestore = input.action == RED4ext::CName("restore_auto") || holdRestore;
     const auto target = lifecycle.Target(TargetContext::World);
     if ((autoApply || autoRestore) &&
@@ -617,6 +719,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         step = MeshTrialAction::CaptureRigid;
     } else if (rigidApply) {
         step = MeshTrialAction::ApplyRigid;
+    } else if (input.action == RED4ext::CName("capture_position")) {
+        step = MeshTrialAction::CaptureLocalPosition;
+    } else if (positionApply) {
+        step = MeshTrialAction::ApplyLocalPosition;
     } else if (input.action == RED4ext::CName("apply_multi_resource") || autoApply) {
         step = MeshTrialAction::ApplyMultiResource;
     } else if (input.action == RED4ext::CName("advance")) {
@@ -630,14 +736,16 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
-                       "apply_compatible, apply_fallback, apply_fallback_mask, "
-                       "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
-                       "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
-                       "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-                       "lifetime_status, inspect_resources, capture_rigid, apply_rigid_auto, "
-                       "advance, verify, restore "
-                       "or discard.");
+        reply->Publish(
+            "Expected capture, capture_more, map, list, compare, apply, "
+            "apply_compatible, apply_fallback, apply_fallback_mask, "
+            "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
+            "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
+            "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
+            "lifetime_status, inspect_resources, inspect_proxy, capture_rigid, apply_rigid_auto, "
+            "capture_position, apply_position_auto, "
+            "advance, verify, restore "
+            "or discard.");
         return;
     }
 
@@ -709,6 +817,9 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                             if constexpr (std::is_same_v<Value, RED4ext::CName> ||
                                           std::is_same_v<Value, RED4ext::ResourcePath>) {
                                 return desired.hash;
+                            } else if constexpr (std::is_same_v<Value,
+                                                                IronFixer::LocalPositionBits>) {
+                                return 0; // LTA is not emitted by this planner.
                             } else {
                                 return static_cast<std::uint64_t>(desired);
                             }
@@ -777,8 +888,11 @@ void ResolutionCoordinator::StartAutomaticMeshTrial(
         AutomaticMeshTrial{session, target, reply, now + meshObservationInterval,
                            now + meshProgressDeadline, restoring, restored, 0, adapter->attempted,
                            held ? BatchProgressState::Held : BatchProgressState::Running, false,
-                           std::nullopt, result.authored, result.rigid});
-    const auto* marker = result.rigid ? "RRA" : result.authored ? "RBA" : "ABR";
+                           std::nullopt, result.authored, result.rigid, result.localPosition});
+    const auto* marker = result.localPosition ? "LTA"
+                         : result.rigid       ? "RRA"
+                         : result.authored    ? "RBA"
+                                              : "ABR";
     logger->info("[Temporary] [{}] started; direction={}; phase={}; mutations={}; nativeThread={}",
                  marker, restoring ? "restore" : "apply", static_cast<unsigned>(adapter->phase),
                  adapter->attempted, GetCurrentThreadId());
@@ -1028,13 +1142,21 @@ void ResolutionCoordinator::ProgressMeshTrial(const LifecycleCoordinator& lifecy
         automaticMeshTrial.reset();
         logger->info("[Temporary] [{}] completed; direction={}; advances={}; mutations={}; "
                      "verifiedSteps={}; retained={}; outstanding={}",
-                     completed.rigid      ? "RRA"
-                     : completed.authored ? "RBA"
-                                          : "ABR",
+                     completed.localPosition ? "LTA"
+                     : completed.rigid       ? "RRA"
+                     : completed.authored    ? "RBA"
+                                             : "ABR",
                      completed.restoring ? "restore" : "apply", completed.advances,
                      completed.mutations, adapter.verifiedSteps.size(), meshTrial.Active(),
                      meshTrial.Outstanding());
-        if (completed.rigid) {
+        if (completed.localPosition) {
+            completed.reply->Publish(fmt::format(
+                "[LTA] {} local position descriptor verified; mutations={}; verifiedSteps={}; "
+                "outstanding={}. Renderer not independently verified. {}",
+                completed.restoring ? "Restoration" : "Application", completed.mutations,
+                adapter.verifiedSteps.size(), meshTrial.Outstanding(),
+                completed.restoring ? "Backing released." : "Use restore_auto to restore."));
+        } else if (completed.rigid) {
             completed.reply->Publish(fmt::format(
                 "[RRA] {} resource and descriptor state verified; mutations={}; "
                 "verifiedSteps={}; outstanding={}. Effective appearance not independently "

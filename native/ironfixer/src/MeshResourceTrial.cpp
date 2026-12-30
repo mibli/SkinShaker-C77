@@ -184,6 +184,19 @@ void ReadComponentEvidence(Detail::NativeLiveAssembly& live, const LiveAssemblyS
     result.components.push_back(evidence);
 }
 
+// A leaf is conservative within the observed declared component graph.
+bool IsPositionLeaf(const LiveAssemblySnapshot& snapshot, const ComponentDescriptor& descriptor)
+{
+    return descriptor.placement && descriptor.placement->parent &&
+           FindUnique(snapshot, descriptor.placement->parent->name) &&
+           std::ranges::none_of(snapshot.components, [&](const auto& entry) {
+               const auto& value = entry.descriptor;
+               return (value.placement && value.placement->parent &&
+                       value.placement->parent->name == descriptor.name) ||
+                      (value.skinning && value.skinning->name == descriptor.name);
+           });
+}
+
 void ReadTrialEvidence(const ComponentBatch& batch, const LifecycleToken& session,
                        MeshTrialResult& result)
 {
@@ -198,6 +211,28 @@ void ReadTrialEvidence(const ComponentBatch& batch, const LifecycleToken& sessio
                 return evidence.occurrence == change.occurrence;
             })) {
             ReadComponentEvidence(*live, batch.baseline, change.occurrence, result);
+        }
+    }
+
+    if (batch.localPositionTrial) {
+        const auto& change = batch.changes.front();
+        if (change.occurrence < live->snapshot.components.size()) {
+            const auto& baseline = batch.baseline.components[change.occurrence].descriptor;
+            const auto& observed = live->snapshot.components[change.occurrence].descriptor;
+            const auto access = Detail::ReadRigidComponent(*live, change.occurrence);
+            if (baseline.placement && observed.placement && access &&
+                baseline.type == observed.type && baseline.name == observed.name &&
+                batch.baseline.components[change.occurrence].id.unk00 ==
+                    live->snapshot.components[change.occurrence].id.unk00) {
+                const auto& component =
+                    static_cast<const RED4ext::ent::MeshComponent&>(*access->handle.GetPtr());
+                const auto& world = component.worldTransform.Position;
+                result.position =
+                    MeshTrialResult::PositionEvidence{baseline.placement->positionBits,
+                                                      std::get<LocalPositionBits>(change.desired),
+                                                      observed.placement->positionBits,
+                                                      {world.x.Bits, world.y.Bits, world.z.Bits}};
+            }
         }
     }
 
@@ -300,6 +335,8 @@ struct MeshResourceTrial::Backing {
     bool fallback = false;
     bool authored = false;
     bool rigid = false;
+    bool capturedPositionLeaf = false;
+    bool localPosition = false;
 };
 
 MeshResourceTrial::MeshResourceTrial() noexcept = default;
@@ -383,11 +420,13 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
         return result;
     }
 
-    if (action == MeshTrialAction::CaptureRigid || action == MeshTrialAction::ApplyRigid) {
+    if (action == MeshTrialAction::CaptureRigid || action == MeshTrialAction::ApplyRigid ||
+        action == MeshTrialAction::CaptureLocalPosition ||
+        action == MeshTrialAction::ApplyLocalPosition) {
         return ExecuteRigid(action, name, session);
     }
 
-    // Rigid capture is exclusively for the isolated resource-only experiment.
+    // Rigid captures are explicitly scoped to isolated resource or position trials.
     if (backing && backing->rigid && action != MeshTrialAction::Discard &&
         action != MeshTrialAction::List && action != MeshTrialAction::Advance &&
         action != MeshTrialAction::Restore && action != MeshTrialAction::Verify) {
@@ -570,6 +609,7 @@ MeshTrialResult MeshResourceTrial::Execute(MeshTrialAction action, RED4ext::CNam
     result.multiResource = trial.multiResource;
     result.authored = trial.authored;
     result.rigid = trial.rigid;
+    result.localPosition = trial.localPosition;
 
     result.weapon = batch.baseline.identity.weapon;
     if (trial.authored) {
@@ -1238,9 +1278,14 @@ MeshTrialResult MeshResourceTrial::ExecuteRigid(MeshTrialAction action, RED4ext:
 {
     MeshTrialResult result{Status::InvalidPhase};
     result.rigid = true;
-    const bool capture = action == MeshTrialAction::CaptureRigid;
+    const bool localPosition = action == MeshTrialAction::ApplyLocalPosition ||
+                               action == MeshTrialAction::CaptureLocalPosition;
+    result.localPosition = localPosition;
+    const bool capture =
+        action == MeshTrialAction::CaptureRigid || action == MeshTrialAction::CaptureLocalPosition;
     if (Outstanding() ||
-        (!capture && (!backing || !backing->rigid || backing->donors.size() != 1))) {
+        (!capture && (!backing || !backing->rigid || backing->localPosition != localPosition ||
+                      backing->donors.size() != 1))) {
         return result;
     }
 
@@ -1260,16 +1305,25 @@ MeshTrialResult MeshResourceTrial::ExecuteRigid(MeshTrialAction action, RED4ext:
 
     const auto& descriptor = live->snapshot.components[*index].descriptor;
     if (!descriptor.mesh || access->mesh->path != descriptor.mesh->mesh ||
-        !Detail::RigidCatalogueMatches(*access->mesh, descriptor.mesh->appearance)) {
+        !(localPosition
+              ? HasUniqueAppearance(*access->mesh, descriptor.mesh->appearance)
+              : Detail::RigidCatalogueMatches(*access->mesh, descriptor.mesh->appearance))) {
         result.status = Status::EffectiveResourceNotObserved;
         return result;
     }
     if (capture) {
+        if (localPosition && !IsPositionLeaf(live->snapshot, descriptor)) {
+            result.status = Status::BindingMismatch;
+            return result;
+        }
+
         auto captured = std::make_unique<Backing>();
         captured->session = session;
         captured->donorIdentity = live->snapshot.identity;
         captured->donorTemplate = live->snapshot.entityTemplate;
         captured->rigid = true;
+        captured->localPosition = localPosition;
+        captured->capturedPositionLeaf = IsPositionLeaf(live->snapshot, descriptor);
         captured->donors.push_back({descriptor, access->mesh, name, *index, {}, {}});
         result.desired = access->mesh->path;
         backing = std::move(captured);
@@ -1283,32 +1337,54 @@ MeshTrialResult MeshResourceTrial::ExecuteRigid(MeshTrialAction action, RED4ext:
     result.desired = donor.mesh->path;
     if (trial.donorIdentity == live->snapshot.identity ||
         trial.donorTemplate != live->snapshot.entityTemplate || !donor.descriptor.mesh ||
-        donor.descriptor.type != descriptor.type || donor.mesh->path == descriptor.mesh->mesh) {
+        donor.descriptor.type != descriptor.type ||
+        (!localPosition && donor.mesh->path == descriptor.mesh->mesh)) {
         result.status = Status::IncompatibleDonor;
         return result;
     }
     if (descriptor.mesh->appearance != donor.descriptor.mesh->appearance ||
         descriptor.mesh->chunkMask != donor.descriptor.mesh->chunkMask ||
-        !Detail::RigidCatalogueMatches(*donor.mesh, descriptor.mesh->appearance)) {
+        !(localPosition
+              ? HasUniqueAppearance(*donor.mesh, donor.descriptor.mesh->appearance)
+              : Detail::RigidCatalogueMatches(*donor.mesh, descriptor.mesh->appearance))) {
         result.status = Status::AppearanceMismatch;
         return result;
     }
 
-    // Require equal authored local pose and binding metadata. A distinct parent name
-    // is deliberately retained (not interpreted as an equivalent binding).
+    // Compare binding metadata and rotation. RRA also requires equal local position.
+    // A distinct parent name is retained, never treated as equivalent.
     auto placement = descriptor.placement;
     auto donorPlacement = donor.descriptor.placement;
     if (placement && placement->parent && donorPlacement && donorPlacement->parent) {
         placement->parent->name = donorPlacement->parent->name;
     }
+    if (localPosition) {
+        if (!placement || !donorPlacement || !placement->parent || !donorPlacement->parent ||
+            !trial.capturedPositionLeaf || !IsPositionLeaf(live->snapshot, descriptor) ||
+            placement->positionBits == donorPlacement->positionBits ||
+            !placement->diagnosticVisualScale ||
+            placement->diagnosticVisualScale != donorPlacement->diagnosticVisualScale) {
+            result.status = Status::BindingMismatch;
+            return result;
+        }
+
+        // Match remaining pose/binding metadata; never change the actual parent reference.
+        placement->positionBits = donorPlacement->positionBits;
+    }
+
     if (placement != donorPlacement || descriptor.skinning != donor.descriptor.skinning) {
         result.status = Status::BindingMismatch;
         return result;
     }
 
-    // Single resource mutation; never change a descriptor, bind, mask or component count.
-    ComponentBatch batch{
-        std::move(live->snapshot), {{*index, ComponentValue{donor.mesh->path}}}, true};
+    // Select exactly one property; no resource replacement in the local position trial.
+    ComponentBatch batch{std::move(live->snapshot),
+                         {{*index, localPosition ? ComponentValue{donorPlacement->positionBits}
+                                                 : ComponentValue{donor.mesh->path}}},
+                         !localPosition,
+                         false,
+                         localPosition};
+    trial.localPosition = localPosition;
     trial.execution.emplace(std::move(batch), session);
     result.adapter = trial.execution->Apply(session);
     ReadTrialEvidence(trial.execution->Batch(), session, result);

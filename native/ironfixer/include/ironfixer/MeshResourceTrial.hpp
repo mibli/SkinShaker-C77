@@ -29,7 +29,9 @@ enum class MeshTrialAction : std::uint8_t {
     ApplyAsymmetricMask,
     ApplyMultiResource,
     CaptureRigid,
-    ApplyRigid
+    ApplyRigid,
+    CaptureLocalPosition,
+    ApplyLocalPosition
 };
 enum class MeshTrialStatus : std::uint8_t {
     DonorCaptured,
@@ -154,6 +156,16 @@ struct MeshTrialResult {
     bool multiResource = false;
     bool authored = false;
     bool rigid = false;
+    bool localPosition = false;
+
+    struct PositionEvidence {
+        LocalPositionBits original;
+        LocalPositionBits desired;
+        LocalPositionBits observed;
+        LocalPositionBits world;
+    };
+
+    std::optional<PositionEvidence> position{};
 };
 
 using MeshTrialPreparation = std::variant<AppearanceReconciliationRecipe, MeshTrialResult>;

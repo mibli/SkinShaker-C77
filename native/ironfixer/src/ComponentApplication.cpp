@@ -7,6 +7,10 @@
 #include "MeshResourceAccess.hpp"
 #include "NativeLiveAssemblyAccess.hpp"
 
+#include <RED4ext/Scripting/Natives/Generated/Vector4.hpp>
+#include <RED4ext/Scripting/Natives/Generated/ent/AppearanceProxyMeshComponent.hpp>
+#include <RED4ext/Scripting/Natives/Generated/ent/VisualControllerComponent.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -174,6 +178,14 @@ ComponentValue ReadValue(const ComponentDescriptor& descriptor, const ComponentV
         return descriptor.mesh->mesh;
     }
 
+    if (std::holds_alternative<LocalPositionBits>(kind)) {
+        if (!descriptor.placement) {
+            throw std::logic_error("Local position requires a placement descriptor");
+        }
+
+        return descriptor.placement->positionBits;
+    }
+
     return descriptor.enabled;
 }
 
@@ -189,6 +201,12 @@ void SetValue(ComponentDescriptor& descriptor, const ComponentValue& value)
         descriptor.mesh->chunkMask = *mask;
     } else if (const auto* resource = std::get_if<RED4ext::ResourcePath>(&value)) {
         descriptor.mesh->mesh = *resource;
+    } else if (const auto* position = std::get_if<LocalPositionBits>(&value)) {
+        if (!descriptor.placement) {
+            throw std::logic_error("Local position requires a placement descriptor");
+        }
+
+        descriptor.placement->positionBits = *position;
     } else {
         descriptor.enabled = std::get<bool>(value);
     }
@@ -243,6 +261,25 @@ bool HasResourceChange(const ComponentBatch& batch)
     return ResourceChange(batch) != nullptr;
 }
 
+// Only positions which round-trip exactly via the public SDK Vector4 conversion are admitted.
+std::optional<RED4ext::Vector4> PositionArgument(const LocalPositionBits& bits)
+{
+    RED4ext::WorldPosition position;
+    position.x.Bits = bits[0];
+    position.y.Bits = bits[1];
+    position.z.Bits = bits[2];
+    auto argument = position.AsVector4();
+    constexpr double unitsPerMeter = 1U << 17U;
+
+    if (static_cast<double>(argument.X) * unitsPerMeter != bits[0] ||
+        static_cast<double>(argument.Y) * unitsPerMeter != bits[1] ||
+        static_cast<double>(argument.Z) * unitsPerMeter != bits[2]) {
+        return {};
+    }
+
+    return argument;
+}
+
 bool ValidBatch(const ComponentBatch& batch)
 {
     if (batch.changes.empty() || batch.baseline.components.size() > 256 ||
@@ -252,6 +289,13 @@ bool ValidBatch(const ComponentBatch& batch)
 
     if (batch.rigidResourceTrial &&
         (batch.allowRigidResources || batch.changes.size() != 1 || !HasResourceChange(batch))) {
+        return false;
+    }
+
+    if (batch.localPositionTrial &&
+        (batch.rigidResourceTrial || batch.allowRigidResources || batch.changes.size() != 1 ||
+         !std::holds_alternative<LocalPositionBits>(batch.changes.front().desired) ||
+         batch.baseline.identity.context != ItemOwnerContext::World)) {
         return false;
     }
 
@@ -270,6 +314,32 @@ bool ValidBatch(const ComponentBatch& batch)
 
         const auto& occurrence = batch.baseline.components[change.occurrence];
         const auto& descriptor = occurrence.descriptor;
+        const auto* position = std::get_if<LocalPositionBits>(&change.desired);
+        if (position &&
+            (!batch.localPositionTrial || !descriptor.placement ||
+             descriptor.type != RED4ext::CName(MeshComponent::NAME) ||
+             !descriptor.placement->parent || descriptor.placement->parent->name.IsNone() ||
+             !descriptor.placement->diagnosticVisualScale ||
+             std::ranges::count_if(batch.baseline.components,
+                                   [&](const auto& other) {
+                                       return other.descriptor.name ==
+                                              descriptor.placement->parent->name;
+                                   }) != 1 ||
+             !PositionArgument(*position) ||
+             !PositionArgument(descriptor.placement->positionBits) ||
+             std::ranges::count_if(batch.baseline.components,
+                                   [&](const auto& other) {
+                                       return other.descriptor.name == descriptor.name;
+                                   }) != 1 ||
+             std::ranges::any_of(batch.baseline.components, [&](const auto& other) {
+                 const auto& value = other.descriptor;
+                 return (value.placement && value.placement->parent &&
+                         value.placement->parent->name == descriptor.name) ||
+                        (value.skinning && value.skinning->name == descriptor.name);
+             }))) {
+            return false;
+        }
+
         if (occurrence.ordinal != change.occurrence ||
             occurrence.ownership != ComponentOwnership::Assembly || descriptor.type.IsNone() ||
             descriptor.name.IsNone() || descriptor.appearancePath.IsEmpty() ||
@@ -459,6 +529,7 @@ struct RefreshAccess {
     std::uint64_t* chunkMask;
     RED4ext::CBaseFunction* method;
     RED4ext::rtti::IType* boolean;
+    RED4ext::rtti::IType* positionType = nullptr;
 };
 
 std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
@@ -497,6 +568,21 @@ std::optional<RefreshAccess> GetRefreshAccess(NativeLiveAssembly& live,
         !reader.Read(*component, descriptor, Detail::ComponentOwnerPolicy::ObserveLive) ||
         descriptor != live.snapshot.components[index].descriptor) {
         return {};
+    }
+
+    if (std::holds_alternative<LocalPositionBits>(change.desired)) {
+        const auto rigid = Detail::ReadRigidComponent(live, index);
+        auto* method = type->GetFunction("SetLocalPosition");
+        auto* vector = rtti->GetType("Vector4");
+        if (!rigid || !rigid->mesh || !descriptor.mesh ||
+            rigid->mesh->path != descriptor.mesh->mesh || !method || method->flags.isStatic ||
+            method->returnType || !vector || vector->GetSize() != sizeof(RED4ext::Vector4) ||
+            method->params.Size() != 1 || !method->params[0] || method->params[0]->type != vector ||
+            method->params[0]->flags.isOut) {
+            return {};
+        }
+
+        return RefreshAccess{std::move(handle), nullptr, nullptr, method, nullptr, vector};
     }
 
     RED4ext::CName* appearance = nullptr;
@@ -587,6 +673,25 @@ bool MatchesDescriptorWitness(const AssemblyLifetime* lifetime, NativeLiveAssemb
 bool SameWriteObservation(const LiveAssemblySnapshot& expected, const LiveAssemblySnapshot& actual,
                           const AssemblyLifetime* lifetime)
 {
+    if (const auto* witnesses = Detail::AssemblyLifetimeAccess::Descriptors(lifetime)) {
+        for (const auto& witness : *witnesses) {
+            if (!std::holds_alternative<LocalPositionBits>(witness.change.desired)) {
+                continue;
+            }
+
+            const auto index = witness.change.occurrence;
+            if (index >= expected.components.size() || index >= actual.components.size()) {
+                return false;
+            }
+            const auto& before = expected.components[index].descriptor.placement;
+            const auto& after = actual.components[index].descriptor.placement;
+            if (!before || !after ||
+                before->diagnosticVisualScale != after->diagnosticVisualScale) {
+                return false;
+            }
+        }
+    }
+
     return (Detail::AssemblyLifetimeAccess::Resource(lifetime) ||
             Detail::AssemblyLifetimeAccess::Descriptors(lifetime))
                ? SameResourceObservation(expected, actual)
@@ -614,6 +719,25 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
         }
 
         auto& initial = std::get<NativeLiveAssembly>(read);
+        if (batch.localPositionTrial) {
+            const auto index = batch.changes.front().occurrence;
+            if ((!restore && (!capture || !retainDescriptors)) ||
+                (restore && !Detail::AssemblyLifetimeAccess::Descriptors(lifetime))) {
+                return result;
+            }
+            if (index >= initial.snapshot.components.size()) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+            const auto& before = batch.baseline.components[index].descriptor.placement;
+            const auto& after = initial.snapshot.components[index].descriptor.placement;
+            if (!before || !after ||
+                before->diagnosticVisualScale != after->diagnosticVisualScale) {
+                result.status = Status::ObservationChanged;
+                return result;
+            }
+        }
+
         if (!(restore ? IsRestorable(batch, initial.snapshot)
                       : SameWriteObservation(batch.baseline, initial.snapshot, lifetime)) ||
             !MatchesResourceWitness(lifetime, initial) ||
@@ -701,28 +825,47 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
                 return result;
             }
 
-            // Prepare arguments before mutation; invoke only the method appropriate to the field.
-            const bool toggle = std::holds_alternative<bool>(desired);
-            const bool mask = std::holds_alternative<std::uint64_t>(desired);
-            bool argument = toggle ? std::get<bool>(desired) : true;
-            bool methodResult = false;
-            RED4ext::StackArgs_t args;
-            if (!mask) {
-                args.emplace_back(access->boolean, &argument);
-            }
+            // LTA uses only the validated public setter, not direct writes or mesh refresh.
+            if (const auto* position = std::get_if<LocalPositionBits>(&desired)) {
+                auto argument = PositionArgument(*position);
+                if (!argument || !access->positionType) {
+                    result.status = Status::RefreshUnavailable;
+                    return result;
+                }
+                RED4ext::StackArgs_t args;
+                alignas(16) RED4ext::Vector4 vector = *argument;
+                args.emplace_back(access->positionType, &vector);
+                ++result.attempted;
+                if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method, nullptr,
+                                              args)) {
+                    result.status = Status::RefreshFailed;
+                    return result;
+                }
+            } else {
+                // Prepare arguments before mutation; invoke only the method appropriate to the
+                // field.
+                const bool toggle = std::holds_alternative<bool>(desired);
+                const bool mask = std::holds_alternative<std::uint64_t>(desired);
+                bool argument = toggle ? std::get<bool>(desired) : true;
+                bool methodResult = false;
+                RED4ext::StackArgs_t args;
+                if (!mask) {
+                    args.emplace_back(access->boolean, &argument);
+                }
 
-            ++result.attempted;
-            if (mask) {
-                *access->chunkMask = std::get<std::uint64_t>(desired);
-            } else if (!toggle) {
-                *access->appearance = std::get<RED4ext::CName>(desired);
-            }
+                ++result.attempted;
+                if (mask) {
+                    *access->chunkMask = std::get<std::uint64_t>(desired);
+                } else if (!toggle) {
+                    *access->appearance = std::get<RED4ext::CName>(desired);
+                }
 
-            if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method,
-                                          toggle ? nullptr : &methodResult, args) ||
-                (!toggle && !methodResult)) {
-                result.status = Status::RefreshFailed;
-                return result;
+                if (!RED4ext::ExecuteFunction(access->component.GetPtr(), access->method,
+                                              toggle ? nullptr : &methodResult, args) ||
+                    (!toggle && !methodResult)) {
+                    result.status = Status::RefreshFailed;
+                    return result;
+                }
             }
 
             ++result.refreshed;
@@ -1501,6 +1644,10 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     // [Temporary] SDK-known loader/listener roots, observed script entry points, and
     // declarative preset payloads. This is a declaration census, not a production registry.
     constexpr const char* namedRoots[] = {
+        RED4ext::ent::AppearanceProxyMeshComponent::NAME,
+        RED4ext::ent::VisualControllerComponent::NAME,
+        RED4ext::ent::VisualControllerDependency::NAME,
+        "appearanceCookedAppearanceData",
         "gameuiIUIObjectsLoaderSystem",
         "gameuiUIObjectsLoaderSystem",
         "gameuiIUIObjectsLoaderSystemListener",
@@ -1552,9 +1699,10 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     const auto contains = [](const std::string& value, const char* text) {
         return value.find(text) != std::string::npos;
     };
-    const auto previewName = [&](const std::string& value) {
+    const auto relevantName = [&](const std::string& value) {
         const auto name = lower(value);
-        return contains(name, "uiobjectsloader") || contains(name, "itempreview") ||
+        return contains(name, "appearanceproxy") || contains(name, "visualcontroller") ||
+               contains(name, "uiobjectsloader") || contains(name, "itempreview") ||
                contains(name, "puppetpreview") || contains(name, "previewrequest") ||
                contains(name, "previewresult") || contains(name, "visualtagsappearance") ||
                contains(name, "appearancenamevisualtags") ||
@@ -1575,7 +1723,7 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
         }
 
         auto name = nameText(type->GetName());
-        if (!previewName(name) || std::ranges::find(roots, name) != roots.end()) {
+        if (!relevantName(name) || std::ranges::find(roots, name) != roots.end()) {
             continue;
         }
 
@@ -1694,7 +1842,7 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
         }
 
         const auto fullName = nameText(method->fullName);
-        if (!previewName(fullName)) {
+        if (!relevantName(fullName)) {
             continue;
         }
 
@@ -1805,9 +1953,10 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     return result;
 }
 
-LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
+LiveMeshResourceRead InspectLiveMeshResources(ItemOwnerContext context, MeshInspection selection,
+                                              const LifecycleToken& token)
 {
-    auto read = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, token);
+    auto read = Detail::ReadNativeLiveAssembly(context, token);
     if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
         return *failure;
     }
@@ -1827,20 +1976,82 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
         return LiveAssemblyFailure{LiveAssemblyError::InvalidComponent, {}, {}};
     }
 
+    using Proxy = RED4ext::ent::AppearanceProxyMeshComponent;
+    using Controller = RED4ext::ent::VisualControllerComponent;
+    const bool inspectProxies = selection == MeshInspection::AppearanceProxies;
+    const auto* proxy = inspectProxies ? Detail::CheckedClass<Proxy>(*rtti) : nullptr;
+    const auto* controller = inspectProxies ? Detail::CheckedClass<Controller>(*rtti) : nullptr;
+
     using ReadStatus = MeshResourceReadStatus;
-    LiveMeshResourceInspection result{live.snapshot.identity, {}};
+    LiveMeshResourceInspection result{live.snapshot.identity, {}, live.snapshot.entityAppearance};
 
     for (const auto& occurrence : live.snapshot.components) {
         if (token.stop_requested()) {
             return LiveAssemblyFailure{LiveAssemblyError::Cancelled, {}, {}};
         }
 
-        if (!occurrence.descriptor.mesh) {
+        const auto& descriptor = occurrence.descriptor;
+
+        if (inspectProxies && descriptor.type == RED4ext::CName(Controller::NAME)) {
+            if (!controller || entity->status != RED4ext::EntityStatus::Attached ||
+                entity->entityID != live.snapshot.identity.weapon ||
+                entity->components.Size() != live.snapshot.components.size() ||
+                occurrence.ordinal >= entity->components.Size() ||
+                occurrence.ownership != ComponentOwnership::Assembly) {
+                return LiveAssemblyFailure{
+                    LiveAssemblyError::InvalidComponent, {}, occurrence.ordinal};
+            }
+
+            const auto handle = entity->components[occurrence.ordinal];
+            if (!handle || handle->GetType() != controller || handle->owner != entity ||
+                handle->id.unk00 != occurrence.id.unk00) {
+                return LiveAssemblyFailure{
+                    LiveAssemblyError::ChangedDuringRead, {}, occurrence.ordinal};
+            }
+
+            const auto& visual = static_cast<const Controller&>(*handle);
+            const auto& dependencies = visual.appearanceDependency;
+            constexpr std::size_t maximumDependencies = 256;
+
+            if (dependencies.Size() > maximumDependencies) {
+                return LiveAssemblyFailure{
+                    LiveAssemblyError::LimitExceeded, {}, occurrence.ordinal};
+            }
+
+            VisualControllerObservation observation{occurrence,
+                                                    visual.meshProxy.path,
+                                                    visual.cookedAppearanceData.path,
+                                                    visual.meshProxy.IsLoaded(),
+                                                    {}};
+
+            for (const auto& dependency : dependencies) {
+                observation.dependencies.push_back(
+                    {dependency.componentName, dependency.mesh.path, dependency.appearanceName});
+            }
+
+            result.controllers.push_back(std::move(observation));
             continue;
         }
 
-        const auto& descriptor = occurrence.descriptor;
+        if (inspectProxies && descriptor.type != RED4ext::CName(Proxy::NAME)) {
+            continue;
+        }
+
+        if (!descriptor.mesh) {
+            if (inspectProxies) {
+                return LiveAssemblyFailure{
+                    LiveAssemblyError::InvalidComponent, {}, occurrence.ordinal};
+            }
+
+            continue;
+        }
+
         auto& observation = result.meshes.emplace_back();
+
+        if (inspectProxies) {
+            observation.proxy = occurrence;
+        }
+
         observation.occurrence = occurrence.ordinal;
         observation.name = descriptor.name;
         observation.type = descriptor.type;
@@ -1849,7 +2060,9 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
         observation.declaredResource = descriptor.mesh->mesh;
         observation.declaredAppearance = descriptor.mesh->appearance;
 
-        if (descriptor.type != rigid->GetName() && descriptor.type != skinned->GetName()) {
+        if (inspectProxies
+                ? !proxy
+                : (descriptor.type != rigid->GetName() && descriptor.type != skinned->GetName())) {
             observation.status = ReadStatus::UnsupportedClass;
             continue;
         }
@@ -1866,7 +2079,8 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
         auto* component = handle.GetPtr();
         auto* type = component ? component->GetType() : nullptr;
         ComponentDescriptor checked;
-        if (!component || type != (observation.skinned ? skinned : rigid) ||
+        if (!component ||
+            type != (inspectProxies ? proxy : (observation.skinned ? skinned : rigid)) ||
             component->owner != entity || component->id.unk00 != occurrence.id.unk00 ||
             !reader.Read(*component, checked, Detail::ComponentOwnerPolicy::ObserveLive) ||
             checked != descriptor) {
@@ -1929,7 +2143,7 @@ LiveMeshResourceRead InspectLiveMeshResources(const LifecycleToken& token)
     }
 
     // Reacquire the slot and compare value descriptors after the observation. No handle escapes.
-    auto finalRead = Detail::ReadNativeLiveAssembly(ItemOwnerContext::World, token);
+    auto finalRead = Detail::ReadNativeLiveAssembly(context, token);
     if (const auto* failure = std::get_if<LiveAssemblyFailure>(&finalRead)) {
         return *failure;
     }
@@ -2304,7 +2518,7 @@ CorrespondencePlanInspection InspectCorrespondencePlan(
 
 std::vector<AuthoredTransformPairEvidence>
 InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
-                         const CorrespondencePlanInspection& projection)
+                          const CorrespondencePlanInspection& projection)
 {
     std::vector<AuthoredTransformPairEvidence> result;
     if (!resolved.observation || projection.groups.size() != resolved.targets.size()) {
@@ -2328,9 +2542,18 @@ InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
 
             const auto& current = assembly[pair.current].descriptor;
             const auto& desired = (*definition)[pair.desired];
-            auto& evidence = result.emplace_back(AuthoredTransformPairEvidence{
-                target, pair, current.name, desired.name, current.placement, desired.placement,
-                {}, {}, {}, {}, current.skinning == desired.skinning});
+            auto& evidence = result.emplace_back(
+                AuthoredTransformPairEvidence{target,
+                                              pair,
+                                              current.name,
+                                              desired.name,
+                                              current.placement,
+                                              desired.placement,
+                                              {},
+                                              {},
+                                              {},
+                                              {},
+                                              current.skinning == desired.skinning});
             if (!current.placement || !desired.placement) {
                 continue;
             }
@@ -2345,7 +2568,8 @@ InspectAuthoredTransforms(const ResolvedAppearanceReconciliation& resolved,
 
             if (left.diagnosticVisualScale && right.diagnosticVisualScale &&
                 finite(*left.diagnosticVisualScale) && finite(*right.diagnosticVisualScale)) {
-                evidence.sameVisualScale = left.diagnosticVisualScale == right.diagnosticVisualScale;
+                evidence.sameVisualScale =
+                    left.diagnosticVisualScale == right.diagnosticVisualScale;
             }
         }
     }
@@ -2830,7 +3054,8 @@ ComponentWriteResult VerifyComponentBatch(const ComponentBatch& batch, bool rest
 
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
-        if (!ValidBatch(batch) || Detail::AssemblyLifetimeAccess::Resource(lifetime)) {
+        if (!ValidBatch(batch) || Detail::AssemblyLifetimeAccess::Resource(lifetime) ||
+            (batch.localPositionTrial && !Detail::AssemblyLifetimeAccess::Descriptors(lifetime))) {
             return result;
         }
 

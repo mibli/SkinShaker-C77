@@ -793,8 +793,8 @@ std::string LogAuthoredTransforms(spdlog::logger& sink, std::uint64_t request,
         absent += !current && !desired;
         oneSided += current.has_value() != desired.has_value();
         skinningDifferent += !entry.sameSkinning;
-        const std::array comparisons{entry.samePosition, entry.sameRotation,
-                                     entry.sameVisualScale, entry.sameParent};
+        const std::array comparisons{entry.samePosition, entry.sameRotation, entry.sameVisualScale,
+                                     entry.sameParent};
         for (std::size_t index = 0; index < comparisons.size(); ++index) {
             comparable[index] += comparisons[index].has_value();
             different[index] += comparisons[index] == false;
@@ -806,9 +806,10 @@ std::string LogAuthoredTransforms(spdlog::logger& sink, std::uint64_t request,
                   "position={}; rotation={}; visualScale={}; parent={}; skinning={}; "
                   "positionBits={}/{}; quaternion={}/{}; scale={}/{}; parentName={}/{}",
                   request, entry.target, entry.pair.current, entry.pair.desired,
-                  DisplayName(entry.currentName), DisplayName(entry.desiredName), entry.pair.crossName,
-                  static_cast<unsigned>(entry.pair.status), label(entry.samePosition),
-                  label(entry.sameRotation), label(entry.sameVisualScale), label(entry.sameParent),
+                  DisplayName(entry.currentName), DisplayName(entry.desiredName),
+                  entry.pair.crossName, static_cast<unsigned>(entry.pair.status),
+                  label(entry.samePosition), label(entry.sameRotation),
+                  label(entry.sameVisualScale), label(entry.sameParent),
                   entry.sameSkinning ? "same" : "different",
                   values(current ? std::optional{current->positionBits} : std::nullopt),
                   values(desired ? std::optional{desired->positionBits} : std::nullopt),
@@ -824,8 +825,8 @@ std::string LogAuthoredTransforms(spdlog::logger& sink, std::uint64_t request,
         "[ATR] Transform evidence: pairs={}; placement absent/one-sided={}/{}; "
         "position different/comparable={}/{}; rotation={}/{}; visualScale={}/{}; "
         "parent={}/{}; skinning different={}; accepted=0. No write; see log.",
-        evidence.size(), absent, oneSided, different[0], comparable[0], different[1],
-        comparable[1], different[2], comparable[2], different[3], comparable[3], skinningDifferent);
+        evidence.size(), absent, oneSided, different[0], comparable[0], different[1], comparable[1],
+        different[2], comparable[2], different[3], comparable[3], skinningDifferent);
     sink.info("[Temporary] {} request={}; workerThread={}", summary, request, GetCurrentThreadId());
     return summary;
 }
@@ -2017,7 +2018,8 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
 
                     if (resourcePlan) {
                         const auto plan = PlanComponentBatch(*result);
-                        std::array<std::size_t, 4> properties{};
+                        std::array<std::size_t, std::variant_size_v<IronFixer::ComponentValue>>
+                            properties{};
                         std::size_t resourcePairs = 0;
                         for (const auto& group : result->comparison.comparisons) {
                             resourcePairs +=
@@ -2229,7 +2231,8 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 ? CorrespondencePlanningMode::ExperimentalPartialBatch
                                 : CorrespondencePlanningMode::Inspect,
                             residualEvidence);
-                        std::array<std::size_t, 4> projectedProperties{};
+                        std::array<std::size_t, std::variant_size_v<IronFixer::ComponentValue>>
+                            projectedProperties{};
                         std::size_t exactPairs = 0;
                         std::size_t crossPairs = 0;
                         std::size_t residualPairs = 0;
@@ -2320,6 +2323,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                     if constexpr (std::is_same_v<Value, RED4ext::CName> ||
                                                   std::is_same_v<Value, RED4ext::ResourcePath>) {
                                         return entry.hash;
+                                    } else if constexpr (std::is_same_v<
+                                                             Value, IronFixer::LocalPositionBits>) {
+                                        return 0; // LTA is not emitted by this planner.
                                     } else {
                                         return static_cast<std::uint64_t>(entry);
                                     }
@@ -2377,9 +2383,9 @@ bool ResolutionCoordinator::Select(TargetContext context, std::uint64_t observat
                                 << "; mask=" << projectedProperties[1]
                                 << "; enabled=" << projectedProperties[2]
                                 << "; resource=" << projectedProperties[3];
-                        display << "; rigid candidates/proposed/rejected=" << rigidCandidates
-                                << "/" << rigidProposed << "/"
-                                << rigidCandidates - rigidProposed << ". No write; see log.";
+                        display << "; rigid candidates/proposed/rejected=" << rigidCandidates << "/"
+                                << rigidProposed << "/" << rigidCandidates - rigidProposed
+                                << ". No write; see log.";
                         if (!applyCorrespondence) {
                             const auto unmatched =
                                 InspectUnmatchedComponents(*result, inspection, projected);

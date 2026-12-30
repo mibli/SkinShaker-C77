@@ -299,6 +299,7 @@ class ResolutionCoordinator {
         std::optional<std::stop_token> checkedResumeTarget;
         bool authored = false;
         bool rigid = false;
+        bool localPosition = false;
     };
 
     /** [VerifiedEngineContext] Read-only exact assembly admission for an existing continuation.
