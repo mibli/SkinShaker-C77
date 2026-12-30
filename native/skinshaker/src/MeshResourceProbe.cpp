@@ -923,17 +923,31 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
+    const bool attachments = input.action == RED4ext::CName("aco");
     const bool dependencies = input.action == RED4ext::CName("inspect_dependencies");
-    if (dependencies || input.action == RED4ext::CName("inspect_proxy")) {
+    if (attachments || dependencies || input.action == RED4ext::CName("inspect_proxy")) {
         const auto session = lifecycle.SessionToken();
 
         if (!session || !lifecycle.SessionReady() || automaticMeshTrial ||
             meshTrial.Outstanding() || intent || !intentBatches.empty() || material->active ||
             reply->Token().stop_requested()) {
             reply->Publish(
-                dependencies
+                attachments ? "[ACO] Requires ready session without trial or intent. No write."
+                : dependencies
                     ? "[VCD] Requires ready session without trial or intent. No write."
                     : "[API] Requires a ready session and no active trial or intent. No write.");
+            return;
+        }
+
+        if (attachments) {
+            const auto demand = lifecycle.PreviewDemandToken();
+
+            if (!lifecycle.PreviewOpen() || !demand || demand->stop_requested()) {
+                reply->Publish("[ACO] Open inventory and wait for the puppet. No write.");
+                return;
+            }
+
+            reply->Publish(InspectAttachments(input.component, *demand));
             return;
         }
 
@@ -1181,20 +1195,21 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (!step || reply->Token().stop_requested()) {
-        reply->Publish("Expected capture, capture_more, map, list, compare, apply, "
-                       "apply_compatible, apply_fallback, apply_fallback_mask, "
-                       "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
-                       "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
-                       "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
-                       "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
-                       "inspect_composition, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
-                       "dmr_neon, dmr_options, dmr_finish, "
-                       "dmr_status, dmr_restore, "
-                       "stop_template_watch, "
-                       "capture_rigid, apply_rigid_auto, "
-                       "capture_position, apply_position_auto, "
-                       "advance, verify, restore "
-                       "or discard.");
+        reply->Publish(
+            "Expected capture, capture_more, map, list, compare, apply, "
+            "apply_compatible, apply_fallback, apply_fallback_mask, "
+            "apply_resource_first, apply_resource_first_mask, apply_asymmetric, "
+            "apply_asymmetric_mask, apply_multi_resource, apply_multi_auto, "
+            "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
+            "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
+            "inspect_composition, aco, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
+            "dmr_neon, dmr_options, dmr_finish, "
+            "dmr_status, dmr_restore, "
+            "stop_template_watch, "
+            "capture_rigid, apply_rigid_auto, "
+            "capture_position, apply_position_auto, "
+            "advance, verify, restore "
+            "or discard.");
         return;
     }
 

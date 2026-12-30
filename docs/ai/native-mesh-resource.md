@@ -353,3 +353,11 @@ Four inventory trials verified 10 changes and 10 restorations, all with exact ef
 
 - The same Nue record and seed went from 62 components / 31 meshes / 4 installed parts to 83 / 43 / 6 with optic and suppressor. Both previews exposed the same eight body alternatives and both changed and restored cleanly. The attachments remained visible. A Grad command against the attached Nue was rejected with zero attempts.
 - The player reports that closing and reopening inventory or switching weapons in inventory and switching back corrects stale attachment geometry. DMR4 tested settled assemblies. It did not capture a stale transition or establish its cause. Next ACO compares live attachment records, mesh occurrences, effective finishes and controller dependencies across these transitions without writes.
+
+**[Temporary] Attachment change observation (ACO), 2026-12-30.**
+
+Seven inventory snapshots of Nue record 103941575327, seed 2608668328. Scope removal at 19:33:18 removed slot 91724734610 (record 115322316561, seed 100063352) from the player's item. At +16 and +33 seconds the player had five parts but preview 10119196 still had six, including that scope and all nine enabled scope meshes. Both stale captures matched. There was no screenshot during removal.
+
+After closing and reopening inventory, preview 10119199 had five parts, 67 components and 35 meshes, down from 84 and 44. The world weapon also changed during that interval. Later installation and replacement of two instances of the same scope record coincided with new equipment notifications. Both owners already had six parts before the inventory switch. Switching away and back replaced preview 10119205 with 10119208 and preserved the scoped appearance. All 15 controller dependency rows stayed identical across the seven samples.
+
+Treat each owner and entity as an independent observation. A player part event alone cannot establish preview freshness. No direction of authority, caching purpose or vanilla bug cause was established. The player reports both workarounds correct stale geometry. No further vanilla bug investigation planned.

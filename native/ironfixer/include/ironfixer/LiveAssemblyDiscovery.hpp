@@ -72,6 +72,11 @@ using LiveAssemblyResult = NativeResult<LiveAssemblyRead>;
 using LiveAssemblyRequest =
     std::function<bool(const LifecycleToken&, std::function<void(LiveAssemblyResult)>)>;
 
+/** [VerifiedEngineContext] Read the current attached right-hand assembly for context.
+ * Return checked value descriptors or an explicit failure. No loading, caching or writes. */
+[[nodiscard]] LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context,
+                                                const LifecycleToken& token);
+
 /** [WorkerThread] Read the requested naturally attached owner's right weapon slot through the
  * verified context. Copy checked value descriptors and recheck slot/identity before delivery.
  * No global game-state/menu predicate, spawning, installed-part walk, resource loads, caching

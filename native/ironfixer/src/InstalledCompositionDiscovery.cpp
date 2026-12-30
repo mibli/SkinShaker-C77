@@ -239,8 +239,10 @@ std::optional<InstalledCompositionFailure> ReadParts(RED4ext::CRTTISystem& rtti,
     return std::nullopt;
 }
 
-InstalledCompositionRead ReadComposition(const OwnedItemIdentity& identity,
-                                         const LifecycleToken& token)
+} // namespace
+
+InstalledCompositionRead ReadInstalledComposition(const OwnedItemIdentity& identity,
+                                                  const LifecycleToken& token)
 {
     if (identity.context != ItemOwnerContext::World &&
         identity.context != ItemOwnerContext::InventoryPreview) {
@@ -319,6 +321,8 @@ InstalledCompositionRead ReadComposition(const OwnedItemIdentity& identity,
 
     return result;
 }
+
+namespace {
 
 OwnedItemLookupRead ReadOwnedItemIdentity(const OwnedItemIdentity& query,
                                           const LifecycleToken& token)
@@ -578,7 +582,7 @@ InstalledCompositionRequest MakeInstalledCompositionRequest(PostNativeTask nativ
                                                             OwnedItemIdentity identity)
 {
     return MakeNativeRequest(std::move(native), [identity](const LifecycleToken& token) {
-        return ReadComposition(identity, token);
+        return ReadInstalledComposition(identity, token);
     });
 }
 

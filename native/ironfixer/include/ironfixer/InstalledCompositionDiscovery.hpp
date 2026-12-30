@@ -61,6 +61,11 @@ using InstalledCompositionResult = NativeResult<InstalledCompositionRead>;
 using InstalledCompositionRequest =
     std::function<bool(const LifecycleToken&, std::function<void(InstalledCompositionResult)>)>;
 
+/** [VerifiedEngineContext] Read ordered installed parts for this exact owner and item.
+ * Recheck identity and return values or a failure without loading or changing equipment. */
+[[nodiscard]] InstalledCompositionRead ReadInstalledComposition(const OwnedItemIdentity& identity,
+                                                                const LifecycleToken& token);
+
 /** [WorkerThread] Read exact owner-scoped transaction item data and copy its ordered occupied
  * logical part list using checked RTTI getters. No equipped slot lookup, weapon entity,
  * resource loading, configured candidate traversal, selection, cache or mutation.

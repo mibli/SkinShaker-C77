@@ -289,6 +289,11 @@ class ResolutionCoordinator {
                             const std::shared_ptr<AppearanceQueryReply>& reply);
     void RetireDuplicateMesh(bool closing, bool nativeAccess);
 
+    /** [Temporary, VerifiedEngineContext] Report fresh puppet and player attachment evidence
+     * under the caller's stage label. Returns a CET summary without retaining a snapshot. */
+    [[nodiscard]] std::string InspectAttachments(RED4ext::CName stage,
+                                                 const IronFixer::LifecycleToken& token);
+
     // [Temporary, VerifiedEngineContext] Inspect one settled slot without changing trial state.
     void InspectComposition(const LifecycleCoordinator& lifecycle, ExecutionHost& host,
                             const std::shared_ptr<AppearanceQueryReply>& reply);

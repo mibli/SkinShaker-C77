@@ -144,7 +144,166 @@ std::string Report(spdlog::logger& log, const ResolvedLiveAppearance& live,
     return summary;
 }
 
+// [Temporary] Compare full identities in the log. The preview and player flags can differ.
+std::string ItemFields(const RED4ext::ItemID& item)
+{
+    return fmt::format("record={} seed={} counter={} structure={} flags={}", item.tdbid.value,
+                       item.rngSeed, item.uniqueCounter, item.structure, item.flags);
+}
+
+std::string LogParts(spdlog::logger& log, const std::string& tag, const OwnedItemIdentity& root,
+                     const LifecycleToken& token)
+{
+    const auto read = ReadInstalledComposition(root, token);
+
+    if (const auto* failure = std::get_if<InstalledCompositionFailure>(&read)) {
+        log.info("{} owner={} {} partsError={} getter={}", tag, root.owner.hash,
+                 ItemFields(root.item), static_cast<unsigned>(failure->error),
+                 Name(failure->method));
+        return "unavailable";
+    }
+
+    const auto& parts = std::get<InstalledComposition>(read).parts;
+    log.info("{} owner={} {} parts={}", tag, root.owner.hash, ItemFields(root.item), parts.size());
+
+    for (const auto& part : parts) {
+        log.info("{} slot={} {}", tag, part.slot.value, ItemFields(part.item));
+    }
+
+    return std::to_string(parts.size());
+}
+
 } // namespace
+
+std::string ResolutionCoordinator::InspectAttachments(RED4ext::CName stage,
+                                                      const IronFixer::LifecycleToken& token)
+{
+    using namespace IronFixer;
+    constexpr auto context = ItemOwnerContext::InventoryPreview;
+    const auto tag = fmt::format("[ACO] stage={}", Name(stage));
+    const auto report = [&](const std::string& text) {
+        auto summary = fmt::format("{} {}. No write.", tag, text);
+        logger->info("[Temporary] {}", summary);
+        return summary;
+    };
+
+    // Never use the last resolution as the expected assembly. A stale preview is the subject.
+    const auto read = ReadLiveAssembly(context, token);
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+        return report(fmt::format("preview unavailable error={} getter={}",
+                                  static_cast<unsigned>(failure->error), Name(failure->method)));
+    }
+
+    const auto& assembly = std::get<LiveAssemblySnapshot>(read);
+    const auto& id = assembly.identity;
+    const auto label = fmt::format("[Temporary] {} weapon={}", tag, id.weapon.hash);
+    const auto cached = Live(TargetContext::Preview);
+    logger->info("{} begin template={} appearance={} components={} cachedWeapon={}", label,
+                 assembly.entityTemplate.hash, Name(assembly.entityAppearance),
+                 assembly.components.size(),
+                 cached ? cached->observed.assembly.identity.weapon.hash : 0);
+
+    const auto previewParts =
+        LogParts(*logger, label + " preview", {context, id.owner, id.item}, token);
+    std::string playerParts = "unmatched";
+    unsigned candidates = 0;
+
+    // Equipment remains queryable even when the player has no drawn world weapon.
+    for (int slot = 0; slot < 3 && !token.stop_requested(); ++slot) {
+        const auto equipment = ReadEquippedWeapon(slot, token);
+
+        if (const auto* failure = std::get_if<InstalledCompositionFailure>(&equipment)) {
+            logger->info("{} equipment={} error={} getter={}", label, slot,
+                         static_cast<unsigned>(failure->error), Name(failure->method));
+            continue;
+        }
+
+        const auto& item = std::get<EquippedWeaponSlot>(equipment).item;
+        logger->info("{} equipment={} {}", label, slot, item ? ItemFields(item->item) : "empty");
+
+        if (item && item->item.tdbid == id.item.tdbid && item->item.rngSeed == id.item.rngSeed) {
+            ++candidates;
+            playerParts =
+                LogParts(*logger, fmt::format("{} player equipment={}", label, slot), *item, token);
+        }
+    }
+
+    if (candidates > 1) {
+        playerParts = "ambiguous";
+    }
+
+    const auto summary = fmt::format("weapon={} previewParts={} playerParts={}", id.weapon.hash,
+                                     previewParts, playerParts);
+    const auto meshes =
+        InspectLiveMeshResources(context, MeshInspection::PlainMeshes, token, &assembly);
+    const auto visual =
+        InspectLiveMeshResources(context, MeshInspection::AppearanceProxies, token, &assembly);
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&meshes)) {
+        return report(fmt::format("{} mesh read failed={} retry in place", summary,
+                                  static_cast<unsigned>(failure->error)));
+    }
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&visual)) {
+        return report(fmt::format("{} controller read failed={} retry in place", summary,
+                                  static_cast<unsigned>(failure->error)));
+    }
+
+    const auto& plain = std::get<LiveMeshResourceInspection>(meshes);
+    const auto& proxies = std::get<LiveMeshResourceInspection>(visual);
+
+    for (const auto& mesh : plain.meshes) {
+        const auto& component = assembly.components[mesh.occurrence];
+        const auto& desc = component.descriptor;
+        const auto* parent =
+            desc.placement && desc.placement->parent ? &*desc.placement->parent : nullptr;
+        logger->info(
+            "{} occurrence={} id={} name={} type={} enabled={} provider={} source={} parent={} "
+            "bindingEnabled={} slot={} mask={} mesh={} loaded={} read={} declared={} effective={} "
+            "inCatalogue={}",
+            label, mesh.occurrence, component.id.unk00, Name(mesh.name), Name(mesh.type),
+            mesh.enabled, desc.appearancePath.hash, Name(desc.appearanceName),
+            parent ? Name(parent->name) : "n/a", parent && parent->enabled,
+            parent && parent->slot ? Name(*parent->slot) : "n/a",
+            desc.mesh ? desc.mesh->chunkMask : 0, mesh.declaredResource.hash,
+            mesh.observedResource.hash, static_cast<unsigned>(mesh.status),
+            Name(mesh.declaredAppearance),
+            mesh.typedAppearance ? Name(*mesh.typedAppearance) : "n/a",
+            mesh.typedAppearanceInCatalogue ? static_cast<int>(*mesh.typedAppearanceInCatalogue)
+                                            : -1);
+    }
+
+    for (const auto& proxy : proxies.meshes) {
+        logger->info("{} proxy={} loaded={} read={}", label, proxy.occurrence,
+                     proxy.observedResource.hash, static_cast<unsigned>(proxy.status));
+    }
+
+    for (const auto& controller : proxies.controllers) {
+        const auto& component = controller.component;
+        logger->info(
+            "{} controller={} enabled={} provider={} source={} meshProxy={} loaded={} rows={}",
+            label, component.ordinal, component.descriptor.enabled,
+            component.descriptor.appearancePath.hash, Name(component.descriptor.appearanceName),
+            controller.meshProxy.hash, controller.proxyLoaded, controller.dependencies.size());
+
+        for (const auto& row : controller.dependencies) {
+            const auto matches = controller.Compare(row, assembly, proxies.meshes);
+            std::string indices;
+
+            for (const auto index : matches.exact) {
+                indices += fmt::format(" {}", index);
+            }
+
+            logger->info("{} controller={} dependency={} mesh={} appearance={} exact=[{}]", label,
+                         component.ordinal, Name(row.component), row.mesh.hash,
+                         Name(row.appearance), indices);
+        }
+    }
+
+    return report(fmt::format("{} meshes={} controllers={}", summary, plain.meshes.size(),
+                              proxies.controllers.size()));
+}
 
 void ResolutionCoordinator::InspectComposition(const LifecycleCoordinator& lifecycle,
                                                ExecutionHost& host,

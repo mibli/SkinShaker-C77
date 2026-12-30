@@ -255,15 +255,20 @@ Detail::NativeLiveAssemblyRead Detail::ReadNativeLiveAssembly(ItemOwnerContext c
     return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token);
 }
 
+LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context, const LifecycleToken& token)
+{
+    auto read = Detail::ReadNativeLiveAssembly(context, token);
+    if (auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
+        return LiveAssemblyRead(*failure);
+    }
+
+    return LiveAssemblyRead(std::move(std::get<Detail::NativeLiveAssembly>(read).snapshot));
+}
+
 LiveAssemblyRequest MakeLiveAssemblyRequest(PostNativeTask native, ItemOwnerContext context)
 {
     return MakeNativeRequest(std::move(native), [context](const LifecycleToken& token) {
-        auto read = Detail::ReadNativeLiveAssembly(context, token);
-        if (auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
-            return LiveAssemblyRead(*failure);
-        }
-
-        return LiveAssemblyRead(std::move(std::get<Detail::NativeLiveAssembly>(read).snapshot));
+        return ReadLiveAssembly(context, token);
     });
 }
 
