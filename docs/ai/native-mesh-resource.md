@@ -461,3 +461,17 @@ The first three resolved preview deliveries per launch trigger a C++ and REDscri
 **Decision.** Retire the dispatch probes and return to the upstream SDK. Caller identity can distinguish some script paths, but gives us neither transparent forwarding nor evidence that a weapon consumes the Wardrobe donor. W1f did not change a live transaction.
 
 **W2 question.** Does a weapon resolve an appearance from a different item during equipment? First check whether the inventory puppet retains the exact donor after a natural switch to a different finish from the same provider. A player inventory match alone cannot authorize a preview request. A later substitution needs an independently verified request path and a fresh assembly with the target identity intact. Earlier post-assembly changes (E29/E31) do not answer this question.
+
+### W2a–W2b • Slot identities and Wardrobe controls
+
+**[Temporary] W2a.** On ten reads the right-hand entity agreed with the mounted weapon. The active ID sometimes pointed at Military while Neon was drawn, so the first world donor check rejected a valid specimen. Both preview swaps labelled "different" had an empty active ID and an appearance ID equal to the mounted weapon. Counting only pairs of populated active and appearance IDs also missed the outfit change.
+
+**[Temporary] W2b.** Eleven paired reads used GetAttachedItems, the object's GetItemID and a fresh right-hand assembly. Each owner was sampled independently in sequence. World Neon stayed available through GetItemData/GetID after drawing Military and holstering. Preview Neon became unavailable while Military was selected and resolved again when Neon returned. Every exact Grad transaction appearance was None despite populated mesh finishes.
+
+The world weapon appearance ID was empty. In preview it matched the mounted weapon. Active and previous IDs survived holstering without a right-hand object. Spawning was empty at every settled right-hand read. These fields alone cannot establish refresh timing or prove a donor was consumed.
+
+**Outfit control, reads 4–5.** Five world garments kept their entity and physical item IDs while their transaction appearances changed. Each acquired a distinct cosmetic ID. Four cosmetic IDs were unavailable through world GetItemData throughout reads 5–11. The fifth resolved with appearance None. This establishes persistence after the change, leaving availability at application time open. Preview replaced the five objects with the cosmetic items. Their exact preview IDs resolved and the displaced items were unavailable.
+
+**Scopes.** Military appeared to refresh immediately, Neon stayed stale. The logged preview component rows were unchanged across both swaps (46 on reads 6–7 and 47 on 10–11). Military's replacement entity and new scope provider were already present after inventory closed on read 8, before reopening. The swaps used different replacement parts. No general refresh rule follows.
+
+**Next.** Trace vanilla in-place application and removal on occupied garment slots. Compare the physical target, donor lookup and target appearance at the call boundary with settled snapshots. Keep the opaque native ChangeItemAppearance arguments untouched. A garment result alone cannot establish weapon support.
