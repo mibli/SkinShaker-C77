@@ -326,6 +326,8 @@ class ResolutionCoordinator {
 
     std::optional<WardrobeSample> wardrobeSample;
     std::uint64_t wardrobeRead = 0;
+    // [Temporary] W2l arms once per session, including before the first puppet is ready.
+    std::stop_token selectionSession;
 
     struct CosmeticTrial;
 
@@ -345,6 +347,7 @@ class ResolutionCoordinator {
             DonorChecked,
             RestoreSent,
             Following,
+            PreviewSelection,
             Closed
         };
         Stage stage = Stage::Donor;
@@ -355,11 +358,37 @@ class ResolutionCoordinator {
         IronFixer::WorldCosmetic donor;
         std::optional<IronFixer::WorldCosmetic> baseline;
         std::optional<IronFixer::WorldCosmetic> checked;
+
+        // [Temporary] W2k captures IDs and snapshots only, never puppet handles.
+        enum class PreviewStep {
+            Baseline,
+            Prepared,
+            Verified,
+            Removed,
+            Vacant,
+            SelfSent,
+            Reused,
+            SelfVerified,
+            DonorSent,
+            Halted
+        };
+        enum class PreviewAttempt { Self, UncachedSelf, Donor };
+        PreviewAttempt attempt = PreviewAttempt::Self;
+        bool uncached = false;
+        std::stop_token inventory;
+        PreviewStep previewStep = PreviewStep::Baseline;
+        std::optional<IronFixer::OwnedItemIdentity> previewDonor;
+        std::optional<IronFixer::WorldCosmetic> previewBaseline;
+        RED4ext::ent::EntityID selfEntity{};
     };
 
     std::optional<CosmeticTrial> cosmeticTrial;
 
-    // [Temporary] [VerifiedEngineContext] Run a W2d step or observe the read-only W2h control.
+    // [Temporary] [VerifiedEngineContext] Observe a control or issue one preview slot operation.
+    std::string ProbePreviewSlot(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
+                                 const std::stop_token& command);
+
+    // [Temporary] [VerifiedEngineContext] Run a W2d or W2k step.
     std::string ProbeWorldCosmetic(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                                    const std::stop_token& command);
 

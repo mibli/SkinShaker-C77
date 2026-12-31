@@ -21,6 +21,11 @@ public static native func SkinShakerAssemblyTags(entity: ref<Entity>) -> String
 public static native func SkinShakerWardrobeWatch() -> Uint64
 // [Temporary] ATS4 passes only a weak weapon reference at Initialize.
 public static native func SkinShakerAssemblyWatch() -> Uint64
+// [Temporary, ThreadSafe] W2m. Bracket synchronous paperdoll calls on the current thread.
+// Only the first matching armed right-hand choice can return a different world ID.
+public static native func SkinShakerPaperdollScope(generation: Uint64, entry: Uint64, enter: Bool, eligible: Bool) -> Void
+public static native func SkinShakerSelectPreviewItem(generation: Uint64, original: ItemID) -> ItemID
+
 // [Temporary, ThreadSafe] W2h accepts copied transaction arguments only during the control.
 public static native func SkinShakerTransactionObservation(generation: Uint64, slot: TweakDBID, item: ItemID, donor: ItemID, garment: CName, detail: String) -> Bool
 public static native func SkinShakerObjectToken(instance: ref<IScriptable>) -> Uint64
@@ -393,7 +398,7 @@ protected cb func OnPuppetReady(sceneName: CName, puppet: ref<gamePuppet>) -> Bo
   let empty: ItemID;
 
   if generation != 0ul && Equals(sceneName, n"inventory") {
-    entry = SkinShakerWardrobeTrace(generation, n"PuppetReadyEnter", puppet, empty, "", false);
+    entry = SkinShakerWardrobeTrace(generation, n"PuppetReadyEnter", puppet, empty, "puppet=" + ToString(SkinShakerObjectToken(puppet)), false);
   }
 
   let success = wrappedMethod(sceneName, puppet);
@@ -417,11 +422,18 @@ protected cb func OnEquipmentChanged(value: Variant) -> Bool {
     entry = SkinShakerWardrobeTrace(generation, n"PaperdollEnter", owner, empty,
       "area=" + ToString(paperdoll.equipArea.areaType) + " slot=" + TDBID.ToStringDEBUG(paperdoll.placementSlot)
       + " index=" + IntToString(paperdoll.slotIndex) + " equipped=" + ToString(paperdoll.equipped), false);
+
+    if entry != 0ul {
+      SkinShakerPaperdollScope(generation, entry, true, paperdoll.equipped
+        && Equals(paperdoll.equipArea.areaType, gamedataEquipmentArea.Weapon)
+        && paperdoll.placementSlot == t"AttachmentSlots.WeaponRight");
+    }
   }
 
   let success = wrappedMethod(value);
 
   if entry != 0ul {
+    SkinShakerPaperdollScope(generation, entry, false, false);
     SkinShakerWardrobeTrace(generation, n"PaperdollExit", owner, empty, "entry=" + ToString(entry) + " returned=" + ToString(success), false);
   }
 
@@ -439,7 +451,34 @@ private final func SetSlotActiveItem(slot: EquipmentManipulationRequestSlot, ite
 
 @wrapMethod(EquipmentSystemPlayerData)
 public final const func GetVisualItemInSlot(area: gamedataEquipmentArea, opt slot: TweakDBID, opt isItemValid: Bool) -> ItemID {
+  let generation: Uint64;
+  let entry: Uint64;
+  let empty: ItemID;
+
+  if Equals(area, gamedataEquipmentArea.Weapon) {
+    generation = SkinShakerWardrobeWatch();
+
+    if generation != 0ul {
+      entry = SkinShakerWardrobeTrace(generation, n"W2lVisualEnter", this.m_owner, empty,
+        "equipment=" + ToString(SkinShakerObjectToken(this)) + " slot=" + TDBID.ToStringDEBUG(slot)
+        + " validArg=" + ToString(isItemValid), false);
+    }
+  }
+
   let item = wrappedMethod(area, slot, isItemValid);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"W2lVisualExit", this.m_owner, item, "entry=" + ToString(entry), false);
+
+    // Keep the original result visible above and the effective result in VisualChoice below.
+    if isItemValid && slot == t"AttachmentSlots.WeaponRight" && ItemID.IsValid(item) {
+      let selected = SkinShakerSelectPreviewItem(generation, item);
+
+      if ItemID.IsValid(selected) {
+        item = selected;
+      }
+    }
+  }
 
   if Equals(area, gamedataEquipmentArea.Weapon) {
     SkinShakerTraceChoice(n"VisualChoice", this.m_owner, item);
@@ -451,6 +490,13 @@ public final const func GetVisualItemInSlot(area: gamedataEquipmentArea, opt slo
 // The inventory equipment callback passes its actual preview ID here before reset or add.
 @wrapMethod(gameuiInGameMenuGameController)
 public final static func SetAnimWrapperBasedOnItemFriendlyName(puppet: ref<gamePuppet>, itemID: ItemID, value: Float) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul {
+    SkinShakerWardrobeTrace(generation, n"W2lPreviewID", puppet, itemID,
+      "puppet=" + ToString(SkinShakerObjectToken(puppet)) + " equip=" + ToString(value > 0.00), false);
+  }
+
   if value > 0.00 {
     SkinShakerTraceChoice(n"PreviewIntent", puppet, itemID);
   }
@@ -1218,4 +1264,117 @@ private final func ResetItemAppearance(area: gamedataEquipmentArea, opt force: B
 public final func OnEquipProcessVisualTags(itemID: ItemID) -> Void {
   SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"W2cEquipTags", this.m_owner, itemID, "", false);
   wrappedMethod(itemID);
+}
+
+// [Temporary] W2n. Only sample on explicit reads, outside the visual selector.
+public static func SkinShakerWeaponStats(sample: Uint64) -> Int32 {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation == 0ul || !SkinShakerRequestContext(generation) {
+    return -1;
+  }
+
+  let game = GetGameInstance();
+  let players = GameInstance.GetPlayerSystem(game);
+
+  if !IsDefined(players) || !IsDefined(GameInstance.GetTransactionSystem(game))
+    || !IsDefined(GameInstance.GetStatsSystem(game)) {
+    return -2;
+  }
+
+  let count = SkinShakerMountedStats(generation, sample, GetPlayer(game), "world");
+  return count + SkinShakerMountedStats(generation, sample, players.GetInventoryPuppet(), "preview");
+}
+
+// The entity and item can have distinct stat objects. Capture both and the scope on the mounted data.
+public static func SkinShakerMountedStats(generation: Uint64, sample: Uint64, owner: ref<GameObject>, context: String) -> Int32 {
+  if !IsDefined(owner) {
+    return 0;
+  }
+
+  let transaction = GameInstance.GetTransactionSystem(owner.GetGame());
+  let weapon = transaction.GetItemInSlot(owner, t"AttachmentSlots.WeaponRight") as WeaponObject;
+
+  if !IsDefined(weapon) {
+    return 0;
+  }
+
+  let data: ref<gameItemData> = weapon.GetItemData();
+
+  if !IsDefined(data) {
+    return 0;
+  }
+
+  let item = weapon.GetItemID();
+  let entity = weapon.GetEntityID();
+  let root = ItemID.GetTDBID(item);
+  let prefix = "phase=W2n read=" + ToString(sample) + " context=" + context;
+  let scope: ItemID;
+  let part: InnerItemData;
+  let scopeReport = " scope=absent";
+
+  if data.HasPartInSlot(t"AttachmentSlots.Scope") {
+    data.GetItemPart(part, t"AttachmentSlots.Scope");
+    scope = InnerItemData.GetItemID(part);
+    scopeReport = " scope=" + TDBID.ToStringDEBUG(ItemID.GetTDBID(scope));
+
+    if InnerItemData.HasStatData(part, gamedataStatType.ZoomLevel) {
+      scopeReport += " zoom=" + ToString(InnerItemData.GetStatValueByType(part, gamedataStatType.ZoomLevel));
+    }
+  }
+
+  SkinShakerAssemblyEvidence(generation, entity, root, item, scope, prefix + " hasScope=" + ToString(weapon.HasScope()) + scopeReport);
+  let stats = GameInstance.GetStatsSystem(owner.GetGame());
+  let itemStats = data.GetStatsObjectID();
+  let entityStats = Cast<StatsObjectID>(entity);
+  let selected: array<gamedataStatType> = [
+    gamedataStatType.DamagePerHit, gamedataStatType.EffectiveDamagePerHit,
+    gamedataStatType.ArmorPenetrationBonus, gamedataStatType.CanWeaponIgnoreArmor,
+    gamedataStatType.HeadshotDamageMultiplier, gamedataStatType.ScopeFOV, gamedataStatType.ScopeOffset,
+    gamedataStatType.CritChance, gamedataStatType.ZoomLevel, gamedataStatType.EffectiveRange,
+    gamedataStatType.Handling, gamedataStatType.CycleTime, gamedataStatType.SpreadDefaultX,
+    gamedataStatType.RecoilKickMax, gamedataStatType.RecoilDir, gamedataStatType.RecoilAngle,
+    gamedataStatType.SwaySideMaximumAngleDistance, gamedataStatType.SwaySideBottomAngleLimit
+  ];
+
+  for source in ["entity", "item"] {
+    let id = Equals(source, "entity") ? entityStats : itemStats;
+    let label = prefix + " source=" + source + " stats=" + ToString(id.entityHash) + "/" + ToString(id.idType);
+
+    if !StatsObjectID.IsDefined(id) {
+      SkinShakerAssemblyEvidence(generation, entity, root, item, data.GetID(), label + " undefined");
+    } else {
+      let details = stats.GetStatDetails(id);
+      SkinShakerAssemblyEvidence(generation, entity, root, item, data.GetID(), label + " details=" + IntToString(ArraySize(details)));
+
+      for kind in selected {
+        let report = label + " stat=" + ToString(kind) + " effective=" + ToString(stats.GetStatValue(id, kind));
+
+        if Equals(source, "item") && data.HasStatData(kind) {
+          report += " data=" + ToString(data.GetStatValueByType(kind)) + " bare=" + ToString(data.GetBareStatValueByType(kind));
+        }
+
+        let found = false;
+
+        for detail in details {
+          if Equals(detail.statType, kind) {
+            found = true;
+            report += " detail=" + ToString(detail.value) + " modifiers=" + IntToString(ArraySize(detail.modifiers));
+
+            for modifier in detail.modifiers {
+              report += " [" + ToString(modifier.modifierType) + "=" + ToString(modifier.value) + "]";
+            }
+          }
+        }
+
+        if !found {
+          report += " detail=unavailable";
+        }
+
+        SkinShakerAssemblyEvidence(generation, entity, root, item, data.GetID(), report);
+      }
+    }
+  }
+
+  return 1;
 }

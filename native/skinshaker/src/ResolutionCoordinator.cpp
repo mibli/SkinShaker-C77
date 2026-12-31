@@ -1,4 +1,5 @@
 #include "ResolutionCoordinator.hpp"
+#include "EngineNotificationBridge.hpp"
 
 #include <spdlog/logger.h>
 
@@ -1286,6 +1287,14 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
     ExpireIntent(false);
     const auto session = lifecycle.SessionToken();
     const auto previewDemand = lifecycle.PreviewDemandToken();
+
+    // [Temporary] W2l. A manual arm after drawing a weapon can miss OnPuppetReady.
+    if (session && selectionSession != *session) {
+        selectionSession = *session;
+        EngineNotificationBridge::WatchTemplate(0, *session, logger, &authoredPipeline, {},
+                                                 EngineNotificationBridge::TraceMode::Lifecycle);
+        logger->info("[Temporary] [W2l] Selection trace armed epoch={}", lifecycle.Epoch());
+    }
 
     for (const auto context : {TargetContext::World, TargetContext::Preview}) {
         auto& current = live[static_cast<std::size_t>(context)];

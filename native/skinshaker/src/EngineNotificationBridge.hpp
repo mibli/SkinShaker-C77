@@ -4,6 +4,7 @@
 #include "LifecycleCoordinator.hpp"
 
 #include <ironfixer/AppearanceResolution.hpp>
+#include <ironfixer/ItemIdentity.hpp>
 #include <ironfixer/LogicalAppearanceEvidence.hpp>
 
 namespace spdlog {
@@ -45,9 +46,21 @@ class EngineNotificationBridge {
     /** [Temporary] Lifecycle marks callbacks and samples slot transitions on verified updates. */
     enum class TraceMode { Forecast, Wardrobe, Lifecycle };
 
+    /** [Temporary] W2n. Exact world IDs copied at arm time, never preview IDs or handles. */
+    struct PreviewSelection {
+        RED4ext::ItemID target;
+        RED4ext::ItemID donor;
+    };
+
+    /** [Temporary, VerifiedEngineContext] Report whether the current session's one-shot
+     * selector has fired. No value means the selection watch is inactive. */
+    [[nodiscard]] static std::optional<bool> PreviewSelected(const std::stop_token& session);
+
     /** [Temporary, VerifiedEngineContext] Trace future Codeware extracts for one template
-     * to the async sink until session cancellation or replacement. Zero disarms the watch.
+     * to the async sink until session cancellation or replacement. Zero disarms except for W2l
+     * lifecycle capture with a pipeline, which observes selection before a template is known.
      * Supplying a catalogue pipeline enables assembly tracing and seeds only record IDs.
+     * An explicit selection permits one matching right-hand paperdoll substitution.
      * W1 (Wardrobe) skips catalogue predictions and traces scripted callers.
      * ATS5 snapshots component owner tokens and visual tags inside the originating callback.
      * ATS7 queues item choices until the next verified update on the arming thread. */
@@ -55,11 +68,19 @@ class EngineNotificationBridge {
                               const std::shared_ptr<spdlog::logger>& sink,
                               const IronFixer::AppearanceResolutionPipeline* pipeline = nullptr,
                               std::span<const IronFixer::LogicalRecordEvidence> records = {},
-                              TraceMode mode = TraceMode::Forecast);
+                              TraceMode mode = TraceMode::Forecast,
+                              std::optional<PreviewSelection> selection = {});
 
-    /** [Temporary, VerifiedEngineContext] Log saved Wardrobe donor lookups for sample.
-     * Return the number of valid entries, or a negative status if unavailable. */
-    [[nodiscard]] static std::int32_t ReadWardrobeSets(std::uint64_t sample);
+    /** [Temporary, VerifiedEngineContext] Log both right-hand slots for the current W2l
+     * session. Return the checkpoint mark, or zero when disarmed. */
+    static std::uint64_t MarkWeaponSelection(const std::stop_token& session);
+
+    /** [Temporary] Explicit read requested from the current watch. */
+    enum class Sample { WardrobeSets, WeaponStats };
+
+    /** [Temporary, VerifiedEngineContext] Log the requested data under the supplied read number.
+     * Return the number of entries or weapons sampled, or a negative status if unavailable. */
+    [[nodiscard]] static std::int32_t ReadSample(Sample kind, std::uint64_t sample);
 
     /** [Temporary, VerifiedEngineContext] Drain pending scripted choices before comparing
      * Initialize references with entity lookup. Promote only here, outside the queue lock.

@@ -1057,24 +1057,25 @@ std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext c
             return "other";
         };
 
+        const auto probe = follow->stage == CosmeticTrial::Stage::PreviewSelection ? "W2n" : "W2k";
         const auto parts = [&](const OwnedItemIdentity& identity, const char* source) {
             const auto read = ReadInstalledComposition(identity, session);
 
             if (const auto* failure = std::get_if<InstalledCompositionFailure>(&read)) {
-                logger->info("[Temporary] [W2h] read={} {} {} partsError={}", wardrobeRead, label,
-                             source, static_cast<unsigned>(failure->error));
+                logger->info("[Temporary] [{}] read={} {} {} partsError={}", probe, wardrobeRead,
+                             label, source, static_cast<unsigned>(failure->error));
                 return;
             }
 
             const auto& list = std::get<InstalledComposition>(read).parts;
             logger->info(
-                "[Temporary] [W2h] read={} {} {} item={} parts={} exactWorldBaselineParts={}",
+                "[Temporary] [{}] read={} {} {} item={} parts={} exactWorldBaselineParts={}", probe,
                 wardrobeRead, label, source, describe(identity.item), list.size(),
                 list == original.composition.parts);
 
             for (const auto& entry : list) {
-                logger->info("[Temporary] [W2h] read={} {} {} slot={} part={}", wardrobeRead, label,
-                             source, entry.slot.value, describe(entry.item));
+                logger->info("[Temporary] [{}] read={} {} {} slot={} part={}", probe, wardrobeRead,
+                             label, source, entry.slot.value, describe(entry.item));
             }
         };
 
@@ -1102,9 +1103,9 @@ std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext c
                         weapon && weapon->objectItem ? identify(*weapon->objectItem) : "none",
                         weapon ? identify(weapon->appearance) : "missing",
                         stamps(follow->targetFinish), stamps(follow->donorFinish));
-        logger->info("[Temporary] [W2h] read={} foreground={} owner={} rightRows={} matched={} "
+        logger->info("[Temporary] [{}] read={} foreground={} owner={} rightRows={} matched={} "
                      "baselineEntity={} {}",
-                     wardrobeRead, foreground, owner.hash, rightCount, matched,
+                     probe, wardrobeRead, foreground, owner.hash, rightCount, matched,
                      matched && original.assembly.identity == assembly->identity, summary);
         return summary;
     }
@@ -1155,13 +1156,23 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
-    const bool follow = input.action == RED4ext::CName("w2h");
+    const bool follow =
+        input.action == RED4ext::CName("w2k") || input.action == RED4ext::CName("w2k_neon");
 
-    if (follow || input.action == RED4ext::CName("w2d") ||
+    const bool substitution =
+        input.action == RED4ext::CName("w2n") || input.action == RED4ext::CName("w2n_donor");
+
+    if (cosmeticTrial && cosmeticTrial->stage == CosmeticTrial::Stage::PreviewSelection &&
+        !cosmeticTrial->session.stop_requested() && !substitution) {
+        reply->Publish("[W2n] Use w2n read or stop first.");
+        return;
+    }
+
+    if (substitution || follow || input.action == RED4ext::CName("w2d") ||
         input.action == RED4ext::CName("w2d_donor") ||
         input.action == RED4ext::CName("w2d_target")) {
         const auto summary = ProbeWorldCosmetic(input, lifecycle, reply->Token());
-        const auto label = follow ? "[W2h] " : "[W2d] ";
+        const auto label = substitution ? "[W2n] " : follow ? "[W2k] " : "[W2d] ";
         logger->info("[Temporary] {}{}", label, summary);
         reply->Publish(label + summary);
         return;
@@ -1169,7 +1180,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
     if (cosmeticTrial && cosmeticTrial->stage == CosmeticTrial::Stage::Following &&
         !cosmeticTrial->session.stop_requested()) {
-        reply->Publish("[W2h] Use w2h read or stop first. No write.");
+        reply->Publish("[W2k] Use w2k read or stop first. No write.");
         return;
     }
 
@@ -1185,6 +1196,27 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
     if (input.action == RED4ext::CName("inspect_composition")) {
         InspectComposition(lifecycle, host, reply);
+        return;
+    }
+
+    // [Temporary] W2l. Never enter a cosmetic trial or change equipment.
+    if (input.action == RED4ext::CName("w2l")) {
+        const auto session = lifecycle.SessionToken();
+
+        if (input.component == RED4ext::CName("stop")) {
+            EngineNotificationBridge::WatchTemplate(0, {}, logger);
+            reply->Publish("[W2l] Stopped. No write.");
+            return;
+        }
+
+        if (!session || !lifecycle.SessionReady() || input.component != RED4ext::CName("read")) {
+            reply->Publish("[W2l] Use read in a ready session or stop. No write.");
+            return;
+        }
+
+        const auto mark = EngineNotificationBridge::MarkWeaponSelection(*session);
+        reply->Publish(mark ? fmt::format("[W2l] Checkpoint {}. No write.", mark)
+                            : "[W2l] Trace inactive. No write.");
         return;
     }
 
@@ -1225,7 +1257,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
         const auto snapshot = [&](bool armed) {
             ++wardrobeRead;
-            const auto entries = EngineNotificationBridge::ReadWardrobeSets(wardrobeRead);
+            const auto entries = EngineNotificationBridge::ReadSample(
+                EngineNotificationBridge::Sample::WardrobeSets, wardrobeRead);
             const bool preview = lifecycle.PreviewOpen();
             auto world =
                 InspectWardrobe(ItemOwnerContext::World, *session, saveDonor && !preview, !preview);

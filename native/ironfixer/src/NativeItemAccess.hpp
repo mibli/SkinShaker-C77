@@ -39,6 +39,9 @@ struct NativeOwnerAccess {
 
 using OwnerAccess = std::variant<NativeOwnerAccess, OwnerAccessFailure>;
 
+// [Temporary] W2k [VerifiedEngineContext] Borrow locally only after GetID matches item.
+ScriptHandle ReadExactTransactionData(RED4ext::CRTTISystem& rtti, NativeOwnerAccess& owner,
+                                      RED4ext::ItemID item);
 ScriptHandle RegisteredSystem(RED4ext::CRTTISystem& rtti, const char* name);
 const RED4ext::CClass* HandleInnerClass(const RED4ext::rtti::IType* type);
 RED4ext::CBaseFunction* CheckedHandleGetter(RED4ext::IScriptable& object, RED4ext::CName name,

@@ -38,10 +38,46 @@ enum class CosmeticStatus {
     Dispatched
 };
 
-/** [VerifiedEngineContext] Read attached world weapon, slot and exact owned parts.
+/** [VerifiedEngineContext] Read the selected context’s mounted weapon, slot and exact owned parts.
  * Return a failure on incomplete or changed identity. No mutation. */
 [[nodiscard]] std::variant<WorldCosmetic, CosmeticStatus>
-ReadWorldCosmetic(const LifecycleToken& token);
+ReadMountedCosmetic(ItemOwnerContext context, const LifecycleToken& token);
+
+// [Temporary] W2k. Use only a naturally observed preview identity for the same puppet.
+/** [VerifiedEngineContext] Convert an exact owned world item with CreatePreviewItemID.
+ * Returns no ID on ownership, signature or dispatch failure. Does not grant an item. */
+[[nodiscard]] std::optional<RED4ext::ItemID> ReadPreviewID(const OwnedItemIdentity& source,
+                                                           const LifecycleToken& token);
+
+/** [Temporary] W2k right-hand state after preview removal. */
+enum class PreviewVacancy { Unknown, Occupied, ItemUnavailable, PartsChanged, Empty };
+
+/** [VerifiedEngineContext] Check the original puppet, empty right slot and retained item
+ * against the captured physical composition. No mutation. */
+[[nodiscard]] PreviewVacancy CheckPreviewVacancy(const InstalledComposition& expected,
+                                                 const LifecycleToken& inventory);
+
+/** [Temporary] One right-hand operation. Only AddUncached passes dontCacheEquippedItem. */
+enum class PreviewOperation { Remove, Add, AddUncached };
+
+/** Separate a rejected preflight from a failed engine call. */
+enum class PreviewStatus { Rejected, Failed, Accepted };
+
+/** [Temporary] W2k [VerifiedEngineContext] Copy an owned world donor to the distinct
+ * preview puppet only when its matching preview ID is absent. Accepted needs a later lookup. */
+[[nodiscard]] PreviewStatus GivePreviewDonor(const OwnedItemIdentity& source,
+                                             const OwnedItemIdentity& donor,
+                                             const LifecycleToken& inventory,
+                                             const LifecycleToken& command);
+
+/** [VerifiedEngineContext] Issue exactly one preview operation after rechecking the
+ * inventory lifetime and expected mounted or vacant slot. Adds use the physical item in
+ * expected and the specified visual identity. Removal leaves the hand empty. */
+[[nodiscard]] PreviewStatus ChangePreviewSlot(PreviewOperation operation,
+                                              const WorldCosmetic& expected,
+                                              const OwnedItemIdentity& appearance,
+                                              const LifecycleToken& inventory,
+                                              const LifecycleToken& command);
 
 /** [VerifiedEngineContext] Revalidate expected target and source against current ownership.
  * Issue one reflected ChangeItemAppearanceByItemID unless cancelled or stale.

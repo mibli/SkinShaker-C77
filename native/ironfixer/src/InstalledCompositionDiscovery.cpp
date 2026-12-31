@@ -607,6 +607,22 @@ EquippedWeaponRead ReadEquipmentSlot(RED4ext::CRTTISystem& rtti, NativeOwnerAcce
 
 } // namespace
 
+Detail::ScriptHandle Detail::ReadExactTransactionData(RED4ext::CRTTISystem& rtti,
+                                                      NativeOwnerAccess& owner,
+                                                      RED4ext::ItemID item)
+{
+    auto lookup = ReadTransactionData(rtti, owner, item);
+    auto* data = std::get_if<ScriptHandle>(&lookup);
+
+    if (!data) {
+        return {};
+    }
+
+    const auto identity = ReadDataID(rtti, **data);
+    const auto* actual = std::get_if<RED4ext::ItemID>(&identity);
+    return actual && ExactItemIDEqual(*actual, item) ? *data : ScriptHandle{};
+}
+
 OwnedItemLookupRead ReadTransactionAppearance(const OwnedItemIdentity& query,
                                               const LifecycleToken& token,
                                               std::optional<RED4ext::CName>& appearance)

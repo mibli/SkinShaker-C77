@@ -95,6 +95,9 @@ struct AssemblyTrace {
         return &entry;
     }
 
+    // [Temporary] W2n selection is immutable after publication.
+    std::optional<EngineNotificationBridge::PreviewSelection> selection;
+    std::atomic_bool selected{};
     bool lifecycleOnly = false;
     // [Temporary] W2h. Only the verified update thread advances the observation window.
     unsigned remainingUpdates = 0;
@@ -749,6 +752,89 @@ void AssemblyMark(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* resu
     trace.pending = true;
 }
 
+// [Temporary] W2n. Only the synchronous outer paperdoll callback can supply the donor.
+// Nested notifications mask it. A new generation cannot inherit a prior thread's scope.
+struct PaperdollScope {
+    std::uint64_t generation{};
+    std::uint64_t entry{};
+    unsigned depth{};
+    bool eligible{};
+};
+
+thread_local PaperdollScope paperdoll;
+
+void SetPaperdollScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                       const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{}, entry{};
+    bool enter{}, eligible{};
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &entry);
+    RED4ext::GetParameter(frame, &enter);
+    RED4ext::GetParameter(frame, &eligible);
+    ++frame->code;
+
+    if (enter) {
+        if (paperdoll.generation != generation || !paperdoll.depth) {
+            paperdoll = {generation, entry, 1, eligible};
+        } else {
+            ++paperdoll.depth;
+        }
+    } else if (paperdoll.generation == generation && paperdoll.depth) {
+        if (entry == paperdoll.entry || --paperdoll.depth == 0) {
+            paperdoll = {};
+        }
+    }
+}
+
+// [Temporary, ThreadSafe] Value-only callback. Never query equipment on this thread.
+void SelectPreviewItem(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                       const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::ItemID original{};
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &original);
+    ++frame->code;
+
+    if (!result) {
+        return;
+    }
+
+    auto& selected = *static_cast<RED4ext::ItemID*>(result);
+    selected = original;
+
+    if (paperdoll.generation != generation || paperdoll.depth != 1 || !paperdoll.eligible) {
+        return;
+    }
+
+    paperdoll.eligible = false;
+    const auto watch = Queue().watch.load();
+
+    if (!watch || watch->assembly != generation || !watch->trace || !watch->trace->selection ||
+        watch->session.stop_requested()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+    const auto& choice = *trace.selection;
+
+    if (!IronFixer::ExactItemIDEqual(original, choice.target) || trace.selected.exchange(true)) {
+        return;
+    }
+
+    selected = choice.donor;
+
+    if (const auto sink = watch->sink.lock()) {
+        sink->info("[Temporary] [W2n] watch={} mark={} thread={} paperdoll={} "
+                   "original={}/{}/{}/{}/{} selected={}/{}/{}/{}/{}",
+                   generation, ++trace.sequence, GetCurrentThreadId(), paperdoll.entry,
+                   original.tdbid.value, original.rngSeed, original.uniqueCounter,
+                   original.structure, original.flags, selected.tdbid.value, selected.rngSeed,
+                   selected.uniqueCounter, selected.structure, selected.flags);
+    }
+}
+
 // [Temporary, ThreadSafe] W2h joins CET value arguments to the ATS sequence.
 // Ignore stale callbacks and never resolve an owner or query transactions on this thread.
 void TransactionObservation(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
@@ -792,8 +878,11 @@ void TransactionObservation(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, 
             trace.pending = true;
         }
 
-        sink->info("[Temporary] [W2h] watch={} mark={} thread={} {} slot={} "
+        sink->info("[Temporary] [{}] watch={} mark={} thread={} {} slot={} "
                    "item={}/{}/{}/{}/{} donor={}/{}/{}/{}/{} garmentHash={}",
+                   trace.selection ? "W2n"
+                   : watch->path   ? "W2h"
+                                   : "W2l",
                    generation, mark, GetCurrentThreadId(), detail.c_str(), slot.value,
                    item.tdbid.value, item.rngSeed, item.uniqueCounter, item.structure, item.flags,
                    donor.tdbid.value, donor.rngSeed, donor.uniqueCounter, donor.structure,
@@ -929,6 +1018,25 @@ void PostRegisterTypes()
     request->AddParam("Uint64", "generation");
     request->SetReturnType("Bool");
     rtti->RegisterFunction(request);
+
+    auto* scope = RED4ext::CGlobalFunction::Create("SkinShakerPaperdollScope",
+                                                   "SkinShakerPaperdollScope", &SetPaperdollScope);
+    scope->flags.isNative = true;
+    scope->flags.isStatic = true;
+    scope->AddParam("Uint64", "generation");
+    scope->AddParam("Uint64", "entry");
+    scope->AddParam("Bool", "enter");
+    scope->AddParam("Bool", "eligible");
+    rtti->RegisterFunction(scope);
+
+    auto* selectPreview = RED4ext::CGlobalFunction::Create(
+        "SkinShakerSelectPreviewItem", "SkinShakerSelectPreviewItem", &SelectPreviewItem);
+    selectPreview->flags.isNative = true;
+    selectPreview->flags.isStatic = true;
+    selectPreview->AddParam("Uint64", "generation");
+    selectPreview->AddParam("gameItemID", "original");
+    selectPreview->SetReturnType("gameItemID");
+    rtti->RegisterFunction(selectPreview);
 
     auto* observation = RED4ext::CGlobalFunction::Create("SkinShakerTransactionObservation",
                                                          "SkinShakerTransactionObservation",
@@ -1230,7 +1338,10 @@ void TraceRightSlot(const TemplateWatch& watch, spdlog::logger& sink,
     const auto slots = IronFixer::ReadAttachedSlots(context, watch.session);
     const auto end = ++trace.sequence;
     const auto label = context == IronFixer::ItemOwnerContext::World ? "world" : "preview";
-    const auto prefix = std::format("[Temporary] [W2h] watch={} sample={} {} begin={} end={}",
+    const auto prefix = std::format("[Temporary] [{}] watch={} sample={} {} begin={} end={}",
+                                    trace.selection ? "W2n"
+                                    : watch.path    ? "W2k"
+                                                    : "W2l",
                                     watch.assembly, trace.slotSample, label, begin, end);
 
     if (const auto* failure = std::get_if<IronFixer::LiveAssemblyFailure>(&slots)) {
@@ -1408,17 +1519,19 @@ std::optional<AppearanceSelectionCommand> EngineNotificationBridge::TakeSelectio
 void EngineNotificationBridge::WatchTemplate(
     std::uint64_t path, std::stop_token session, const std::shared_ptr<spdlog::logger>& sink,
     const IronFixer::AppearanceResolutionPipeline* pipeline,
-    std::span<const IronFixer::LogicalRecordEvidence> records, TraceMode mode)
+    std::span<const IronFixer::LogicalRecordEvidence> records, TraceMode mode,
+    std::optional<PreviewSelection> selection)
 {
     const bool wardrobe = mode == TraceMode::Wardrobe || mode == TraceMode::Lifecycle;
     static std::atomic_uint64_t serial{};
     auto trace = pipeline ? std::make_shared<AssemblyTrace>(*pipeline) : nullptr;
 
-    if (wardrobe && sink) {
+    if (wardrobe && sink && path) {
         LogWardrobeSignatures(*sink);
     }
 
     if (trace && mode == TraceMode::Lifecycle) {
+        trace->selection = selection;
         trace->lifecycleOnly = true;
         trace->pending = true;
     }
@@ -1431,13 +1544,52 @@ void EngineNotificationBridge::WatchTemplate(
         trace->pending = true;
     }
 
-    Queue().watch.store(path
+    Queue().watch.store(path || (trace && trace->lifecycleOnly)
                             ? std::make_shared<TemplateWatch>(path, std::move(session), sink,
                                                               trace ? ++serial : 0, trace, wardrobe)
                             : nullptr);
 }
 
-std::int32_t EngineNotificationBridge::ReadWardrobeSets(std::uint64_t sample)
+std::optional<bool> EngineNotificationBridge::PreviewSelected(const std::stop_token& session)
+{
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !watch->trace || !watch->trace->selection || watch->session != session ||
+        session.stop_requested()) {
+        return {};
+    }
+
+    return watch->trace->selected.load();
+}
+
+std::uint64_t EngineNotificationBridge::MarkWeaponSelection(const std::stop_token& session)
+{
+    const auto watch = Queue().watch.load();
+
+    if (!watch || watch->path || !watch->trace || !watch->trace->lifecycleOnly ||
+        watch->session != session || session.stop_requested() ||
+        watch->trace->updateThread != GetCurrentThreadId()) {
+        return 0;
+    }
+
+    if (const auto sink = watch->sink.lock()) {
+        const auto mark = ++watch->trace->sequence;
+        ++watch->trace->slotSample;
+        sink->info("[Temporary] [W2l] watch={} checkpoint={} sample={}", watch->assembly, mark,
+                   watch->trace->slotSample);
+        TraceRightSlot(*watch, *sink, IronFixer::ItemOwnerContext::World);
+
+        if (!session.stop_requested()) {
+            TraceRightSlot(*watch, *sink, IronFixer::ItemOwnerContext::InventoryPreview);
+        }
+
+        return mark;
+    }
+
+    return 0;
+}
+
+std::int32_t EngineNotificationBridge::ReadSample(Sample kind, std::uint64_t sample)
 {
     const auto watch = Queue().watch.load();
 
@@ -1447,10 +1599,13 @@ std::int32_t EngineNotificationBridge::ReadWardrobeSets(std::uint64_t sample)
     }
 
     auto* rtti = RED4ext::CRTTISystem::Get();
-    auto* method = rtti ? rtti->GetFunction("SkinShakerWardrobeSets;Uint64") : nullptr;
+    const bool stats = kind == Sample::WeaponStats;
+    auto* method = rtti ? rtti->GetFunction(stats ? "SkinShakerWeaponStats;Uint64"
+                                                  : "SkinShakerWardrobeSets;Uint64")
+                        : nullptr;
 
     if (!method && rtti) {
-        method = rtti->GetFunction("SkinShakerWardrobeSets");
+        method = rtti->GetFunction(stats ? "SkinShakerWeaponStats" : "SkinShakerWardrobeSets");
     }
 
     if (!method || method->params.Size() != 1 || !method->params[0] ||
