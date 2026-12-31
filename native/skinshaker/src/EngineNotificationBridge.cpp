@@ -1,6 +1,8 @@
 #include "EngineNotificationBridge.hpp"
 #include "ExecutionHost.hpp"
 
+#include <ironfixer/LiveAssemblyDiscovery.hpp>
+
 #include <RED4ext/RED4ext.hpp>
 #include <RED4ext/Scripting/Natives/Generated/ent/EntityID.hpp>
 #include <RED4ext/Scripting/Natives/entEntity.hpp>
@@ -93,6 +95,10 @@ struct AssemblyTrace {
         return &entry;
     }
 
+    bool lifecycleOnly = false;
+    // [Temporary] W2h. Only the verified update thread advances the observation window.
+    unsigned remainingUpdates = 0;
+    unsigned slotSample = 0;
     const DWORD updateThread = GetCurrentThreadId();
     std::atomic_uint64_t sequence{};
     std::atomic_uint64_t dropped{};
@@ -408,6 +414,9 @@ void LogWardrobeSignatures(spdlog::logger& sink)
 
             constexpr std::string_view names[] = {"AddItemToSlot",
                                                   "OnItemAddedToEquipmentSlot",
+                                                  "ClearAttachmentAppearance",
+                                                  "RemoveItemFromSlot",
+                                                  "ChangeItemToSlot",
                                                   "ChangeItemAppearanceByItemID",
                                                   "ChangeItemAppearanceByName",
                                                   "ResetItemAppearance",
@@ -544,8 +553,8 @@ void QueueChoice(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* resul
     queued = false;
     const auto watch = Queue().watch.load();
 
-    if (!choice.mark || !watch || !watch->trace || generation != watch->assembly ||
-        watch->session.stop_requested()) {
+    if (!choice.mark || !watch || !watch->trace || watch->trace->lifecycleOnly ||
+        generation != watch->assembly || watch->session.stop_requested()) {
         return;
     }
 
@@ -678,6 +687,15 @@ void AssemblyMark(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* resu
         *static_cast<std::uint64_t*>(result) = mark;
     }
 
+    // [Temporary] W2h. Never re-enter transactions from a slot or install callback.
+    if (trace.lifecycleOnly) {
+        if (phase == RED4ext::CName("Slot") || phase == RED4ext::CName("Choice")) {
+            trace.pending = true;
+        }
+
+        return;
+    }
+
     const bool custom = phase == RED4ext::CName("Custom");
     const bool initialize = phase == RED4ext::CName("Initialize");
     const bool complete = phase == RED4ext::CName("Reassemble");
@@ -729,6 +747,59 @@ void AssemblyMark(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* resu
     slot->trigger = mark;
     slot->open = initialize || (slot->open && !complete);
     trace.pending = true;
+}
+
+// [Temporary, ThreadSafe] W2h joins CET value arguments to the ATS sequence.
+// Ignore stale callbacks and never resolve an owner or query transactions on this thread.
+void TransactionObservation(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                            const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::TweakDBID slot{};
+    RED4ext::ItemID item{}, donor{};
+    RED4ext::CName garment;
+    RED4ext::CString detail;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &slot);
+    RED4ext::GetParameter(frame, &item);
+    RED4ext::GetParameter(frame, &donor);
+    RED4ext::GetParameter(frame, &garment);
+    RED4ext::GetParameter(frame, &detail);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!result) {
+        return;
+    }
+
+    auto& accepted = *static_cast<bool*>(result);
+    accepted = false;
+
+    if (!watch || !watch->trace || !watch->trace->lifecycleOnly || generation != watch->assembly ||
+        watch->session.stop_requested()) {
+        return;
+    }
+
+    if (const auto sink = watch->sink.lock()) {
+        auto& trace = *watch->trace;
+        const auto mark = ++trace.sequence;
+
+        if (mark > 4096) {
+            return;
+        }
+
+        if (slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight")) {
+            trace.pending = true;
+        }
+
+        sink->info("[Temporary] [W2h] watch={} mark={} thread={} {} slot={} "
+                   "item={}/{}/{}/{}/{} donor={}/{}/{}/{}/{} garmentHash={}",
+                   generation, mark, GetCurrentThreadId(), detail.c_str(), slot.value,
+                   item.tdbid.value, item.rngSeed, item.uniqueCounter, item.structure, item.flags,
+                   donor.tdbid.value, donor.rngSeed, donor.uniqueCounter, donor.structure,
+                   donor.flags, garment.hash);
+        accepted = true;
+    }
 }
 
 void AssemblyEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
@@ -858,6 +929,20 @@ void PostRegisterTypes()
     request->AddParam("Uint64", "generation");
     request->SetReturnType("Bool");
     rtti->RegisterFunction(request);
+
+    auto* observation = RED4ext::CGlobalFunction::Create("SkinShakerTransactionObservation",
+                                                         "SkinShakerTransactionObservation",
+                                                         &TransactionObservation);
+    observation->flags.isNative = true;
+    observation->flags.isStatic = true;
+    observation->AddParam("Uint64", "generation");
+    observation->AddParam("TweakDBID", "slot");
+    observation->AddParam("gameItemID", "item");
+    observation->AddParam("gameItemID", "donor");
+    observation->AddParam("CName", "garment");
+    observation->AddParam("String", "detail");
+    observation->SetReturnType("Bool");
+    rtti->RegisterFunction(observation);
 
     auto* token = RED4ext::CGlobalFunction::Create("SkinShakerObjectToken", "SkinShakerObjectToken",
                                                    &ObjectToken);
@@ -1135,6 +1220,48 @@ void LogTransition(const RawNotification& raw, const EngineNotification& event,
                  coordinator.SessionReady(), coordinator.PreviewOpen());
 }
 
+// [Temporary, VerifiedEngineContext] Each owner read gets its own sequence interval.
+// Marks inside that interval overlap the read, so the slot cannot be attributed to one callback.
+void TraceRightSlot(const TemplateWatch& watch, spdlog::logger& sink,
+                    IronFixer::ItemOwnerContext context)
+{
+    auto& trace = *watch.trace;
+    const auto begin = ++trace.sequence;
+    const auto slots = IronFixer::ReadAttachedSlots(context, watch.session);
+    const auto end = ++trace.sequence;
+    const auto label = context == IronFixer::ItemOwnerContext::World ? "world" : "preview";
+    const auto prefix = std::format("[Temporary] [W2h] watch={} sample={} {} begin={} end={}",
+                                    watch.assembly, trace.slotSample, label, begin, end);
+
+    if (const auto* failure = std::get_if<IronFixer::LiveAssemblyFailure>(&slots)) {
+        sink.info("{} slotsError={}", prefix, static_cast<unsigned>(failure->error));
+        return;
+    }
+
+    const auto& [owner, rows] = std::get<IronFixer::AttachedSlots>(slots);
+    const RED4ext::TweakDBID right("AttachmentSlots.WeaponRight");
+    const auto id = [](const RED4ext::ItemID& item) {
+        return std::format("{}/{}/{}/{}/{}", item.tdbid.value, item.rngSeed, item.uniqueCounter,
+                           item.structure, item.flags);
+    };
+    bool found = false;
+
+    for (const auto& row : rows) {
+        if (row.slot != right) {
+            continue;
+        }
+
+        found = true;
+        sink.info("{} owner={} entity={} object={} spawning={} active={} previous={} appearance={}",
+                  prefix, owner.hash, row.entity.hash, row.objectItem ? id(*row.objectItem) : "n/a",
+                  id(row.spawning), id(row.active), id(row.previous), id(row.appearance));
+    }
+
+    if (!found) {
+        sink.info("{} owner={} rightSlotMissing=true", prefix, owner.hash);
+    }
+}
+
 } // namespace
 
 bool EngineNotificationBridge::Register()
@@ -1281,8 +1408,9 @@ std::optional<AppearanceSelectionCommand> EngineNotificationBridge::TakeSelectio
 void EngineNotificationBridge::WatchTemplate(
     std::uint64_t path, std::stop_token session, const std::shared_ptr<spdlog::logger>& sink,
     const IronFixer::AppearanceResolutionPipeline* pipeline,
-    std::span<const IronFixer::LogicalRecordEvidence> records, bool wardrobe)
+    std::span<const IronFixer::LogicalRecordEvidence> records, TraceMode mode)
 {
+    const bool wardrobe = mode == TraceMode::Wardrobe || mode == TraceMode::Lifecycle;
     static std::atomic_uint64_t serial{};
     auto trace = pipeline ? std::make_shared<AssemblyTrace>(*pipeline) : nullptr;
 
@@ -1290,7 +1418,12 @@ void EngineNotificationBridge::WatchTemplate(
         LogWardrobeSignatures(*sink);
     }
 
-    if (trace && !wardrobe) {
+    if (trace && mode == TraceMode::Lifecycle) {
+        trace->lifecycleOnly = true;
+        trace->pending = true;
+    }
+
+    if (trace && mode == TraceMode::Forecast) {
         for (const auto& record : records) {
             trace->Include(record.recordID);
         }
@@ -1340,7 +1473,35 @@ void EngineNotificationBridge::SampleAssemblies(ExecutionHost& host)
 
     auto& trace = *watch->trace;
 
-    if (GetCurrentThreadId() != trace.updateThread || (!trace.pending && !trace.dropped)) {
+    if (GetCurrentThreadId() != trace.updateThread) {
+        return;
+    }
+
+    if (trace.lifecycleOnly) {
+        // [Temporary] W2h. Coalesce callback bursts and stop after eight quiet updates.
+        if (trace.pending.exchange(false)) {
+            trace.remainingUpdates = 8;
+        }
+
+        if (trace.remainingUpdates == 0) {
+            return;
+        }
+
+        --trace.remainingUpdates;
+
+        if (const auto sink = watch->sink.lock()) {
+            ++trace.slotSample;
+            TraceRightSlot(*watch, *sink, IronFixer::ItemOwnerContext::World);
+
+            if (!watch->session.stop_requested()) {
+                TraceRightSlot(*watch, *sink, IronFixer::ItemOwnerContext::InventoryPreview);
+            }
+        }
+
+        return;
+    }
+
+    if (!trace.pending && !trace.dropped) {
         return;
     }
 

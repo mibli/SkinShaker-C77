@@ -904,7 +904,7 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
 // [Temporary] W2b. Both owners are read independently, including retained hidden puppets.
 std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext context,
                                                    const std::stop_token& session, bool remember,
-                                                   bool foreground)
+                                                   bool foreground, const CosmeticTrial* follow)
 {
     using namespace IronFixer;
     const auto label = context == ItemOwnerContext::World ? "world" : "preview";
@@ -960,6 +960,10 @@ std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext c
     unsigned rightCount = 0;
 
     for (const auto& row : rows) {
+        if (follow && row.slot != right) {
+            continue;
+        }
+
         if (row.slot == right) {
             weapon = &row;
             ++rightCount;
@@ -1019,6 +1023,92 @@ std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext c
                      static_cast<unsigned>(std::get<LiveAssemblyFailure>(live).error));
     }
 
+    if (follow) {
+        const auto& original = *follow->baseline;
+        const auto& targetID = original.composition.identity;
+        const auto& donorID = follow->donor.composition.identity;
+        const bool world = context == ItemOwnerContext::World;
+
+        // A preview correlation is display evidence only. Keep the actual flags for all queries.
+        const auto identify = [&](const RED4ext::ItemID& item) -> const char* {
+            if (!item.tdbid.IsValid()) {
+                return "empty";
+            }
+
+            const auto matches = [&](const OwnedItemIdentity& candidate) {
+                if (world) {
+                    return owner == candidate.owner && ExactItemIDEqual(item, candidate.item);
+                }
+
+                return item.tdbid == candidate.item.tdbid &&
+                       item.rngSeed == candidate.item.rngSeed &&
+                       item.uniqueCounter == candidate.item.uniqueCounter &&
+                       item.structure == candidate.item.structure;
+            };
+
+            if (matches(targetID)) {
+                return world ? "target" : "~target";
+            }
+
+            if (matches(donorID)) {
+                return world ? "donor" : "~donor";
+            }
+
+            return "other";
+        };
+
+        const auto parts = [&](const OwnedItemIdentity& identity, const char* source) {
+            const auto read = ReadInstalledComposition(identity, session);
+
+            if (const auto* failure = std::get_if<InstalledCompositionFailure>(&read)) {
+                logger->info("[Temporary] [W2h] read={} {} {} partsError={}", wardrobeRead, label,
+                             source, static_cast<unsigned>(failure->error));
+                return;
+            }
+
+            const auto& list = std::get<InstalledComposition>(read).parts;
+            logger->info(
+                "[Temporary] [W2h] read={} {} {} item={} parts={} exactWorldBaselineParts={}",
+                wardrobeRead, label, source, describe(identity.item), list.size(),
+                list == original.composition.parts);
+
+            for (const auto& entry : list) {
+                logger->info("[Temporary] [W2h] read={} {} {} slot={} part={}", wardrobeRead, label,
+                             source, entry.slot.value, describe(entry.item));
+            }
+        };
+
+        if (matched) {
+            parts({context, owner, assembly->identity.item}, "mounted");
+        }
+
+        if (world && owner == targetID.owner &&
+            (!matched || !ExactItemIDEqual(assembly->identity.item, targetID.item))) {
+            parts(targetID, "retainedTarget");
+        }
+
+        const auto stamps = [&](RED4ext::CName definition) {
+            return assembly ? std::ranges::count_if(assembly->components,
+                                                    [&](const auto& entry) {
+                                                        return entry.descriptor.mesh &&
+                                                               entry.descriptor.appearanceName ==
+                                                                   definition;
+                                                    })
+                            : 0;
+        };
+        auto summary =
+            fmt::format("{} weapon={} item={} slot={} targetMeshes={} donorMeshes={}", label,
+                        weapon ? weapon->entity.hash : 0,
+                        weapon && weapon->objectItem ? identify(*weapon->objectItem) : "none",
+                        weapon ? identify(weapon->appearance) : "missing",
+                        stamps(follow->targetFinish), stamps(follow->donorFinish));
+        logger->info("[Temporary] [W2h] read={} foreground={} owner={} rightRows={} matched={} "
+                     "baselineEntity={} {}",
+                     wardrobeRead, foreground, owner.hash, rightCount, matched,
+                     matched && original.assembly.identity == assembly->identity, summary);
+        return summary;
+    }
+
     std::string donor = "unset";
 
     if (remember) {
@@ -1065,11 +1155,21 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
-    if (input.action == RED4ext::CName("w2d") || input.action == RED4ext::CName("w2d_donor") ||
+    const bool follow = input.action == RED4ext::CName("w2h");
+
+    if (follow || input.action == RED4ext::CName("w2d") ||
+        input.action == RED4ext::CName("w2d_donor") ||
         input.action == RED4ext::CName("w2d_target")) {
         const auto summary = ProbeWorldCosmetic(input, lifecycle, reply->Token());
-        logger->info("[Temporary] [W2d] {}", summary);
-        reply->Publish("[W2d] " + summary);
+        const auto label = follow ? "[W2h] " : "[W2d] ";
+        logger->info("[Temporary] {}{}", label, summary);
+        reply->Publish(label + summary);
+        return;
+    }
+
+    if (cosmeticTrial && cosmeticTrial->stage == CosmeticTrial::Stage::Following &&
+        !cosmeticTrial->session.stop_requested()) {
+        reply->Publish("[W2h] Use w2h read or stop first. No write.");
         return;
     }
 
@@ -1190,8 +1290,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                 return;
             }
 
-            EngineNotificationBridge::WatchTemplate(path, *session, logger, &authoredPipeline,
-                                                    current->observed.records, wardrobe);
+            EngineNotificationBridge::WatchTemplate(
+                path, *session, logger, &authoredPipeline, current->observed.records,
+                wardrobe ? EngineNotificationBridge::TraceMode::Wardrobe
+                         : EngineNotificationBridge::TraceMode::Forecast);
 
             if (outfitTrace) {
                 wardrobeSample.reset();

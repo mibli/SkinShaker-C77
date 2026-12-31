@@ -42,17 +42,20 @@ struct AppearanceSelectionCommand {
  * only weak references to weapons and choice owners. */
 class EngineNotificationBridge {
   public:
+    /** [Temporary] Lifecycle marks callbacks and samples slot transitions on verified updates. */
+    enum class TraceMode { Forecast, Wardrobe, Lifecycle };
+
     /** [Temporary, VerifiedEngineContext] Trace future Codeware extracts for one template
      * to the async sink until session cancellation or replacement. Zero disarms the watch.
      * Supplying a catalogue pipeline enables assembly tracing and seeds only record IDs.
-     * W1 (wardrobe=true) skips catalogue predictions and traces scripted callers.
+     * W1 (Wardrobe) skips catalogue predictions and traces scripted callers.
      * ATS5 snapshots component owner tokens and visual tags inside the originating callback.
      * ATS7 queues item choices until the next verified update on the arming thread. */
     static void WatchTemplate(std::uint64_t path, std::stop_token session,
                               const std::shared_ptr<spdlog::logger>& sink,
                               const IronFixer::AppearanceResolutionPipeline* pipeline = nullptr,
                               std::span<const IronFixer::LogicalRecordEvidence> records = {},
-                              bool wardrobe = false);
+                              TraceMode mode = TraceMode::Forecast);
 
     /** [Temporary, VerifiedEngineContext] Log saved Wardrobe donor lookups for sample.
      * Return the number of valid entries, or a negative status if unavailable. */
@@ -61,7 +64,7 @@ class EngineNotificationBridge {
     /** [Temporary, VerifiedEngineContext] Drain pending scripted choices before comparing
      * Initialize references with entity lookup. Promote only here, outside the queue lock.
      * Submit missing authored records to host after sampling. Cached metadata expires with the
-     * watch. */
+     * watch. Lifecycle mode reads both right slots in short bursts after choice or slot marks. */
     static void SampleAssemblies(ExecutionHost& host);
 
     /** [PluginLoad] Register value ingress. Native RTTI callbacks require process lifetime. */

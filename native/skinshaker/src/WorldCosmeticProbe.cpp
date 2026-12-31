@@ -1,3 +1,4 @@
+#include "EngineNotificationBridge.hpp"
 #include "ResolutionCoordinator.hpp"
 
 #include <spdlog/spdlog.h>
@@ -90,6 +91,39 @@ std::string ResolutionCoordinator::ProbeWorldCosmetic(MeshProbeInput input,
     const auto step = input.component;
     logger->info("[Temporary] [W2d] action={} argument={}", NameText(input.action), NameText(step));
 
+    const bool follow = input.action == CName("w2h");
+
+    if (cosmeticTrial && cosmeticTrial->stage == Stage::Following &&
+        !cosmeticTrial->session.stop_requested()) {
+        if (follow && step == CName("stop")) {
+            EngineNotificationBridge::WatchTemplate(0, {}, logger);
+            cosmeticTrial->stage = Stage::Closed;
+            return "Control stopped. No write.";
+        }
+
+        if (!follow || step != CName("read")) {
+            return "Already following. Use w2h read or stop. No write.";
+        }
+
+        if (!session || *session != cosmeticTrial->session || !lifecycle.SessionReady() ||
+            command.stop_requested()) {
+            return "Session unavailable. No write.";
+        }
+
+        // Reacquire both owners independently. Never extend the expired write token.
+        ++wardrobeRead;
+        const bool preview = lifecycle.PreviewOpen();
+        const auto world =
+            InspectWardrobe(ItemOwnerContext::World, *session, false, !preview, &*cosmeticTrial);
+        const auto puppet = InspectWardrobe(ItemOwnerContext::InventoryPreview, *session, false,
+                                            preview, &*cosmeticTrial);
+        return fmt::format("#{} {} | {}. No write.", wardrobeRead, world, puppet);
+    }
+
+    if (follow && (step == CName("read") || step == CName("stop"))) {
+        return "No active W2h observation. No write.";
+    }
+
     if (!session || session->stop_requested() || !worldMutationAllowed || lifecycle.PreviewOpen() ||
         !target || target->token.stop_requested() || command.stop_requested() || duplicateMesh ||
         automaticMeshTrial || meshTrial.Outstanding() || intent || !intentBatches.empty() ||
@@ -131,7 +165,7 @@ std::string ResolutionCoordinator::ProbeWorldCosmetic(MeshProbeInput input,
     const bool empty = !current.cosmetic.tdbid.IsValid();
     const bool self = ExactItemIDEqual(current.cosmetic, item);
 
-    if (donor || baseline) {
+    if (donor || baseline || follow) {
         if ((!empty && !self) || !current.HasFinish(step)) {
             return "Existing override or expected finish absent. No write.";
         }
@@ -153,8 +187,20 @@ std::string ResolutionCoordinator::ProbeWorldCosmetic(MeshProbeInput input,
             return "Need a different owned finish on the same template and provider. No write.";
         }
 
+        trial.targetFinish = step;
         trial.target = target->token;
         trial.baseline = std::move(current);
+        // [Temporary] W2h arms directly from the untouched target. No self or donor request.
+        if (follow) {
+            EngineNotificationBridge::WatchTemplate(trial.baseline->assembly.entityTemplate.hash,
+                                                    *session, logger, &authoredPipeline, {},
+                                                    EngineNotificationBridge::TraceMode::Lifecycle);
+            trial.stage = Stage::Following;
+            wardrobeSample.reset();
+            wardrobeRead = 0;
+            return "Control armed. Use w2h read. No write.";
+        }
+
         trial.stage = Stage::Target;
         return "Baseline captured. Ready for self. No write.";
     }
@@ -229,6 +275,7 @@ std::string ResolutionCoordinator::ProbeWorldCosmetic(MeshProbeInput input,
     const auto& source = apply ? trial.donor : original;
     logger->info("[Temporary] [W2d] request owner={} target={} appearanceItem={}", id.owner.hash,
                  ItemText(item), ItemText(source.composition.identity.item));
+
     // Consume the step before the engine call. Never retry a possibly dispatched request.
     trial.stage = Stage::Closed;
     const auto status = RequestWorldCosmetic(expected, source, trial.target, command);

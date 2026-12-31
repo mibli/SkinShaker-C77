@@ -21,6 +21,8 @@ public static native func SkinShakerAssemblyTags(entity: ref<Entity>) -> String
 public static native func SkinShakerWardrobeWatch() -> Uint64
 // [Temporary] ATS4 passes only a weak weapon reference at Initialize.
 public static native func SkinShakerAssemblyWatch() -> Uint64
+// [Temporary, ThreadSafe] W2h accepts copied transaction arguments only during the control.
+public static native func SkinShakerTransactionObservation(generation: Uint64, slot: TweakDBID, item: ItemID, donor: ItemID, garment: CName, detail: String) -> Bool
 public static native func SkinShakerObjectToken(instance: ref<IScriptable>) -> Uint64
 public static native func SkinShakerAssemblyMark(generation: Uint64, entity: EntityID, object: Uint64, phase: CName, initialized: wref<IScriptable>) -> Uint64
 public static native func SkinShakerAssemblyEvidence(generation: Uint64, entity: EntityID, record: TweakDBID, item: ItemID, dataID: ItemID, report: String) -> Void

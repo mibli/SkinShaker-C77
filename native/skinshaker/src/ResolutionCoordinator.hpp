@@ -327,9 +327,12 @@ class ResolutionCoordinator {
     std::optional<WardrobeSample> wardrobeSample;
     std::uint64_t wardrobeRead = 0;
 
+    struct CosmeticTrial;
+
     // [Temporary] [MainThread] Log one owner's slot values and transaction lookups.
     std::string InspectWardrobe(IronFixer::ItemOwnerContext context, const std::stop_token& session,
-                                bool remember, bool foreground);
+                                bool remember, bool foreground,
+                                const CosmeticTrial* follow = nullptr);
 
     // [Temporary] W2d. Only manual world requests advance this session-local trial.
     struct CosmeticTrial {
@@ -341,12 +344,14 @@ class ResolutionCoordinator {
             DonorSent,
             DonorChecked,
             RestoreSent,
+            Following,
             Closed
         };
         Stage stage = Stage::Donor;
         std::stop_token session;
         std::stop_token target;
         RED4ext::CName donorFinish;
+        RED4ext::CName targetFinish;
         IronFixer::WorldCosmetic donor;
         std::optional<IronFixer::WorldCosmetic> baseline;
         std::optional<IronFixer::WorldCosmetic> checked;
@@ -354,7 +359,7 @@ class ResolutionCoordinator {
 
     std::optional<CosmeticTrial> cosmeticTrial;
 
-    // [Temporary] [VerifiedEngineContext] Run one W2d step or report a rejection.
+    // [Temporary] [VerifiedEngineContext] Run a W2d step or observe the read-only W2h control.
     std::string ProbeWorldCosmetic(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
                                    const std::stop_token& command);
 
