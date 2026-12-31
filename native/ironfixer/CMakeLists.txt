@@ -58,6 +58,8 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         include/ironfixer/LiveAssemblyDiscovery.hpp
         src/NativeLiveAssemblyAccess.hpp
         src/LiveAssemblyDiscovery.cpp
+        include/ironfixer/WorldCosmetic.hpp
+        src/WorldCosmetic.cpp
         include/ironfixer/LiveAppearanceResolution.hpp
         src/LiveAppearanceResolution.cpp
         include/ironfixer/AppearanceReconciliation.hpp

@@ -297,13 +297,47 @@ public final const func GetSlotOverridenVisualItem(area: gamedataEquipmentArea) 
   return visual;
 }
 
+// [Temporary] W2c. A queued choice is a later observation, never a call-time lookup.
+public static func SkinShakerDonorAtChange(generation: Uint64, entry: Uint64, stage: CName, owner: wref<GameObject>, donor: ItemID) -> Void {
+  if entry == 0ul {
+    return;
+  }
+
+  let entity: EntityID;
+  let returned: ItemID;
+  let report = "phase=W2cChange entry=" + ToString(entry) + " stage=" + NameToString(stage);
+
+  if SkinShakerRequestContext(generation) && IsDefined(owner) && ItemID.IsValid(donor) {
+    let transaction = GameInstance.GetTransactionSystem(GetGameInstance());
+
+    if IsDefined(transaction) {
+      entity = owner.GetEntityID();
+      let data: ref<gameItemData> = transaction.GetItemData(owner, donor);
+
+      if IsDefined(data) {
+        returned = data.GetID();
+      }
+
+      report += " immediate=true hasData=" + ToString(IsDefined(data));
+    } else {
+      report += " immediate=false reason=noTransaction";
+    }
+  } else {
+    report += " immediate=false reason=contextOrIdentity";
+  }
+
+  SkinShakerAssemblyEvidence(generation, entity, ItemID.GetTDBID(donor), donor, returned, report);
+}
+
 @wrapMethod(EquipmentSystemPlayerData)
 private final func ChangeAppearanceToItem(item: ItemID) -> Void {
   let generation = SkinShakerWardrobeWatch();
   let entry = SkinShakerWardrobeTrace(generation, n"ChangeEnter", this.m_owner, item, "", true);
+  SkinShakerDonorAtChange(generation, entry, n"before", this.m_owner, item);
   wrappedMethod(item);
 
   if entry != 0ul {
+    SkinShakerDonorAtChange(generation, entry, n"after", this.m_owner, item);
     SkinShakerWardrobeTrace(generation, n"ChangeExit", this.m_owner, item, "entry=" + ToString(entry), false);
   }
 }
@@ -1076,4 +1110,110 @@ private final func InstallItemPart(obj: ref<GameObject>, itemID: ItemID, partIte
     listeners.NotifyInstalledPart(itemID, partItemID);
   }
   return result;
+}
+
+// [Temporary] W2c. Called only by the verified update. The two logged identities are
+// the saved visual and the actual GetItemData result, including their original flags.
+public static func SkinShakerWardrobeSets(sample: Uint64) -> Int32 {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation == 0ul || !SkinShakerRequestContext(generation) {
+    return -1;
+  }
+
+  let game = GetGameInstance();
+  let player = GetPlayer(game);
+  let wardrobe = GameInstance.GetWardrobeSystem(game);
+  let transaction = GameInstance.GetTransactionSystem(game);
+
+  if !IsDefined(player) || !IsDefined(wardrobe) || !IsDefined(transaction) {
+    return -2;
+  }
+
+  let count = 0;
+  let sets = wardrobe.GetClothingSets();
+
+  for outfit in sets {
+    if IsDefined(outfit) {
+      for entry in outfit.clothingList {
+        let donor = entry.visualItem;
+
+        if ItemID.IsValid(donor) {
+          let data: ref<gameItemData> = transaction.GetItemData(player, donor);
+          let returned = ItemID.None();
+
+          if IsDefined(data) {
+            returned = data.GetID();
+          }
+
+          SkinShakerAssemblyEvidence(generation, player.GetEntityID(), ItemID.GetTDBID(donor), donor, returned,
+            "phase=W2cSet read=" + ToString(sample) + " set=" + ToString(outfit.setID)
+            + " area=" + ToString(entry.areaType) + " hasData=" + ToString(IsDefined(data)));
+          count += 1;
+        }
+      }
+    }
+  }
+
+  return count;
+}
+
+// [Temporary] W2c. Observe the actual slot-zero return inside ChangeEnter/ChangeExit.
+// Other callers also reach this getter. Only interpret nested marks on the same thread.
+@wrapMethod(EquipmentSystemPlayerData)
+public final const func GetItemInEquipSlot(areaType: gamedataEquipmentArea, slotIndex: Int32) -> ItemID {
+  let target = wrappedMethod(areaType, slotIndex);
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul && slotIndex == 0 {
+    SkinShakerWardrobeTrace(generation, n"W2cEquipSlot", this.m_owner, target, "area=" + ToString(areaType), false);
+  }
+
+  return target;
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func ClearPreviewItem(area: gamedataEquipmentArea) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+  let empty: ItemID;
+
+  if generation != 0ul {
+    SkinShakerWardrobeTrace(generation, n"W2cClearPreview", this.m_owner, empty, "area=" + ToString(area), false);
+  }
+
+  wrappedMethod(area);
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+public final func OnResetItemAppearance(resetItemID: ItemID) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+  let entry = SkinShakerWardrobeTrace(generation, n"W2cResetEvent", this.m_owner, resetItemID, "", false);
+  wrappedMethod(resetItemID);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"W2cResetEventExit", this.m_owner, resetItemID, "entry=" + ToString(entry), true);
+  }
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func ResetItemAppearance(area: gamedataEquipmentArea, opt force: Bool) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+  let empty: ItemID;
+  let entry: Uint64;
+
+  if generation != 0ul {
+    entry = SkinShakerWardrobeTrace(generation, n"W2cResetEnter", this.m_owner, empty, "area=" + ToString(area) + " force=" + ToString(force), false);
+  }
+
+  wrappedMethod(area, force);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"W2cResetExit", this.m_owner, empty, "entry=" + ToString(entry), false);
+  }
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+public final func OnEquipProcessVisualTags(itemID: ItemID) -> Void {
+  SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"W2cEquipTags", this.m_owner, itemID, "", false);
+  wrappedMethod(itemID);
 }

@@ -1304,6 +1304,32 @@ void EngineNotificationBridge::WatchTemplate(
                             : nullptr);
 }
 
+std::int32_t EngineNotificationBridge::ReadWardrobeSets(std::uint64_t sample)
+{
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !watch->wardrobe || !watch->trace || watch->session.stop_requested() ||
+        watch->trace->updateThread != GetCurrentThreadId()) {
+        return -1;
+    }
+
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    auto* method = rtti ? rtti->GetFunction("SkinShakerWardrobeSets;Uint64") : nullptr;
+
+    if (!method && rtti) {
+        method = rtti->GetFunction("SkinShakerWardrobeSets");
+    }
+
+    if (!method || method->params.Size() != 1 || !method->params[0] ||
+        method->params[0]->type != rtti->GetType("Uint64") || !method->returnType ||
+        method->returnType->type != rtti->GetType("Int32")) {
+        return -3;
+    }
+
+    std::int32_t result = -4;
+    return RED4ext::ExecuteGlobalFunction(method->fullName, &result, sample) ? result : -4;
+}
+
 void EngineNotificationBridge::SampleAssemblies(ExecutionHost& host)
 {
     const auto watch = Queue().watch.load();

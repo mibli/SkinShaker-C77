@@ -1543,6 +1543,7 @@ void ResolutionCoordinator::SubmitCatalogue(CatalogueRequest& request, Execution
 
 void ResolutionCoordinator::Close(bool nativeAccess) noexcept
 {
+    cosmeticTrial.reset();
     worldMutationAllowed = false;
     if (automaticMeshTrial) {
         automaticMeshTrial->reply->Cancel();

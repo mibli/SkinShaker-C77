@@ -11,6 +11,7 @@
 #include <ironfixer/EquippedWeaponDiscovery.hpp>
 #include <ironfixer/LiveAppearanceResolution.hpp>
 #include <ironfixer/MeshResourceTrial.hpp>
+#include <ironfixer/WorldCosmetic.hpp>
 
 #include <array>
 #include <atomic>
@@ -316,6 +317,47 @@ class ResolutionCoordinator {
     IronFixer::AppearanceReconciliationPipeline reconciliationPipeline;
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
+
+    // [Temporary] W2b. Session-scoped values only, never share IDs between owners.
+    struct WardrobeSample {
+        std::stop_token session;
+        IronFixer::OwnedItemIdentity identity;
+    };
+
+    std::optional<WardrobeSample> wardrobeSample;
+    std::uint64_t wardrobeRead = 0;
+
+    // [Temporary] [MainThread] Log one owner's slot values and transaction lookups.
+    std::string InspectWardrobe(IronFixer::ItemOwnerContext context, const std::stop_token& session,
+                                bool remember, bool foreground);
+
+    // [Temporary] W2d. Only manual world requests advance this session-local trial.
+    struct CosmeticTrial {
+        enum class Stage {
+            Donor,
+            Target,
+            SelfSent,
+            SelfChecked,
+            DonorSent,
+            DonorChecked,
+            RestoreSent,
+            Closed
+        };
+        Stage stage = Stage::Donor;
+        std::stop_token session;
+        std::stop_token target;
+        RED4ext::CName donorFinish;
+        IronFixer::WorldCosmetic donor;
+        std::optional<IronFixer::WorldCosmetic> baseline;
+        std::optional<IronFixer::WorldCosmetic> checked;
+    };
+
+    std::optional<CosmeticTrial> cosmeticTrial;
+
+    // [Temporary] [VerifiedEngineContext] Run one W2d step or report a rejection.
+    std::string ProbeWorldCosmetic(MeshProbeInput input, const LifecycleCoordinator& lifecycle,
+                                   const std::stop_token& command);
+
     IronFixer::MeshResourceTrial meshTrial;
     std::optional<IronFixer::OperationHandle> meshOperation;
 

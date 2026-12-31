@@ -325,7 +325,8 @@ InstalledCompositionRead ReadInstalledComposition(const OwnedItemIdentity& ident
 namespace {
 
 OwnedItemLookupRead ReadOwnedItemIdentity(const OwnedItemIdentity& query,
-                                          const LifecycleToken& token)
+                                          const LifecycleToken& token,
+                                          std::optional<RED4ext::CName>* appearance = nullptr)
 {
     if (!query.owner || !query.item.tdbid.IsValid()) {
         return Fail(InstalledCompositionError::InvalidItemIdentity);
@@ -363,6 +364,34 @@ OwnedItemLookupRead ReadOwnedItemIdentity(const OwnedItemIdentity& query,
 
     if (token.stop_requested()) {
         return Fail(InstalledCompositionError::Cancelled);
+    }
+
+    // [Temporary] W2b. Use the reflected getter only for an exact, owner-local item.
+    if (appearance && ExactItemIDEqual(query.item, std::get<RED4ext::ItemID>(identity))) {
+        auto* type = owner.transactions->GetType();
+        auto* method = type ? type->GetFunction("GetItemAppearance") : nullptr;
+        auto* objectType = rtti->GetType("handle:gameObject");
+        auto* itemType = rtti->GetType("gameItemID");
+        auto* nameType = rtti->GetType("CName");
+
+        if (method && !method->flags.isStatic && method->params.Size() == 2 && method->params[0] &&
+            method->params[1] && method->returnType && objectType &&
+            objectType->GetSize() == sizeof(ScriptHandle) && itemType &&
+            itemType->GetSize() == sizeof(query.item) && nameType &&
+            nameType->GetSize() == sizeof(RED4ext::CName) &&
+            method->params[0]->type == objectType && method->params[1]->type == itemType &&
+            !method->params[0]->flags.isOut && !method->params[1]->flags.isOut &&
+            method->returnType->type == nameType) {
+            RED4ext::StackArgs_t args;
+            auto item = query.item;
+            RED4ext::CName value{};
+            args.emplace_back(objectType, &owner.owner);
+            args.emplace_back(itemType, &item);
+
+            if (RED4ext::ExecuteFunction(owner.transactions.GetPtr(), method, &value, args)) {
+                *appearance = value;
+            }
+        }
     }
 
     const auto* entity = CheckedEntity(owner.owner, rtti->GetClass(RED4ext::ent::Entity::NAME));
@@ -577,6 +606,14 @@ EquippedWeaponRead ReadEquipmentSlot(RED4ext::CRTTISystem& rtti, NativeOwnerAcce
 }
 
 } // namespace
+
+OwnedItemLookupRead ReadTransactionAppearance(const OwnedItemIdentity& query,
+                                              const LifecycleToken& token,
+                                              std::optional<RED4ext::CName>& appearance)
+{
+    appearance.reset();
+    return ReadOwnedItemIdentity(query, token, &appearance);
+}
 
 InstalledCompositionRequest MakeInstalledCompositionRequest(PostNativeTask native,
                                                             OwnedItemIdentity identity)

@@ -54,6 +54,10 @@ class EngineNotificationBridge {
                               std::span<const IronFixer::LogicalRecordEvidence> records = {},
                               bool wardrobe = false);
 
+    /** [Temporary, VerifiedEngineContext] Log saved Wardrobe donor lookups for sample.
+     * Return the number of valid entries, or a negative status if unavailable. */
+    [[nodiscard]] static std::int32_t ReadWardrobeSets(std::uint64_t sample);
+
     /** [Temporary, VerifiedEngineContext] Drain pending scripted choices before comparing
      * Initialize references with entity lookup. Promote only here, outside the queue lock.
      * Submit missing authored records to host after sampling. Cached metadata expires with the

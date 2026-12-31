@@ -4,7 +4,10 @@
 #include "NativeLiveAssemblyAccess.hpp"
 
 #include <RED4ext/Scripting/Natives/Generated/ent/Entity.hpp>
+#include <RED4ext/Scripting/Natives/Generated/ent/SlotComponent.hpp>
+#include <RED4ext/Scripting/Natives/Generated/game/PersistentState.hpp>
 #include <RED4ext/Scripting/Natives/Generated/game/weapon/Object.hpp>
+#include <RED4ext/Scripting/Natives/gameITransactionSystem.hpp>
 
 namespace IronFixer {
 namespace {
@@ -253,6 +256,71 @@ Detail::NativeLiveAssemblyRead Detail::ReadNativeLiveAssembly(ItemOwnerContext c
 
     auto& access = std::get<Detail::NativeOwnerAccess>(owner);
     return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token);
+}
+
+std::variant<AttachedSlots, LiveAssemblyFailure> ReadAttachedSlots(ItemOwnerContext context,
+                                                                   const LifecycleToken& token)
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+
+    if (!rtti) {
+        return Fail(LiveAssemblyError::EngineUnavailable);
+    }
+
+    auto owner = Detail::ReadAttachedOwner(*rtti, context, token);
+
+    if (const auto* failure = std::get_if<Detail::OwnerAccessFailure>(&owner)) {
+        return OwnerFailure(*failure);
+    }
+
+    auto& access = std::get<Detail::NativeOwnerAccess>(owner);
+    using Transactions = RED4ext::game::ITransactionSystem;
+    const auto* type = rtti->GetClass(Transactions::NAME);
+    const auto* actual = access.transactions->GetType();
+
+    if (!type || !actual || !actual->IsA(type)) {
+        return Fail(LiveAssemblyError::SignatureMismatch, "GetAttachedItems");
+    }
+
+    RED4ext::DynArray<RED4ext::game::AttachmentSlotData> slots;
+    auto* transactions = static_cast<Transactions*>(access.transactions.GetPtr());
+
+    if (!transactions->GetAttachedItems(access.owner.GetPtr(), slots)) {
+        return Fail(LiveAssemblyError::InvocationFailed, "GetAttachedItems");
+    }
+
+    if (token.stop_requested()) {
+        return Fail(LiveAssemblyError::Cancelled);
+    }
+
+    if (slots.Size() > 256) {
+        return Fail(LiveAssemblyError::LimitExceeded);
+    }
+
+    AttachedSlots result{access.ownerID, {}};
+
+    for (const auto& slot : slots) {
+        std::optional<RED4ext::ItemID> objectItem;
+        RED4ext::ent::EntityID entity{};
+
+        if (slot.itemObject) {
+            entity = slot.itemObject->entityID;
+            auto read = ReadItemID(*rtti, *slot.itemObject);
+
+            if (const auto* item = std::get_if<RED4ext::ItemID>(&read)) {
+                objectItem = *item;
+            }
+        }
+
+        if (token.stop_requested()) {
+            return Fail(LiveAssemblyError::Cancelled);
+        }
+
+        result.rows.push_back({slot.slotID, entity, objectItem, slot.spawningItemID,
+                               slot.activeItemID, slot.prevItemID, slot.appearanceItemID});
+    }
+
+    return result;
 }
 
 LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context, const LifecycleToken& token)

@@ -76,6 +76,13 @@ using InstalledCompositionRequest =
 MakeInstalledCompositionRequest(PostNativeTask native, OwnedItemIdentity identity);
 
 using OwnedItemLookupRead = std::variant<OwnedItemIdentity, InstalledCompositionFailure>;
+/** [Temporary] [VerifiedEngineContext] Look up query on its own owner. Return the actual
+ * identity or failure. Populate appearance only for an exact match and successful getter.
+ * An engaged None is a valid observation. No mutations or resource requests. */
+[[nodiscard]] OwnedItemLookupRead
+ReadTransactionAppearance(const OwnedItemIdentity& query, const LifecycleToken& token,
+                          std::optional<RED4ext::CName>& appearance);
+
 using OwnedItemLookupResult = NativeResult<OwnedItemLookupRead>;
 using OwnedItemLookupRequest =
     std::function<bool(const LifecycleToken&, std::function<void(OwnedItemLookupResult)>)>;

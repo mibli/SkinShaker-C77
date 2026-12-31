@@ -72,6 +72,28 @@ using LiveAssemblyResult = NativeResult<LiveAssemblyRead>;
 using LiveAssemblyRequest =
     std::function<bool(const LifecycleToken&, std::function<void(LiveAssemblyResult)>)>;
 
+/** [Temporary] W2b value snapshot of one attached slot, including any cosmetic identity. */
+struct AttachedSlot {
+    RED4ext::TweakDBID slot;
+    RED4ext::ent::EntityID entity;
+    std::optional<RED4ext::ItemID> objectItem;
+    RED4ext::ItemID spawning;
+    RED4ext::ItemID active;
+    RED4ext::ItemID previous;
+    RED4ext::ItemID appearance;
+};
+
+/** [Temporary] Owner and copied slot values for one observation. */
+struct AttachedSlots {
+    RED4ext::ent::EntityID owner;
+    std::vector<AttachedSlot> rows;
+};
+
+/** [Temporary] [VerifiedEngineContext] Copy the attached owner's slots for context, or
+ * report failure or cancellation. No equipment changes. */
+[[nodiscard]] std::variant<AttachedSlots, LiveAssemblyFailure>
+ReadAttachedSlots(ItemOwnerContext context, const LifecycleToken& token);
+
 /** [VerifiedEngineContext] Read the current attached right-hand assembly for context.
  * Return checked value descriptors or an explicit failure. No loading, caching or writes. */
 [[nodiscard]] LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context,

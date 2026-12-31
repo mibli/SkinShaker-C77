@@ -901,12 +901,178 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
         next));
 }
 
+// [Temporary] W2b. Both owners are read independently, including retained hidden puppets.
+std::string ResolutionCoordinator::InspectWardrobe(IronFixer::ItemOwnerContext context,
+                                                   const std::stop_token& session, bool remember,
+                                                   bool foreground)
+{
+    using namespace IronFixer;
+    const auto label = context == ItemOwnerContext::World ? "world" : "preview";
+    const auto slots = ReadAttachedSlots(context, session);
+
+    if (const auto* failure = std::get_if<LiveAssemblyFailure>(&slots)) {
+        logger->info("[Temporary] [W2b] read={} {} foreground={} slotsError={} method={}",
+                     wardrobeRead, label, foreground, static_cast<unsigned>(failure->error),
+                     DescribeName(failure->method));
+        return fmt::format("{} unavailable", label);
+    }
+
+    const auto& [owner, rows] = std::get<AttachedSlots>(slots);
+    const auto describe = [](const RED4ext::ItemID& item) {
+        return fmt::format("{}/{}/{}/{}/{}", item.tdbid.value, item.rngSeed, item.uniqueCounter,
+                           item.structure, item.flags);
+    };
+    std::vector<std::pair<RED4ext::ItemID, std::string>> lookups;
+    const auto lookup = [&](const RED4ext::ItemID& item) -> std::string {
+        if (!item.tdbid.IsValid()) {
+            return "empty";
+        }
+
+        for (const auto& [prior, status] : lookups) {
+            if (ExactItemIDEqual(item, prior)) {
+                return status;
+            }
+        }
+
+        std::optional<RED4ext::CName> appearance;
+        auto data = ReadTransactionAppearance({context, owner, item}, session, appearance);
+        std::string status;
+
+        if (const auto* result = std::get_if<OwnedItemIdentity>(&data)) {
+            status = ExactItemIDEqual(item, result->item) ? "exact"
+                                                          : "different:" + describe(result->item);
+        } else {
+            const auto& error = std::get<InstalledCompositionFailure>(data);
+            status = error.error == InstalledCompositionError::ItemUnavailable
+                         ? "unavailable"
+                         : fmt::format("error({})", static_cast<unsigned>(error.error));
+        }
+
+        logger->info(
+            "[Temporary] [W2b] read={} {} owner={} query={} lookup={} transactionAppearance={}",
+            wardrobeRead, label, owner.hash, describe(item), status, DescribeName(appearance));
+        lookups.emplace_back(item, status);
+        return status;
+    };
+
+    const RED4ext::TweakDBID right("AttachmentSlots.WeaponRight");
+    const AttachedSlot* weapon = nullptr;
+    unsigned rightCount = 0;
+
+    for (const auto& row : rows) {
+        if (row.slot == right) {
+            weapon = &row;
+            ++rightCount;
+        }
+
+        logger->info(
+            "[Temporary] [W2b] read={} {} foreground={} owner={} slot={} right={} entity={} "
+            "object={} spawning={} active={} previous={} appearance={}",
+            wardrobeRead, label, foreground, owner.hash, row.slot.value, row.slot == right,
+            row.entity.hash, row.objectItem ? describe(*row.objectItem) : "n/a",
+            describe(row.spawning), describe(row.active), describe(row.previous),
+            describe(row.appearance));
+
+        if (row.objectItem) {
+            lookup(*row.objectItem);
+        }
+
+        lookup(row.spawning);
+        lookup(row.active);
+        lookup(row.previous);
+        lookup(row.appearance);
+    }
+
+    const auto live = ReadLiveAssembly(context, session);
+    const auto* assembly = std::get_if<LiveAssemblySnapshot>(&live);
+    const bool matched = rightCount == 1 && weapon && weapon->objectItem && assembly &&
+                         assembly->identity.owner == owner &&
+                         assembly->identity.weapon == weapon->entity &&
+                         ExactItemIDEqual(assembly->identity.item, *weapon->objectItem);
+
+    if (assembly) {
+        logger->info("[Temporary] [W2b] read={} {} weapon={} mounted={} template={} "
+                     "entityAppearance={} components={}",
+                     wardrobeRead, label, assembly->identity.weapon.hash,
+                     describe(assembly->identity.item), assembly->entityTemplate.hash,
+                     DescribeName(assembly->entityAppearance), assembly->components.size());
+
+        // A scope can change mesh while retaining the same source definition.
+        for (const auto& component : assembly->components) {
+            const auto& descriptor = component.descriptor;
+
+            if (!descriptor.mesh && descriptor.appearancePath.IsEmpty()) {
+                continue;
+            }
+
+            logger->info("[Temporary] [W2b] read={} {} weapon={} component={} enabled={} "
+                         "provider={} definition={} mesh={} finish={} mask={}",
+                         wardrobeRead, label, assembly->identity.weapon.hash,
+                         DescribeName(descriptor.name), descriptor.enabled,
+                         descriptor.appearancePath.hash, DescribeName(descriptor.appearanceName),
+                         descriptor.mesh ? descriptor.mesh->mesh.hash : 0,
+                         descriptor.mesh ? DescribeName(descriptor.mesh->appearance) : "n/a",
+                         descriptor.mesh ? descriptor.mesh->chunkMask : 0);
+        }
+    } else {
+        logger->info("[Temporary] [W2b] read={} {} assemblyError={}", wardrobeRead, label,
+                     static_cast<unsigned>(std::get<LiveAssemblyFailure>(live).error));
+    }
+
+    std::string donor = "unset";
+
+    if (remember) {
+        donor = "rejected";
+
+        if (matched && lookup(*weapon->objectItem) == "exact" && !session.stop_requested()) {
+            wardrobeSample = WardrobeSample{session, {context, owner, *weapon->objectItem}};
+            donor = "saved";
+        }
+    } else if (wardrobeSample && wardrobeSample->identity.context == context) {
+        const auto& sample = *wardrobeSample;
+        donor =
+            sample.session == session && !session.stop_requested() && sample.identity.owner == owner
+                ? lookup(sample.identity.item)
+                : "out-of-scope";
+        logger->info("[Temporary] [W2b] read={} {} saved={} donor={}", wardrobeRead, label,
+                     describe(sample.identity.item), donor);
+    }
+
+    const auto relation = [&](const RED4ext::ItemID& item) {
+        if (!item.tdbid.IsValid()) {
+            return "empty";
+        }
+
+        if (!weapon->objectItem) {
+            return "present";
+        }
+
+        return ExactItemIDEqual(item, *weapon->objectItem) ? "self" : "other";
+    };
+
+    auto summary = fmt::format("{} weapon={} matched={} active={} appearance={} donor={}", label,
+                               weapon ? weapon->entity.hash : 0, matched,
+                               weapon ? relation(weapon->active) : "missing",
+                               weapon ? relation(weapon->appearance) : "missing", donor);
+    logger->info("[Temporary] [W2b] read={} foreground={} owner={} rightRows={} {}", wardrobeRead,
+                 foreground, owner.hash, rightCount, summary);
+    return summary;
+}
+
 void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                               const LifecycleCoordinator& lifecycle,
                                               ExecutionHost& host,
                                               const std::shared_ptr<AppearanceQueryReply>& reply)
 {
     using namespace IronFixer;
+    if (input.action == RED4ext::CName("w2d") || input.action == RED4ext::CName("w2d_donor") ||
+        input.action == RED4ext::CName("w2d_target")) {
+        const auto summary = ProbeWorldCosmetic(input, lifecycle, reply->Token());
+        logger->info("[Temporary] [W2d] {}", summary);
+        reply->Publish("[W2d] " + summary);
+        return;
+    }
+
     if (ProbeDuplicateMesh(input, lifecycle, reply)) {
         return;
     }
@@ -923,16 +1089,25 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
     }
 
     if (input.action == RED4ext::CName("stop_template_watch")) {
+        wardrobeSample.reset();
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         reply->Publish("[VCD] Template watch stopped. No write.");
         return;
     }
 
-    const bool wardrobe = input.action == RED4ext::CName("w1");
+    const bool saveDonor = input.action == RED4ext::CName("w2_donor");
+    const bool wardrobeSlots = saveDonor || input.action == RED4ext::CName("w2");
+
+    if (saveDonor) {
+        wardrobeSample.reset();
+    }
+
+    const bool outfitTrace = input.action == RED4ext::CName("w2c");
+    const bool wardrobe = outfitTrace || input.action == RED4ext::CName("w1");
     const bool assemblyWatch = wardrobe || input.action == RED4ext::CName("ats");
     const bool attachments = input.action == RED4ext::CName("aco");
     const bool dependencies = input.action == RED4ext::CName("inspect_dependencies");
-    if (assemblyWatch || attachments || dependencies ||
+    if (wardrobeSlots || assemblyWatch || attachments || dependencies ||
         input.action == RED4ext::CName("inspect_proxy")) {
         const auto session = lifecycle.SessionToken();
 
@@ -945,6 +1120,25 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                 : dependencies
                     ? "[VCD] Requires ready session without trial or intent. No write."
                     : "[API] Requires a ready session and no active trial or intent. No write.");
+            return;
+        }
+
+        const auto snapshot = [&](bool armed) {
+            ++wardrobeRead;
+            const auto entries = EngineNotificationBridge::ReadWardrobeSets(wardrobeRead);
+            const bool preview = lifecycle.PreviewOpen();
+            auto world =
+                InspectWardrobe(ItemOwnerContext::World, *session, saveDonor && !preview, !preview);
+            auto puppet = InspectWardrobe(ItemOwnerContext::InventoryPreview, *session,
+                                          saveDonor && preview, preview);
+            auto summary = fmt::format("[W2c] {}#{} outfitEntries={} {} | {}. No write.",
+                                       armed ? "Armed " : "", wardrobeRead, entries, world, puppet);
+            logger->info("[Temporary] {}", summary);
+            reply->Publish(summary);
+        };
+
+        if (wardrobeSlots) {
+            snapshot(false);
             return;
         }
 
@@ -998,6 +1192,13 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
             EngineNotificationBridge::WatchTemplate(path, *session, logger, &authoredPipeline,
                                                     current->observed.records, wardrobe);
+
+            if (outfitTrace) {
+                wardrobeSample.reset();
+                snapshot(true);
+                return;
+            }
+
             const auto& identity = assembly.identity;
             auto summary = fmt::format(
                 "[{}] Armed template={} weapon={} record={} seed={} flags={}. No write.",

@@ -475,3 +475,19 @@ The world weapon appearance ID was empty. In preview it matched the mounted weap
 **Scopes.** Military appeared to refresh immediately, Neon stayed stale. The logged preview component rows were unchanged across both swaps (46 on reads 6–7 and 47 on 10–11). Military's replacement entity and new scope provider were already present after inventory closed on read 8, before reopening. The swaps used different replacement parts. No general refresh rule follows.
 
 **Next.** Trace vanilla in-place application and removal on occupied garment slots. Compare the physical target, donor lookup and target appearance at the call boundary with settled snapshots. Keep the opaque native ChangeItemAppearance arguments untouched. A garment result alone cannot establish weapon support.
+
+### W2c • Occupied garment round trip
+
+Seven reads included inventory reentry before disabling Slot1. The five donor IDs exactly matched saved outfit entries. Head resolved on the world owner. Both torso items, legs and feet lacked world item data before, during and after activation. All six ChangeAppearanceToItem entries (feet twice) ran on thread 432. Each enclosed a slot-zero return for the original garment. The verified thread 360 repeated the lookup 17–21 ms later with the same availability. No synchronous donor lookup was possible on the callback thread. Transient native materialization remains open.
+
+Vanilla ChangeAppearanceToItem uses ChangeItemAppearanceByItemID(owner, equipped, visual) for occupied slots. Five world entities kept their physical IDs while appearanceItemID went from empty to donor to self. Face kept its entity, switched to empty_appearance_default and also ended at self. Preview replaced the garments. Closing and reopening inventory preserved the override. Reset event samples still showed outfit appearances before the later scripted reset pass. The original transaction appearances returned by read 6 and persisted through read 7.
+
+Initial empty and restored self can describe the same visible finish. A warmup cache is one hypothesis to revisit across loading screens. These observations establish neither cache behavior nor support for weapon donors.
+
+**[Temporary] W2d.** Compare a drawn world weapon with itself, then a different owned finish on the same template, then itself again. Compare slot identity separately from transaction appearance, installed parts and live components. A void invocation only establishes dispatch. Self is an experimental restoration request. Use a disposable save.
+
+**W2d results.** Two sessions reproduced the same transition on the drawn world Military Grad. The right-hand appearanceItemID went from empty to the exact Military instance after self, then to the exact Neon instance after ChangeItemAppearanceByItemID. The physical ID and entity stayed Military within each session. The first run rejected an early restore and a repeated apply. The last donor observation was 64.8 seconds after dispatch. The second run completed restoration to self, leaving the original empty field unequal.
+
+All 14 Military snapshots had the same five installed parts and 39 component rows (18 military1, 10 pimp2 and 11 unstamped by name). Entity and transaction appearance stayed None. No visible change was reported. This establishes slot assignment. It leaves open whether any later assembly consumes that ID. A switch may reattach an existing populated weapon, and a slot ID may be lost before construction.
+
+**Next.** Follow one assignment through holster, redraw, inventory, switching and scope replacement. Separate slot persistence from assembly identity and finish selection. Never reapply during observation or attribute an anonymous extraction to a particular weapon by timing alone.
