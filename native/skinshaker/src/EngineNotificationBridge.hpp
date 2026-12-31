@@ -3,11 +3,16 @@
 #include "AppearanceQueryReply.hpp"
 #include "LifecycleCoordinator.hpp"
 
+#include <ironfixer/AppearanceResolution.hpp>
+#include <ironfixer/LogicalAppearanceEvidence.hpp>
+
 namespace spdlog {
 class logger;
 }
 
 namespace SkinShaker {
+
+class ExecutionHost;
 
 enum class AppearanceCommandKind : std::uint8_t {
     Query,
@@ -33,13 +38,27 @@ struct AppearanceSelectionCommand {
     std::shared_ptr<AppearanceQueryReply> reply;
 };
 
-/** Native ingress for the scoped REDscript notification service. No worker or engine handles. */
+/** Native ingress for the scoped REDscript notification service. The temporary ATS8 watch retains
+ * only weak references to weapons and choice owners. */
 class EngineNotificationBridge {
   public:
     /** [Temporary, VerifiedEngineContext] Trace future Codeware extracts for one template
-     * to the async sink until session cancellation or replacement. Zero disarms the watch. */
+     * to the async sink until session cancellation or replacement. Zero disarms the watch.
+     * Supplying a catalogue pipeline enables assembly tracing and seeds only record IDs.
+     * W1 (wardrobe=true) skips catalogue predictions and traces scripted callers.
+     * ATS5 snapshots component owner tokens and visual tags inside the originating callback.
+     * ATS7 queues item choices until the next verified update on the arming thread. */
     static void WatchTemplate(std::uint64_t path, std::stop_token session,
-                              const std::shared_ptr<spdlog::logger>& sink);
+                              const std::shared_ptr<spdlog::logger>& sink,
+                              const IronFixer::AppearanceResolutionPipeline* pipeline = nullptr,
+                              std::span<const IronFixer::LogicalRecordEvidence> records = {},
+                              bool wardrobe = false);
+
+    /** [Temporary, VerifiedEngineContext] Drain pending scripted choices before comparing
+     * Initialize references with entity lookup. Promote only here, outside the queue lock.
+     * Submit missing authored records to host after sampling. Cached metadata expires with the
+     * watch. */
+    static void SampleAssemblies(ExecutionHost& host);
 
     /** [PluginLoad] Register value ingress. Native RTTI callbacks require process lifetime. */
     [[nodiscard]] static bool Register();

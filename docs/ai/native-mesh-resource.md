@@ -384,3 +384,48 @@ Treat each owner and entity as an independent observation. A player part event a
 - All ten military1 previews had a 20-component weapon group including 16 names repeated across the separate magazine, reload and base groups, plus Receiver, AnimationController1721, proxy and controller. The observed world counterpart used a two-component receiver group instead. This accounts for 18 extra preview entries before any mod write. Rendering of both copies remains unproven.
 
 Stop inferring ownership at anonymous Extract. Next ATS6 checks whether an upstream appearance or equipment request carries the owner, item instance and selection together before assembly begins.
+
+**[Temporary] Scripted choices and deferred reads (ATS6–7), 2026-12-30.**
+
+ATS6 saw 46 choices on 11 threads outside the verified update. Each of 16 fresh Grad assemblies had a matching scripted choice before template extraction. ATS7 queued weak owners and exact IDs. All 46 reads succeeded on thread 360. For all 16 fresh assemblies a matching read finished 26–44 ms before first custom extraction and matched the eventual ItemData token. This is observed timing only. All six deferred BeforeInstall reads already saw the replacement scope.
+
+The preview's Receiver slot contained the weapon preset in all 10 reads. All 36 world reads contained the separate receiver record. This predicts the differing group structure without inspecting live geometry. The same sniper scope provider yielded panam and pimp2 on different instances.
+
+**Empty selectors and possible overrides.** All 46 ATS7 reads returned `Item_Record.AppearanceName() = None`, `TransactionSystem.GetItemAppearance(owner, item) = None` and an empty `GetVisualTagsByItemID(item, owner)`. Authored `VisualTags()` were populated and matched the full weapon definition tags in all nine fresh previews. Treat `transactionTags` as gameplay/visibility data given its use in clothing rules. Keep it separate from authored record and definition tags. Whether `transactionAppearance` exposes an explicit per-item override remains open. Compare it before, during and after a known override with a second instance as control. Keep the static record selector separate.
+
+**[Temporary] Provider and definition prediction (ATS8), 2026-12-31.**
+
+The ATS8 trace captured 655 marks. Of 58 scripted choices, 56 deferred reads succeeded. Two early preview reads failed owner validation before the first inventory open. The successful reads again had empty transaction tags and no record or transaction appearance name.
+
+- Component identity after Reassemble attributed 95 custom extraction groups to 19 fresh Grad assemblies. For 17 assemblies a matching intent read finished 25–31 ms before first custom extraction. The other two were unscored. Retrospective attribution still leaves anonymous worker extractions unbound at decision time.
+- Across those 85 groups, cached providers matched 79/79 by multiplicity, including the world/preview Receiver difference. Three newly encountered scopes were cold in both contexts. All 79 warm slots abstained on definition, giving **zero exact predictions**.
+- Warm Military and Neon root reads each found two tag matches. The trace omitted the tied names. The sampled instances consistently yielded `military1` and `neon2` respectively. The same scope record yielded `panam` and `pimp2` with different scope and parent instances. This cannot isolate seed effects. Two warm Panam root reads found a unique candidate but had no fresh assembly to score.
+
+The timing measures lead time only. Repeated transaction reads, per-part script/native calls and catalogue scans cost verified update time even with asynchronous logging. Profile before considering production use.
+
+**Deferred ATS9.** If needed, look for a public selector and log ordered candidate names with direct/inherited tags. Compare separately owned copies of one preset across fresh rebuilds, repeating exact IDs and varying parent and scope independently. Check against actual definitions without inventing a seed formula. Resolving ties would still leave extraction ownership open.
+
+**Native cosmetic identity (W1/W2).**
+
+Local REDscript declarations expose optional `appearanceItem` separately from gameplay `itemID` on both TransactionSystem calls. The earlier live donor trials [E29–31](weapon-appearance-evidence.md#e29--changeitemappearancebyitemid-with-same-record-candidate-donor) did not test these construction inputs.
+
+- **W1, read only.** Verify runtime signatures and supported observation boundaries. Calibrate with normal clothing, Wardrobe apply/clear and especially replacing real clothing under an active override. The clothing helper passes a visual item to `AddItemToSlot`. Verify optional argument presence directly. The decompiled fourth argument looks positional but the native fourth parameter is priority and `appearanceItem` is tenth.
+- In `EquipmentSystemPlayerData.EquipItem`, hand slots skip that helper. The script calls `OnItemAddedToEquipmentSlot(owner, itemID)` separately. Trace this notification independently of draw (`DrawItem` → `SetSlotActiveItem`), scope reinstall and inventory preview. Compare cached redraw with genuine teardown/re-equip. Correlate by exact owner-scoped IDs and entity evidence. Record whether each call precedes fresh assembly and whether supported interception preserves omitted arguments. Missing script observations cannot exclude native-only paths.
+- **W2, pending review.** Only if W1 finds a controllable pre-assembly call, change just `appearanceItem` once for an exact owned Grad. Compare absent, self, visibly distinct same-record and distinct-record owned donors on separate fresh builds. Verify populated provider/definition groups, target identity, parts, independent scope, gameplay state and clean unarmed restoration. Evaluate world and preview independently. Stop on side effects or unsupported forwarding.
+
+If native selection consumes the donor, the engine could choose context-specific providers and variants without per-slot prediction. Weapon support and coverage of separate attachment rebuilds remain unproven.
+
+**[Temporary] W1 static check and trace scope, 2026-12-31.** In the local dependency baseline, REDscript CLI 0.5.32 bytecode shows six omitted arguments after the real ItemID in the clothing override branch, then the visual ItemID at position 10 and omitted cache flag. All four scripted calls to `OnItemAddedToEquipmentSlot` omit both optional arguments. The ordinary inventory paperdoll add omits all eight optionals. The W1 build preserved argument instructions at all 51 script call sites for those two methods after accounting for renumbered locals. This establishes local call shapes only.
+
+Direct REDscript wrappers for both native methods failed signature resolution. W1 logs live declarations on arm and brackets scripted calls. `ScriptAddEnter/Exit` encloses the clothing helper and can contain a `VisualReturn`. In ordinary EquipItem the notification falls between `SlotDataExit` and the subsequent cyberware category check, possibly after removal of another item. Require matching thread, item and surrounding flow. The category check alone is ambiguous. Draw can queue an EquipStart event. Initial puppet population and later paperdoll changes are separate paths. In the local OnEquipmentChanged code, `ShouldSlotBeHidden` identifies the normal preview add branch.
+
+W1 shares ATS sequencing and deferred owner validation, skips forecasts and caps the watch at 4096 marks. Script return values describe only the wrapped method.
+
+**W1 runtime, 2026-12-31.** One complete watch in `dist/logs/w1/SkinShaker.log` captured 922 marks, 14 fresh Grad-family assemblies and 62 attributable custom groups. RTTI confirmed optional 16-byte `appearanceItem` at positions 10 and 4 respectively.
+
+- Clothing control on Legs, thread 440, marks 243–245. The helper received shorts, returned a distinct outfit trousers ID from the nested visual lookup and succeeded. Preview intent 247 used those trousers with preview flags. Clearing the outfit returned preview intent to the shorts at 330. With the same preview ItemData token, the trousers went from `GetItemAppearance = None` at 180 to `l1_pants_02_old_03_&Male` at 247 with unchanged tags. Both deferred world reads of the shorts still returned None. This does not establish override storage. All 47 weapon reads returned None and empty transaction tags.
+- All ten fresh previews had matching preview intent and the normal add branch. Intent 913 reused the prior data token without the branch or a new assembly. No initial puppet-ready callback was captured.
+- Final Military re-equip had ActiveSlot 846, preview intent/add 849–850, then equipment notification brackets 854–855. Preview and world template extracts 856–857 ran on different threads. World 10119683 had reassembled by 02:20:28.144 and attached at 02:20:31.052. The preview request already preceded the notification bracket. Timing alone cannot establish what triggered either build.
+- The other fresh world builds comprised one more bracketed equip and two scope replacements. Both scope changes (AfterInstall 648/720) led to fresh world Initialize 656/728 before preview intent 669/741, without new equipment notification brackets. An equip-only solution would need to survive those rebuilds.
+
+**W1b, read only.** Check whether supported observers see the actual transaction calls, including the clothing donor, and whether omitted optionals remain distinguishable. Use the clothing control to calibrate each observer. Keep W2 gated on separately validated forwarding and owner review.

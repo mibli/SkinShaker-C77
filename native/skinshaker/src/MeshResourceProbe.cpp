@@ -928,16 +928,20 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
+    const bool wardrobe = input.action == RED4ext::CName("w1");
+    const bool assemblyWatch = wardrobe || input.action == RED4ext::CName("ats");
     const bool attachments = input.action == RED4ext::CName("aco");
     const bool dependencies = input.action == RED4ext::CName("inspect_dependencies");
-    if (attachments || dependencies || input.action == RED4ext::CName("inspect_proxy")) {
+    if (assemblyWatch || attachments || dependencies ||
+        input.action == RED4ext::CName("inspect_proxy")) {
         const auto session = lifecycle.SessionToken();
 
         if (!session || !lifecycle.SessionReady() || automaticMeshTrial ||
             meshTrial.Outstanding() || intent || !intentBatches.empty() || material->active ||
             reply->Token().stop_requested()) {
             reply->Publish(
-                attachments ? "[ACO] Requires ready session without trial or intent. No write."
+                assemblyWatch ? "[ATS] Requires ready session without trial or intent. No write."
+                : attachments ? "[ACO] Requires ready session without trial or intent. No write."
                 : dependencies
                     ? "[VCD] Requires ready session without trial or intent. No write."
                     : "[API] Requires a ready session and no active trial or intent. No write.");
@@ -958,7 +962,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
 
         const auto context =
             lifecycle.PreviewOpen() ? ItemOwnerContext::InventoryPreview : ItemOwnerContext::World;
-        if (!dependencies) {
+        if (!dependencies && !assemblyWatch) {
             PublishAppearanceProxies(
                 *logger, *reply, context,
                 InspectLiveMeshResources(context, MeshInspection::AppearanceProxies, *session));
@@ -969,7 +973,8 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         const auto current = Live(slot);
         const auto target = lifecycle.Target(slot);
         if (!current || !target) {
-            reply->Publish("[VCD] Wait for live resolution and retry. No write.");
+            reply->Publish(assemblyWatch ? "[ATS] Wait for live resolution and retry. No write."
+                                         : "[VCD] Wait for live resolution and retry. No write.");
             return;
         }
 
@@ -978,8 +983,28 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
                                                    *session, &assembly);
         if (const auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
             reply->Publish(
-                fmt::format("[VCD] Assembly check failed ({}). Re-equip and retry. No write.",
-                            static_cast<unsigned>(failure->error)));
+                fmt::format("[{}] Assembly check failed ({}). Re-equip and retry. No write.",
+                            assemblyWatch ? "ATS" : "VCD", static_cast<unsigned>(failure->error)));
+            return;
+        }
+
+        if (assemblyWatch) {
+            const auto path = assembly.entityTemplate.hash;
+
+            if (!path) {
+                reply->Publish("[ATS] Missing weapon template. No write.");
+                return;
+            }
+
+            EngineNotificationBridge::WatchTemplate(path, *session, logger, &authoredPipeline,
+                                                    current->observed.records, wardrobe);
+            const auto& identity = assembly.identity;
+            auto summary = fmt::format(
+                "[{}] Armed template={} weapon={} record={} seed={} flags={}. No write.",
+                wardrobe ? "W1" : "ATS8", path, identity.weapon.hash, identity.item.tdbid.value,
+                identity.item.rngSeed, identity.item.flags);
+            logger->info("[Temporary] {}", summary);
+            reply->Publish(summary);
             return;
         }
 
@@ -1210,7 +1235,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
             "inspect_composition, pgp, aco, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
             "dmr_neon, dmr_options, dmr_finish, "
             "dmr_status, dmr_restore, "
-            "stop_template_watch, "
+            "ats, stop_template_watch, "
             "capture_rigid, apply_rigid_auto, "
             "capture_position, apply_position_auto, "
             "advance, verify, restore "

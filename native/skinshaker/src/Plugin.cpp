@@ -230,6 +230,10 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
             // resubmission; target/demand stop callbacks invalidate accepted requests immediately.
             if (state.notifications.Drain(state.lifecycle, *state.notificationLogger,
                                           state.resolutionDirty)) {
+                if (state.lifecycle.SessionReady()) {
+                    SkinShaker::EngineNotificationBridge::SampleAssemblies(execution);
+                }
+
                 if (std::exchange(state.resolutionDirty, false)) {
                     state.resolution.Synchronize(state.lifecycle, execution);
                 }

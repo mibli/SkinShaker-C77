@@ -5,6 +5,423 @@ public static native func SkinShakerNotify(kind: CName, epoch: Int32, context: I
 public static native func SkinShakerWatchedTemplate() -> Uint64
 public static native func SkinShakerExtractionEvidence(entity: EntityID, path: Uint64, count: Int32, components: String) -> Void
 
+// [Temporary, VerifiedEngineContext] Forecast one occurrence from the current batch's authored metadata.
+public static native func SkinShakerPredictAppearance(generation: Uint64, root: TweakDBID, record: TweakDBID) -> String
+
+// [Temporary, ThreadSafe] Queue one observation without resolving the owner. False means no sample.
+public static native func SkinShakerQueueChoice(generation: Uint64, mark: Uint64, owner: wref<IScriptable>, item: ItemID, part: ItemID) -> Bool
+// [Temporary, ThreadSafe] Check the watch and update thread before transaction reads.
+public static native func SkinShakerRequestContext(generation: Uint64) -> Bool
+
+// [Temporary] ATS5 reads callback-local SDK fields only. An owner token never retains an entity.
+public static native func SkinShakerComponentOrigin(component: ref<IComponent>) -> String
+public static native func SkinShakerAssemblyTags(entity: ref<Entity>) -> String
+
+// [Temporary, ThreadSafe] Returns the W1 generation or zero outside this probe.
+public static native func SkinShakerWardrobeWatch() -> Uint64
+// [Temporary] ATS4 passes only a weak weapon reference at Initialize.
+public static native func SkinShakerAssemblyWatch() -> Uint64
+public static native func SkinShakerObjectToken(instance: ref<IScriptable>) -> Uint64
+public static native func SkinShakerAssemblyMark(generation: Uint64, entity: EntityID, object: Uint64, phase: CName, initialized: wref<IScriptable>) -> Uint64
+public static native func SkinShakerAssemblyEvidence(generation: Uint64, entity: EntityID, record: TweakDBID, item: ItemID, dataID: ItemID, report: String) -> Void
+
+// [Temporary] ATS4 compares both sources on the verified update thread.
+// 0 neither, 1 lookup only, 2 lookup mismatch, 3 expired watch, 4 weak only,
+// 5 both agree, 6 initialized weapon mismatch. Reject a mismatch before reading item data.
+public static func SkinShakerSampleAssembly(generation: Uint64, entity: EntityID, expected: Uint64, sample: Uint64, captured: ref<IScriptable>) -> Int32 {
+  if generation == 0ul || generation != SkinShakerAssemblyWatch() {
+    return 3;
+  }
+
+  let found = GameInstance.FindEntityByID(GetGameInstance(), entity);
+  let weapon = found as WeaponObject;
+  let status = 0;
+
+  if IsDefined(found) {
+    if !IsDefined(weapon) || SkinShakerObjectToken(weapon) != expected || weapon.GetEntityID() != entity {
+      return 2;
+    }
+
+    status = 1;
+  }
+
+  if IsDefined(captured) {
+    let initialized = captured as WeaponObject;
+    if !IsDefined(initialized) || SkinShakerObjectToken(initialized) != expected || initialized.GetEntityID() != entity
+      || (IsDefined(weapon) && NotEquals(weapon, initialized)) {
+      return 6;
+    }
+
+    status += 4;
+    weapon = initialized;
+  }
+
+  if status == 0 {
+    return 0;
+  }
+
+  let item = weapon.GetItemID();
+  let data: ref<gameItemData> = weapon.GetItemData();
+  let dataID: ItemID;
+  let report = "phase=Sample begin=" + ToString(sample) + " source=" + IntToString(status) + " object=" + ToString(expected)
+    + " valid=" + ToString(ItemID.IsValid(item)) + " hasData=" + ToString(IsDefined(data));
+
+  if IsDefined(data) {
+    dataID = data.GetID();
+    report += " dataObject=" + ToString(SkinShakerObjectToken(data))
+      + " dataValid=" + ToString(ItemID.IsValid(dataID));
+  }
+
+  SkinShakerAssemblyEvidence(generation, entity, ItemID.GetTDBID(item), item, dataID, report);
+  return status;
+}
+
+// [Temporary, ThreadSafe] Keep the original callback order without reading live owner state.
+public static func SkinShakerTraceChoice(stage: CName, owner: wref<GameObject>, item: ItemID, opt part: ItemID) -> Void {
+  let generation = SkinShakerAssemblyWatch();
+
+  if generation == 0ul || !ItemID.IsValid(item) {
+    return;
+  }
+
+  let unknown: EntityID;
+  let empty: wref<IScriptable>;
+  let mark = SkinShakerAssemblyMark(generation, unknown, 0ul, n"Choice", empty);
+  let queued = SkinShakerQueueChoice(generation, mark, owner, item, part);
+  let report = "phase=Choice mark=" + ToString(mark) + " stage=" + NameToString(stage)
+    + " queued=" + ToString(queued);
+  let noData: ItemID;
+
+  if ItemID.IsValid(part) {
+    report += " partRecord=" + TDBID.ToStringDEBUG(ItemID.GetTDBID(part)) + " partSeed=" + ToString(ItemID.GetRngSeed(part));
+  }
+
+  SkinShakerAssemblyEvidence(generation, unknown, ItemID.GetTDBID(item), item, noData, report);
+}
+
+// [Temporary, VerifiedEngineContext] Sample current transaction state for the queued ID.
+// 0 no data, 1 sampled, 2 stale owner, 3 expired watch, 4 missing eligible record, 5 no transaction, 6 ID mismatch.
+public static func SkinShakerResolveChoice(generation: Uint64, mark: Uint64, captured: ref<IScriptable>, item: ItemID, part: ItemID) -> Int32 {
+  if !SkinShakerRequestContext(generation) {
+    return 3;
+  }
+
+  let owner = captured as GameObject;
+
+  if !IsDefined(owner) {
+    return 2;
+  }
+
+  let game = GetGameInstance();
+  let context = n"world";
+
+  if NotEquals(owner, GetPlayer(game)) {
+    let players = GameInstance.GetPlayerSystem(game);
+
+    let preview: ref<GameObject>;
+
+    if IsDefined(players) {
+      preview = players.GetInventoryPuppet();
+    }
+
+    if NotEquals(owner, preview) {
+      return 2;
+    }
+
+    context = n"preview";
+  }
+
+  let wardrobe = SkinShakerWardrobeWatch() == generation;
+  let record: ref<Item_Record>;
+
+  if wardrobe {
+    record = TweakDBInterface.GetItemRecord(ItemID.GetTDBID(item));
+  } else {
+    record = TweakDBInterface.GetWeaponItemRecord(ItemID.GetTDBID(item));
+  }
+
+  if !IsDefined(record) {
+    return 4;
+  }
+
+  let transaction = GameInstance.GetTransactionSystem(game);
+
+  if !IsDefined(transaction) {
+    return 5;
+  }
+
+  let data: ref<gameItemData> = transaction.GetItemData(owner, item);
+  let dataID: ItemID;
+  let status = 0;
+  let report = "phase=ResolvedChoice choice=" + ToString(mark) + " context=" + NameToString(context)
+    + " entityName=" + NameToString(record.EntityName())
+    + " resource=" + NameToString(record.AppearanceResourceName()) + " variants=" + ToString(record.UsesVariants())
+    + " recordAppearance=" + NameToString(record.AppearanceName()) + " recordHash=" + ToString(NameToHash(record.AppearanceName()))
+    + " recordTags=";
+
+  for tag in record.VisualTags() {
+    report += ToString(NameToHash(tag)) + ",";
+  }
+
+  report += " hasData=" + ToString(IsDefined(data));
+
+  if IsDefined(data) {
+    dataID = data.GetID();
+    report += " dataObject=" + ToString(SkinShakerObjectToken(data));
+    status = 6;
+
+    if dataID == item {
+      status = 1;
+    }
+  }
+
+  if status == 1 {
+    let appearance = transaction.GetItemAppearance(owner, item);
+    report += " transactionAppearance=" + NameToString(appearance) + " transactionHash=" + ToString(NameToHash(appearance))
+      + " transactionTags=";
+
+    for visual in transaction.GetVisualTagsByItemID(item, owner) {
+      report += ToString(NameToHash(visual)) + ",";
+    }
+
+    let parts: array<InnerItemData>;
+    let partPresent = false;
+    data.GetItemParts(parts);
+    let root = ItemID.GetTDBID(item);
+    report += " parts=" + IntToString(ArraySize(parts));
+
+    if !wardrobe {
+      report += " [root" + SkinShakerPredictAppearance(generation, root, root) + "]";
+    }
+
+    for entry in parts {
+      let installed = InnerItemData.GetItemID(entry);
+      let partRecord = InnerItemData.GetStaticData(entry);
+      partPresent = partPresent || installed == part;
+      report += " [" + TDBID.ToStringDEBUG(InnerItemData.GetSlotID(entry)) + "="
+        + TDBID.ToStringDEBUG(ItemID.GetTDBID(installed)) + "/" + ToString(ItemID.GetRngSeed(installed));
+
+      if IsDefined(partRecord) {
+        report += " resource=" + NameToString(partRecord.AppearanceResourceName())
+          + " appearance=" + NameToString(partRecord.AppearanceName());
+      }
+
+      if wardrobe {
+        SkinShakerAssemblyEvidence(generation, owner.GetEntityID(), root, item, installed,
+          "phase=W1Part choice=" + ToString(mark) + " slot=" + TDBID.ToStringDEBUG(InnerItemData.GetSlotID(entry)));
+      } else {
+        report += SkinShakerPredictAppearance(generation, root, ItemID.GetTDBID(installed));
+      }
+
+      report += "]";
+    }
+
+    if ItemID.IsValid(part) {
+      report += " partPresent=" + ToString(partPresent);
+    }
+  }
+
+  SkinShakerAssemblyEvidence(generation, owner.GetEntityID(), ItemID.GetTDBID(item), item, dataID, report);
+  return status;
+}
+
+// [Temporary, ThreadSafe] W1 observes scripted callers only. Tag paired exits with
+// their entry mark, even when world and paperdoll work overlap on different threads.
+public static func SkinShakerWardrobeTrace(generation: Uint64, stage: CName, owner: wref<GameObject>, item: ItemID, detail: String, sample: Bool) -> Uint64 {
+  if generation == 0ul {
+    return 0ul;
+  }
+
+  let unknown: EntityID;
+  let empty: wref<IScriptable>;
+  let none: ItemID;
+  let mark = SkinShakerAssemblyMark(generation, unknown, 0ul, n"Wardrobe", empty);
+  let report = "phase=W1 mark=" + ToString(mark) + " stage=" + NameToString(stage) + " " + detail;
+
+  if sample && ItemID.IsValid(item) {
+    report += " queued=" + ToString(SkinShakerQueueChoice(generation, mark, owner, item, none));
+  }
+
+  SkinShakerAssemblyEvidence(generation, unknown, ItemID.GetTDBID(item), item, none, report);
+  return mark;
+}
+
+// These two calls surround the equipment notification in vanilla EquipItem.
+// The category check can also occur elsewhere and is not proof of a native call.
+@wrapMethod(EquipmentSystem)
+public final const func Debug_FillESSlotData(slotIndex: Int32, area: gamedataEquipmentArea, itemID: ItemID, ownerGameObject: wref<GameObject>) -> Void {
+  wrappedMethod(slotIndex, area, itemID, ownerGameObject);
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul {
+    SkinShakerWardrobeTrace(generation, n"SlotDataExit", ownerGameObject, itemID, "index=" + IntToString(slotIndex) + " area=" + ToString(area), true);
+  }
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final const func IsItemOfCategory(item: ItemID, category: gamedataItemCategory) -> Bool {
+  if Equals(category, gamedataItemCategory.Cyberware) {
+    SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"CyberwareCheck", this.m_owner, item, "", false);
+  }
+
+  return wrappedMethod(item, category);
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func AddItemToSlot(transactionSystem: ref<TransactionSystem>, slot: TweakDBID, itemID: ItemID, area: gamedataEquipmentArea) -> Bool {
+  let generation = SkinShakerWardrobeWatch();
+  let entry: Uint64;
+
+  if generation != 0ul {
+    entry = SkinShakerWardrobeTrace(generation, n"ScriptAddEnter", this.m_owner, itemID, "slot=" + TDBID.ToStringDEBUG(slot) + " area=" + ToString(area), true);
+  }
+
+  let success = wrappedMethod(transactionSystem, slot, itemID, area);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"ScriptAddExit", this.m_owner, itemID, "entry=" + ToString(entry) + " success=" + ToString(success), false);
+  }
+
+  return success;
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+public final const func GetSlotOverridenVisualItem(area: gamedataEquipmentArea) -> ItemID {
+  let visual = wrappedMethod(area);
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul {
+    SkinShakerWardrobeTrace(generation, n"VisualReturn", this.m_owner, visual, "area=" + ToString(area), false);
+  }
+
+  return visual;
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func ChangeAppearanceToItem(item: ItemID) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+  let entry = SkinShakerWardrobeTrace(generation, n"ChangeEnter", this.m_owner, item, "", true);
+  wrappedMethod(item);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"ChangeExit", this.m_owner, item, "entry=" + ToString(entry), false);
+  }
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func DrawItem(itemToDraw: ItemID, drawAnimationType: gameEquipAnimationType) -> Void {
+  SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"Draw", this.m_owner, itemToDraw, "", true);
+  wrappedMethod(itemToDraw, drawAnimationType);
+}
+
+@wrapMethod(EquipCycleInitEvents)
+protected func OnEnter(stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+  let empty: ItemID;
+  let owner: wref<GameObject>;
+  let entry = SkinShakerWardrobeTrace(generation, n"CycleEnter", owner, empty, "", false);
+  wrappedMethod(stateContext, scriptInterface);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"CycleExit", owner, empty, "entry=" + ToString(entry), false);
+  }
+}
+
+@wrapMethod(EquipmentBaseTransition)
+protected final const func SetRightHandItemParam(stateContext: ref<StateContext>, item: ItemID) -> Void {
+  let owner: wref<GameObject>;
+  SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"RightHandParam", owner, item, "", false);
+  wrappedMethod(stateContext, item);
+}
+
+// The local paperdoll script tests this only on its normal add branch, after preview creation.
+@wrapMethod(EquipmentSystemPlayerData)
+public final const func ShouldSlotBeHidden(area: gamedataEquipmentArea) -> Bool {
+  let hidden = wrappedMethod(area);
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul {
+    let empty: ItemID;
+    SkinShakerWardrobeTrace(generation, n"PreviewAddBranch", this.m_owner, empty,
+      "area=" + ToString(area) + " hidden=" + ToString(hidden), false);
+  }
+
+  return hidden;
+}
+
+// Initial population bypasses OnEquipmentChanged and its preview intent marker.
+@wrapMethod(gameuiInGameMenuGameController)
+protected cb func OnPuppetReady(sceneName: CName, puppet: ref<gamePuppet>) -> Bool {
+  let generation = SkinShakerWardrobeWatch();
+  let entry: Uint64;
+  let empty: ItemID;
+
+  if generation != 0ul && Equals(sceneName, n"inventory") {
+    entry = SkinShakerWardrobeTrace(generation, n"PuppetReadyEnter", puppet, empty, "", false);
+  }
+
+  let success = wrappedMethod(sceneName, puppet);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"PuppetReadyExit", puppet, empty, "entry=" + ToString(entry) + " returned=" + ToString(success), false);
+  }
+
+  return success;
+}
+
+@wrapMethod(gameuiInGameMenuGameController)
+protected cb func OnEquipmentChanged(value: Variant) -> Bool {
+  let generation = SkinShakerWardrobeWatch();
+  let entry: Uint64;
+  let empty: ItemID;
+  let owner: wref<GameObject>;
+
+  if generation != 0ul {
+    let paperdoll = FromVariant<SPaperdollEquipData>(value);
+    entry = SkinShakerWardrobeTrace(generation, n"PaperdollEnter", owner, empty,
+      "area=" + ToString(paperdoll.equipArea.areaType) + " slot=" + TDBID.ToStringDEBUG(paperdoll.placementSlot)
+      + " index=" + IntToString(paperdoll.slotIndex) + " equipped=" + ToString(paperdoll.equipped), false);
+  }
+
+  let success = wrappedMethod(value);
+
+  if entry != 0ul {
+    SkinShakerWardrobeTrace(generation, n"PaperdollExit", owner, empty, "entry=" + ToString(entry) + " returned=" + ToString(success), false);
+  }
+
+  return success;
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+private final func SetSlotActiveItem(slot: EquipmentManipulationRequestSlot, item: ItemID) -> Void {
+  if Equals(slot, EquipmentManipulationRequestSlot.Right) || Equals(slot, EquipmentManipulationRequestSlot.Both) {
+    SkinShakerTraceChoice(n"ActiveSlot", this.m_owner, item);
+  }
+
+  wrappedMethod(slot, item);
+}
+
+@wrapMethod(EquipmentSystemPlayerData)
+public final const func GetVisualItemInSlot(area: gamedataEquipmentArea, opt slot: TweakDBID, opt isItemValid: Bool) -> ItemID {
+  let item = wrappedMethod(area, slot, isItemValid);
+
+  if Equals(area, gamedataEquipmentArea.Weapon) {
+    SkinShakerTraceChoice(n"VisualChoice", this.m_owner, item);
+  }
+
+  return item;
+}
+
+// The inventory equipment callback passes its actual preview ID here before reset or add.
+@wrapMethod(gameuiInGameMenuGameController)
+public final static func SetAnimWrapperBasedOnItemFriendlyName(puppet: ref<gamePuppet>, itemID: ItemID, value: Float) -> Void {
+  if value > 0.00 {
+    SkinShakerTraceChoice(n"PreviewIntent", puppet, itemID);
+  }
+
+  wrappedMethod(puppet, itemID, value);
+}
+
 public class SkinShakerSlotCallback extends AttachmentSlotsScriptCallback {
   public let epoch: Int32;
   public let context: Int32;
@@ -14,6 +431,17 @@ public class SkinShakerSlotCallback extends AttachmentSlotsScriptCallback {
   private func Emit(kind: CName, slot: TweakDBID, item: ItemID) -> Void {
     if slot == t"AttachmentSlots.WeaponRight" {
       let part: ItemID;
+      // [Temporary] Mark delivery before queueing. Never re-enter the transaction system here.
+      let generation = SkinShakerAssemblyWatch();
+
+      if generation != 0ul {
+        let empty: wref<IScriptable>;
+        let mark = SkinShakerAssemblyMark(generation, this.owner, 0ul, n"Slot", empty);
+        let report = "phase=Slot mark=" + ToString(mark) + " stage=" + NameToString(kind)
+          + " context=" + IntToString(this.context) + " binding=" + IntToString(this.binding);
+        SkinShakerAssemblyEvidence(generation, this.owner, ItemID.GetTDBID(item), item, part, report);
+      }
+
       SkinShakerNotify(kind, this.epoch, this.context, this.binding, this.owner, item, part);
     }
   }
@@ -155,11 +583,15 @@ public class SkinShakerNotificationService extends ScriptableService {
     }
   }
 
-  private func Register(kind: CName, method: CName) -> Bool {
+  private func Register(kind: CName, method: CName, opt weaponOnly: Bool) -> Bool {
     let system = GameInstance.GetCallbackSystem();
     if IsDefined(system) {
       let handler = system.RegisterCallback(kind, this, method);
       if IsDefined(handler) && handler.IsRegistered() {
+        if weaponOnly {
+          handler.AddTarget(EntityTarget.Type(n"WeaponObject"));
+        }
+
         ArrayPush(this.handlers, handler);
         return true;
       }
@@ -175,6 +607,14 @@ public class SkinShakerNotificationService extends ScriptableService {
       this.Emit(n"Bridge/Ready");
       if !this.Register(n"Entity/Extract", n"OnTemplateExtract") {
         this.Emit(n"Bridge/TemplateUnavailable");
+      }
+
+      if !this.Register(n"Entity/Assemble", n"OnWeaponAssemble", true)
+        || !this.Register(n"Entity/Initialize", n"OnWeaponInitialize", true)
+        || !this.Register(n"Entity/Attach", n"OnWeaponAttach", true)
+        || !this.Register(n"Entity/Reassemble", n"OnWeaponReassemble", true)
+        || !this.Register(n"Entity/AfterAttach", n"OnWeaponAfterAttach", true) {
+        this.Emit(n"Bridge/AssemblyUnavailable");
       }
     } else {
       this.Emit(n"Bridge/RegistrationFailed");
@@ -241,6 +681,179 @@ public class SkinShakerNotificationService extends ScriptableService {
     return header + this.ExtractComponents(group.GetComponents(), remaining);
   }
 
+  // [Temporary] ATS compares object identity within a single assembly. Names can repeat.
+  private func AssemblyComponents(components: array<ref<IComponent>>, out remaining: Int32) -> String {
+    let report = " count=" + IntToString(ArraySize(components));
+    let index = 0;
+    while index < ArraySize(components) {
+      if remaining <= 0 {
+        return report + " [truncated]";
+      }
+
+      let component = components[index];
+      if IsDefined(component) {
+        report += " | " + ToString(SkinShakerObjectToken(component)) + "=" + NameToString(component.GetName())
+          + SkinShakerComponentOrigin(component);
+      } else {
+        report += " | null";
+      }
+
+      remaining -= 1;
+      index += 1;
+    }
+
+    return report;
+  }
+
+  private func AssemblyGroup(group: ref<EntityBuilderAppearanceWrapper>, out remaining: Int32) -> String {
+    if !IsDefined(group) {
+      return " [no wrapper]";
+    }
+
+    let report = "";
+    let resource = group.GetResource();
+    let definition = group.GetDefinition();
+
+    if IsDefined(resource) {
+      report += " provider=" + ToString(ResRef.GetHash(resource.path)) + " part=" + NameToString(resource.partType);
+    }
+
+    if IsDefined(definition) {
+      report += " definition=" + NameToString(definition.name) + " definitionHash=" + ToString(NameToHash(definition.name))
+        + " parent=" + NameToString(definition.parentAppearance) + " tags=";
+
+      for tag in definition.visualTags.tags {
+        report += ToString(NameToHash(tag)) + ",";
+      }
+
+      report += " inherited=";
+
+      for inherited in definition.inheritedVisualTags.tags {
+        report += ToString(NameToHash(inherited)) + ",";
+      }
+    }
+
+    return report + this.AssemblyComponents(group.GetComponents(), remaining);
+  }
+
+  private func AssemblyExtract(builder: ref<EntityBuilderWrapper>, generation: Uint64) -> Void {
+    let remaining = 256;
+    let item: ItemID;
+    let phase = n"Template";
+    if builder.HasCustomAppearances() {
+      phase = n"Custom";
+    }
+
+    let empty: wref<IScriptable>;
+    let mark = SkinShakerAssemblyMark(generation, builder.GetEntityID(), 0ul, phase, empty);
+    let report = "phase=Extract mark=" + ToString(mark) + " type=" + NameToString(builder.GetEntityType())
+      + " requested=" + NameToString(builder.GetAppearanceName()) + " hasEntity=" + ToString(builder.HasEntity());
+    let params = builder.GetEntityParams();
+
+    if IsDefined(params) {
+      report += " params=" + IntToString(ArraySize(params.parameters));
+      for parameter in params.parameters {
+        if IsDefined(parameter) {
+          report += " " + NameToString(parameter.GetClassName());
+        }
+      }
+    }
+
+    let template = builder.GetTemplate();
+    if IsDefined(template) {
+      report += " templateAppearance=" + NameToString(template.GetAppearanceName());
+
+      if builder.HasEntity() {
+        let entity = template.GetEntity();
+        if IsDefined(entity) {
+          report += " object=" + ToString(SkinShakerObjectToken(entity)) + SkinShakerAssemblyTags(entity);
+        }
+      }
+
+      report += " || template" + this.AssemblyComponents(template.GetComponents(), remaining);
+    }
+
+    if builder.HasAppearance() {
+      report += " || main" + this.AssemblyGroup(builder.GetAppearance(), remaining);
+    }
+
+    if builder.HasCustomAppearances() {
+      for group in builder.GetCustomAppearances() {
+        if remaining <= 0 {
+          report += " [truncated]";
+          break;
+        }
+
+        report += " || custom" + this.AssemblyGroup(group, remaining);
+      }
+    }
+
+    SkinShakerAssemblyEvidence(generation, builder.GetEntityID(), builder.GetRecordID(), item, item, report);
+  }
+
+  private func AssemblyPhase(evt: ref<EntityLifecycleEvent>, phase: CName) -> Void {
+    let generation = SkinShakerAssemblyWatch();
+    if generation == 0ul {
+      return;
+    }
+
+    let weapon = evt.GetEntity() as WeaponObject;
+    if !IsDefined(weapon) || ResRef.GetHash(weapon.GetTemplatePath()) != SkinShakerWatchedTemplate() {
+      return;
+    }
+
+    let remaining = 256;
+    let token = SkinShakerObjectToken(weapon);
+    let initialized: wref<IScriptable>;
+    if Equals(phase, n"Initialize") {
+      initialized = weapon;
+    }
+
+    let mark = SkinShakerAssemblyMark(generation, weapon.GetEntityID(), token, phase, initialized);
+    let item = weapon.GetItemID();
+    let dataID: ItemID;
+    let report = "phase=" + NameToString(phase) + " mark=" + ToString(mark)
+      + " valid=" + ToString(ItemID.IsValid(item)) + " object=" + ToString(token);
+
+    // [Temporary] ATS2 checks the independent item-data reference even when GetItemID is empty.
+    if NotEquals(phase, n"Assemble") {
+      let data: ref<gameItemData> = weapon.GetItemData();
+      report += " hasData=" + ToString(IsDefined(data));
+
+      if IsDefined(data) {
+        dataID = data.GetID();
+        report += " dataObject=" + ToString(SkinShakerObjectToken(data))
+          + " dataValid=" + ToString(ItemID.IsValid(dataID));
+      }
+
+      report += " appearance=" + NameToString(weapon.GetCurrentAppearanceName())
+        + " color=" + NameToString(weapon.GetCurrentColorVariantName());
+    }
+
+    report += SkinShakerAssemblyTags(weapon) + this.AssemblyComponents(weapon.GetComponents(), remaining);
+    SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), ItemID.GetTDBID(item), item, dataID, report);
+  }
+
+  private cb func OnWeaponAssemble(evt: ref<EntityLifecycleEvent>) -> Void {
+    this.AssemblyPhase(evt, n"Assemble");
+  }
+
+  private cb func OnWeaponInitialize(evt: ref<EntityLifecycleEvent>) -> Void {
+    this.AssemblyPhase(evt, n"Initialize");
+  }
+
+  private cb func OnWeaponAttach(evt: ref<EntityLifecycleEvent>) -> Void {
+    this.AssemblyPhase(evt, n"Attach");
+  }
+
+  private cb func OnWeaponReassemble(evt: ref<EntityLifecycleEvent>) -> Void {
+    this.AssemblyPhase(evt, n"Reassemble");
+  }
+
+  private cb func OnWeaponAfterAttach(evt: ref<EntityLifecycleEvent>) -> Void {
+    this.AssemblyPhase(evt, n"AfterAttach");
+  }
+
   // Read only callback-local Codeware wrappers. Entity IDs may be zero at extraction.
   private cb func OnTemplateExtract(evt: ref<EntityBuilderEvent>) -> Void {
     let path = SkinShakerWatchedTemplate();
@@ -250,6 +863,12 @@ public class SkinShakerNotificationService extends ScriptableService {
 
     let builder = evt.GetEntityBuilder();
     if !IsDefined(builder) || ResRef.GetHash(builder.GetTemplatePath()) != path {
+      return;
+    }
+
+    let generation = SkinShakerAssemblyWatch();
+    if generation != 0ul {
+      this.AssemblyExtract(builder, generation);
       return;
     }
 
@@ -446,8 +1065,14 @@ private final func InstallItemPart(obj: ref<GameObject>, itemID: ItemID, partIte
   if IsDefined(service) {
     listeners = service.WorldListeners(obj);
   }
+  if IsDefined(listeners) {
+    SkinShakerTraceChoice(n"BeforeInstall", obj, itemID, partItemID);
+  }
+
   let result = wrappedMethod(obj, itemID, partItemID, slotID);
+
   if result && IsDefined(listeners) {
+    SkinShakerTraceChoice(n"AfterInstall", obj, itemID, partItemID);
     listeners.NotifyInstalledPart(itemID, partItemID);
   }
   return result;

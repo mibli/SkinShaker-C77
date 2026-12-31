@@ -1684,6 +1684,14 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
         RED4ext::ent::VisualControllerComponent::NAME,
         RED4ext::ent::VisualControllerDependency::NAME,
         "appearanceCookedAppearanceData",
+        "EntityBuilderEvent",
+        "EntityBuilderWrapper",
+        "EntityBuilderTemplateWrapper",
+        "EntityBuilderAppearanceWrapper",
+        "entEntityParametersStorage",
+        "appearanceAppearanceDefinition",
+        "gameweaponObject",
+        "gameItemData",
         "gameuiIUIObjectsLoaderSystem",
         "gameuiUIObjectsLoaderSystem",
         "gameuiIUIObjectsLoaderSystemListener",
@@ -1737,7 +1745,9 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     };
     const auto relevantName = [&](const std::string& value) {
         const auto name = lower(value);
-        return contains(name, "appearanceproxy") || contains(name, "visualcontroller") ||
+        return contains(name, "appearancerequest") || contains(name, "appearancechange") ||
+               contains(name, "itemappearance") || contains(name, "itemassembly") ||
+               contains(name, "appearanceproxy") || contains(name, "visualcontroller") ||
                contains(name, "uiobjectsloader") || contains(name, "itempreview") ||
                contains(name, "puppetpreview") || contains(name, "previewrequest") ||
                contains(name, "previewresult") || contains(name, "visualtagsappearance") ||
@@ -1891,6 +1901,13 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
     }
 
     result.truncated |= result.globalFunctionsScanned < result.globalFunctions;
+    // [Temporary] ATS2 limits the large weapon ancestry to relevant names and types.
+    const auto assemblyMember = [&](const std::string& value) {
+        const auto text = lower(value);
+        return contains(text, "appearance") || contains(text, "assembl") ||
+               contains(text, "itemdata") || contains(text, "itemid") ||
+               contains(text, "visualtag") || contains(text, "entitybuilder");
+    };
     const auto canCapture = [&] {
         if (declarations >= maximumDeclarations) {
             result.truncated = true;
@@ -1932,13 +1949,19 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
                 static_cast<std::size_t>(current->props.Size()) + current->overriddenProps.Size(),
                 {},
                 {}});
+            const bool assemblyOnly = name == "gameweaponObject" || name == "gameItemData";
             const auto captureMethod = [&](const RED4ext::CClassFunction* method) {
                 if (!method) {
                     ++result.missingDeclarations;
                     return;
                 }
 
-                info.methods.push_back(describeMethod(*method, classText(method->parent)));
+                auto declaration = describeMethod(*method, classText(method->parent));
+
+                if (!assemblyOnly || assemblyMember(declaration.fullName) ||
+                    assemblyMember(declaration.signature)) {
+                    info.methods.push_back(std::move(declaration));
+                }
             };
             for (const auto* method : current->funcs) {
                 if (!canCapture()) {
@@ -1958,6 +1981,11 @@ PreviewLoaderInspection InspectPreviewLoaderCapabilities()
             const auto captureProperty = [&](const RED4ext::CProperty* property) {
                 if (!property) {
                     ++result.missingDeclarations;
+                    return;
+                }
+
+                if (assemblyOnly && !assemblyMember(nameText(property->name)) &&
+                    (!property->type || !assemblyMember(nameText(property->type->GetName())))) {
                     return;
                 }
 

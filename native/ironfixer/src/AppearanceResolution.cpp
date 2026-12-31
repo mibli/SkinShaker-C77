@@ -196,6 +196,72 @@ AppearanceResolutionResult Finalize(AppearanceResolutionPayload&& payload)
 
 } // namespace
 
+DefinitionPrediction PredictDefinition(const ResolvedAppearanceCatalogue& source,
+                                       RED4ext::CName rootName)
+{
+    if (!source.record) {
+        return {};
+    }
+
+    const auto& definitions = source.catalogue.definitions;
+    const auto& record = *source.record;
+    auto match = [&](PredictionBasis basis, auto predicate) {
+        DefinitionPrediction result{};
+
+        for (const auto& definition : definitions) {
+            if (predicate(definition)) {
+                ++result.matches;
+                result.name = definition.name;
+            }
+        }
+
+        if (result.matches == 1) {
+            result.basis = basis;
+        } else {
+            result.name = RED4ext::CName{};
+        }
+
+        return result;
+    };
+
+    if (!record.appearanceName.IsNone()) {
+        return match(PredictionBasis::Explicit, [&](const auto& definition) {
+            return definition.name == record.appearanceName;
+        });
+    }
+
+    if (!record.visualTags.empty()) {
+        const auto tags = match(PredictionBasis::Tags, [&](const auto& definition) {
+            return std::ranges::all_of(record.visualTags, [&](auto tag) {
+                return !tag.IsNone() && (std::ranges::find(definition.visualTags, tag) !=
+                                             definition.visualTags.end() ||
+                                         std::ranges::find(definition.inheritedVisualTags, tag) !=
+                                             definition.inheritedVisualTags.end());
+            });
+        });
+
+        if (tags.matches) {
+            return tags;
+        }
+    }
+
+    if (!rootName.IsNone()) {
+        const auto sameName = match(PredictionBasis::RootName, [&](const auto& definition) {
+            return definition.name == rootName;
+        });
+
+        if (sameName.matches) {
+            return sameName;
+        }
+    }
+
+    if (definitions.size() == 1) {
+        return {definitions.front().name, PredictionBasis::Singleton, 1};
+    }
+
+    return {};
+}
+
 AppearanceResolutionPipeline
 MakeAppearanceResolutionPipeline(const NativeFlightRegistry::RequestFactory& factory,
                                  const PostNativeTask& native)

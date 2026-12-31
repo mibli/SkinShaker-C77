@@ -1,12 +1,16 @@
 #include "EngineNotificationBridge.hpp"
+#include "ExecutionHost.hpp"
 
 #include <RED4ext/RED4ext.hpp>
 #include <RED4ext/Scripting/Natives/Generated/ent/EntityID.hpp>
+#include <RED4ext/Scripting/Natives/entEntity.hpp>
 #include <spdlog/logger.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <format>
+#include <functional>
 #include <mutex>
 #include <utility>
 
@@ -26,10 +30,86 @@ struct RawNotification {
 enum class IngressFailure : std::uint8_t { None, Overflow, InvalidEvent };
 
 // Registered RTTI functions can outlive PluginState. No ingress call retains a plugin pointer.
+// [Temporary] ATS4 transfers a weak reference under the trace mutex. The SDK
+// increments weak counts atomically. Only the native update may promote it.
+struct AssemblySample {
+    RED4ext::EntityID entity{};
+    std::uint64_t object{};
+    std::uint64_t trigger{};
+    bool open{};
+    std::uint64_t initializedAt{};
+    RED4ext::WeakHandle<RED4ext::IScriptable> initialized;
+};
+
+// [Temporary] No transaction reads or owner promotion on a scripted choice thread.
+struct PendingChoice {
+    std::uint64_t mark{};
+    RED4ext::WeakHandle<RED4ext::IScriptable> owner;
+    RED4ext::ItemID item{};
+    RED4ext::ItemID part{};
+};
+
+// [Temporary] ATS8. The worker publishes once. The update thread freezes visibility
+// for the entire choice batch so a late catalogue cannot change an earlier forecast.
+struct AuthoredRecord {
+    std::optional<IronFixer::ResolvedAppearanceCatalogue> source;
+    std::atomic_bool finished{};
+};
+
+struct ForecastEntry {
+    RED4ext::TweakDBID id{};
+    std::shared_ptr<AuthoredRecord> publication;
+    std::optional<IronFixer::OperationHandle> operation;
+    bool visible{};
+};
+
+struct AssemblyTrace {
+    explicit AssemblyTrace(const IronFixer::AppearanceResolutionPipeline& pipeline)
+        : pipeline(pipeline)
+    {
+    }
+
+    IronFixer::AppearanceResolutionPipeline pipeline;
+    std::array<ForecastEntry, 48> records{};
+    std::size_t count{};
+    std::size_t submitted{};
+
+    // [VerifiedEngineContext] The bounded watch retains no item instances or live group stamps
+    // here.
+    ForecastEntry* Include(RED4ext::TweakDBID id)
+    {
+        for (std::size_t index = 0; index < count; ++index) {
+            if (records[index].id == id) {
+                return &records[index];
+            }
+        }
+
+        if (count == records.size() || !id.value) {
+            return nullptr;
+        }
+
+        auto& entry = records[count++];
+        entry.id = id;
+        return &entry;
+    }
+
+    const DWORD updateThread = GetCurrentThreadId();
+    std::atomic_uint64_t sequence{};
+    std::atomic_uint64_t dropped{};
+    std::atomic_bool pending{};
+    std::mutex mutex;
+    std::array<AssemblySample, 8> samples{};
+    std::array<PendingChoice, 16> choices{};
+    std::size_t choiceCount{};
+};
+
 struct TemplateWatch {
     std::uint64_t path;
     std::stop_token session;
     std::weak_ptr<spdlog::logger> sink;
+    std::uint64_t assembly;
+    std::shared_ptr<AssemblyTrace> trace;
+    bool wardrobe;
 };
 
 struct Ingress {
@@ -279,6 +359,411 @@ void WatchedTemplate(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* r
     }
 }
 
+// [Temporary] ATS carries only a watch generation and scalar observations across callbacks.
+void AssemblyWatch(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                   const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+
+    if (result) {
+        const auto watch = Queue().watch.load();
+        *static_cast<std::uint64_t*>(result) =
+            watch && !watch->session.stop_requested() ? watch->assembly : 0;
+    }
+}
+
+// [Temporary, ThreadSafe] W1 shares the assembly sequence without running ATS8 prediction.
+void WardrobeWatch(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                   const RED4ext::rtti::IType*)
+{
+    ++frame->code;
+
+    if (result) {
+        const auto watch = Queue().watch.load();
+        *static_cast<std::uint64_t*>(result) =
+            watch && watch->wardrobe && !watch->session.stop_requested() ? watch->assembly : 0;
+    }
+}
+
+// [Temporary, VerifiedEngineContext] Only inspect declarations on arm. Native calls may bypass
+// script.
+void LogWardrobeSignatures(spdlog::logger& sink)
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+
+    for (const auto* name : {"gameTransactionSystem", "gameITransactionSystem", "EquipmentSystem",
+                             "EquipmentSystemPlayerData", "EquipmentBaseTransition",
+                             "EquipCycleInitEvents", "gameuiInGameMenuGameController"}) {
+        const auto* type = rtti ? rtti->GetClass(RED4ext::CName(name)) : nullptr;
+        sink.info("[Temporary] [W1] class={} found={}", name, type != nullptr);
+
+        if (!type) {
+            continue;
+        }
+
+        const auto inspect = [&](const RED4ext::CBaseFunction* method) {
+            if (!method) {
+                return;
+            }
+
+            constexpr std::string_view names[] = {"AddItemToSlot",
+                                                  "OnItemAddedToEquipmentSlot",
+                                                  "ChangeItemAppearanceByItemID",
+                                                  "ChangeItemAppearanceByName",
+                                                  "ResetItemAppearance",
+                                                  "PrefetchItemAppearance",
+                                                  "GetItemAppearance",
+                                                  "GetVisualTagsByItemID",
+                                                  "GetItemData",
+                                                  "GetItemInSlot",
+                                                  "GetActiveItemInSlot",
+                                                  "EquipActiveItemInSlot",
+                                                  "SetActiveItemInSlot",
+                                                  "EquipItem",
+                                                  "EquipVisuals",
+                                                  "EquipWardrobeSet",
+                                                  "ChangeAppearanceToItem",
+                                                  "GetSlotOverridenVisualItem",
+                                                  "DrawItem",
+                                                  "SetSlotActiveItem",
+                                                  "GetSlotActiveItem",
+                                                  "Debug_FillESSlotData",
+                                                  "IsItemOfCategory",
+                                                  "SetRightHandItemParam",
+                                                  "OnPuppetReady",
+                                                  "OnEquipmentChanged",
+                                                  "ShouldSlotBeHidden",
+                                                  "OnEnter",
+                                                  "SetAnimWrapperBasedOnItemFriendlyName",
+                                                  "CreatePreviewItemID"};
+            const auto* shortName = method->shortName.ToString();
+
+            if (!shortName || std::ranges::find(names, shortName) == std::end(names)) {
+                return;
+            }
+
+            const auto text = [](RED4ext::CName key) {
+                const auto* value = key.ToString();
+                return value ? value : "?";
+            };
+            std::string args;
+
+            for (const auto* param : method->params) {
+                if (!param || !param->type) {
+                    args += " [?]";
+                    continue;
+                }
+
+                args += std::format(" [{}{}{}={} bytes={}]", param->flags.isOptional ? "opt " : "",
+                                    param->flags.isOut ? "out " : "", text(param->name),
+                                    text(param->type->GetName()), param->type->GetSize());
+            }
+
+            const auto* result = method->returnType ? method->returnType->type : nullptr;
+            sink.info(
+                "[Temporary] [W1] class={} full={} native={} static={} args={} return={} bytes={}",
+                name, text(method->fullName), method->flags.isNative != 0,
+                method->flags.isStatic != 0, args, result ? text(result->GetName()) : "Void",
+                result ? result->GetSize() : 0);
+        };
+
+        for (const auto* method : type->funcs) {
+            inspect(method);
+        }
+
+        for (const auto* method : type->staticFuncs) {
+            inspect(method);
+        }
+    }
+}
+
+// [Temporary, VerifiedEngineContext] Called inside the ATS7 transaction read, before its end mark.
+void PredictAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                       const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::TweakDBID root{}, record{};
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &root);
+    RED4ext::GetParameter(frame, &record);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!result || !watch || watch->wardrobe || !watch->trace || generation != watch->assembly ||
+        watch->session.stop_requested() || watch->trace->updateThread != GetCurrentThreadId()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+    auto* weapon = trace.Include(root);
+    auto* entry = trace.Include(record);
+    auto& output = *static_cast<RED4ext::CString*>(result);
+
+    if (!entry || !entry->visible || !entry->publication->source) {
+        const auto reason = !entry ? "limit" : entry->visible ? "failed" : "cold";
+        output = RED4ext::CString(std::format(" forecast={} recordID={}", reason, record.value));
+        return;
+    }
+
+    RED4ext::CName rootName{};
+
+    if (weapon && weapon != entry && weapon->visible && weapon->publication->source) {
+        rootName = IronFixer::PredictDefinition(*weapon->publication->source).name;
+    }
+
+    const auto& source = *entry->publication->source;
+    const auto prediction = IronFixer::PredictDefinition(source, rootName);
+    const auto* name = prediction.name.ToString();
+    output = RED4ext::CString(std::format(" forecast={} recordID={} provider={} predicted={} "
+                                          "hash={} basis={} matches={} definitions={}",
+                                          prediction.name.IsNone() ? "unresolved" : "candidate",
+                                          record.value, source.catalogue.provider.hash,
+                                          name ? name : "?", prediction.name.hash,
+                                          static_cast<unsigned>(prediction.basis),
+                                          prediction.matches, source.catalogue.definitions.size()));
+}
+
+// [Temporary, ThreadSafe] Preserve each stage even when multiple choices share one ItemID.
+void QueueChoice(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                 const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    PendingChoice choice;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &choice.mark);
+    RED4ext::GetParameter(frame, &choice.owner);
+    RED4ext::GetParameter(frame, &choice.item);
+    RED4ext::GetParameter(frame, &choice.part);
+    ++frame->code;
+
+    if (!result) {
+        return;
+    }
+
+    auto& queued = *static_cast<bool*>(result);
+    queued = false;
+    const auto watch = Queue().watch.load();
+
+    if (!choice.mark || !watch || !watch->trace || generation != watch->assembly ||
+        watch->session.stop_requested()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+    std::unique_lock lock(trace.mutex, std::try_to_lock);
+
+    if (!lock || trace.choiceCount == trace.choices.size()) {
+        ++trace.dropped;
+        return;
+    }
+
+    trace.choices[trace.choiceCount++] = std::move(choice);
+    trace.pending = true;
+    queued = true;
+}
+
+// [Temporary, ThreadSafe] Scripted equipment choices can arrive outside the update context.
+void RequestContext(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                    const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::GetParameter(frame, &generation);
+    ++frame->code;
+
+    if (result) {
+        const auto watch = Queue().watch.load();
+        *static_cast<bool*>(result) = watch && watch->trace && generation == watch->assembly &&
+                                      !watch->session.stop_requested() &&
+                                      GetCurrentThreadId() == watch->trace->updateThread;
+    }
+}
+
+// Equality hint within one assembly only. Allocator reuse can repeat a token after destruction.
+void ObjectToken(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                 const RED4ext::rtti::IType*)
+{
+    RED4ext::Handle<RED4ext::IScriptable> instance;
+    RED4ext::GetParameter(frame, &instance);
+    ++frame->code;
+
+    if (result) {
+        *static_cast<std::uint64_t*>(result) =
+            instance ? std::hash<const void*>{}(instance.GetPtr()) : 0;
+    }
+}
+
+// [Temporary, Codeware callback] Compare the owner with ObjectToken without following
+// a potentially unfinished entity. Each component carries its own provenance.
+void ComponentOrigin(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                     const RED4ext::rtti::IType*)
+{
+    RED4ext::Handle<RED4ext::ent::IComponent> component;
+    RED4ext::GetParameter(frame, &component);
+    ++frame->code;
+
+    if (!result || !component) {
+        return;
+    }
+
+    const auto owner = component->owner ? std::hash<const void*>{}(component->owner) : 0;
+    *static_cast<RED4ext::CString*>(result) = RED4ext::CString(std::format(
+        " origin={}/{}/{}", owner, component->appearancePath.hash, component->appearanceName.hash));
+}
+
+// [Temporary, Codeware callback] Only inspect the entity supplied by this event.
+void AssemblyTags(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                  const RED4ext::rtti::IType*)
+{
+    RED4ext::Handle<RED4ext::ent::Entity> entity;
+    RED4ext::GetParameter(frame, &entity);
+    ++frame->code;
+
+    if (!result || !entity) {
+        return;
+    }
+
+    auto text = std::format(" appearanceHash={} tags=", entity->appearanceName.hash);
+
+    for (const auto tag : entity->visualTags.tags) {
+        text += std::to_string(tag.hash) + ",";
+    }
+
+    *static_cast<RED4ext::CString*>(result) = RED4ext::CString(text);
+}
+
+// [Temporary] Called from concurrent Codeware callbacks. Anonymous extracts wake every
+// open candidate. Their eventual owner is established separately from component evidence.
+void AssemblyMark(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                  const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::EntityID entity{};
+    std::uint64_t object{};
+    RED4ext::CName phase;
+    RED4ext::WeakHandle<RED4ext::IScriptable> initialized;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &entity);
+    RED4ext::GetParameter(frame, &object);
+    RED4ext::GetParameter(frame, &phase);
+    RED4ext::GetParameter(frame, &initialized);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (result) {
+        *static_cast<std::uint64_t*>(result) = 0;
+    }
+
+    if (!watch || !watch->trace || generation != watch->assembly ||
+        watch->session.stop_requested()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+    const auto mark = ++trace.sequence;
+
+    // [Temporary] Bound W1 even if another mod repeatedly asks for visual items.
+    if (watch->wardrobe && mark > 4096) {
+        auto expected = watch;
+
+        if (Queue().watch.compare_exchange_strong(expected, nullptr)) {
+            if (const auto sink = watch->sink.lock()) {
+                sink->warn("[Temporary] [W1] watch={} mark limit reached, disarmed", generation);
+            }
+        }
+
+        return;
+    }
+
+    if (result) {
+        *static_cast<std::uint64_t*>(result) = mark;
+    }
+
+    const bool custom = phase == RED4ext::CName("Custom");
+    const bool initialize = phase == RED4ext::CName("Initialize");
+    const bool complete = phase == RED4ext::CName("Reassemble");
+
+    if (!custom && (!entity.hash || !object ||
+                    (!initialize && !complete && phase != RED4ext::CName("Attach") &&
+                     phase != RED4ext::CName("AfterAttach")))) {
+        return;
+    }
+
+    std::unique_lock lock(trace.mutex, std::try_to_lock);
+
+    if (!lock) {
+        ++trace.dropped;
+        return;
+    }
+
+    if (custom) {
+        for (auto& sample : trace.samples) {
+            if (sample.open) {
+                sample.trigger = mark;
+                trace.pending = true;
+            }
+        }
+
+        return;
+    }
+
+    auto slot = std::ranges::find_if(trace.samples, [&](const auto& sample) {
+        return sample.entity.hash == entity.hash && sample.object == object;
+    });
+
+    if (slot == trace.samples.end()) {
+        slot = std::ranges::find(trace.samples, 0, &AssemblySample::object);
+    }
+
+    if (slot == trace.samples.end()) {
+        ++trace.dropped;
+        return;
+    }
+
+    if (initialize) {
+        slot->initialized.Swap(initialized);
+        slot->initializedAt = mark;
+    }
+
+    slot->entity = entity;
+    slot->object = object;
+    slot->trigger = mark;
+    slot->open = initialize || (slot->open && !complete);
+    trace.pending = true;
+}
+
+void AssemblyEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
+                      const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::EntityID entity{};
+    RED4ext::TweakDBID record{};
+    RED4ext::ItemID item{};
+    RED4ext::ItemID dataID{};
+    RED4ext::CString report;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &entity);
+    RED4ext::GetParameter(frame, &record);
+    RED4ext::GetParameter(frame, &item);
+    RED4ext::GetParameter(frame, &dataID);
+    RED4ext::GetParameter(frame, &report);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !generation || watch->assembly != generation || watch->session.stop_requested()) {
+        return;
+    }
+
+    if (const auto sink = watch->sink.lock()) {
+        sink->info("[Temporary] [ATS] watch={} thread={} entity={} record={} seed={} counter={} "
+                   "structure={} flags={} dataRecord={} dataSeed={} dataCounter={} "
+                   "dataStructure={} dataFlags={} {}",
+                   generation, GetCurrentThreadId(), entity.hash, record.value, item.rngSeed,
+                   item.uniqueCounter, item.structure, item.flags, dataID.tdbid.value,
+                   dataID.rngSeed, dataID.uniqueCounter, dataID.structure, dataID.flags,
+                   report.c_str());
+    }
+}
+
 void ExtractionEvidence(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                         const RED4ext::rtti::IType*)
 {
@@ -327,6 +812,102 @@ void PostRegisterTypes()
     watched->flags.isStatic = true;
     watched->SetReturnType("Uint64");
     rtti->RegisterFunction(watched);
+
+    auto* generation = RED4ext::CGlobalFunction::Create("SkinShakerAssemblyWatch",
+                                                        "SkinShakerAssemblyWatch", &AssemblyWatch);
+    generation->flags.isNative = true;
+    generation->flags.isStatic = true;
+    generation->SetReturnType("Uint64");
+    rtti->RegisterFunction(generation);
+
+    auto* wardrobe = RED4ext::CGlobalFunction::Create("SkinShakerWardrobeWatch",
+                                                      "SkinShakerWardrobeWatch", &WardrobeWatch);
+    wardrobe->flags.isNative = true;
+    wardrobe->flags.isStatic = true;
+    wardrobe->SetReturnType("Uint64");
+    rtti->RegisterFunction(wardrobe);
+
+    auto* predict = RED4ext::CGlobalFunction::Create(
+        "SkinShakerPredictAppearance", "SkinShakerPredictAppearance", &PredictAppearance);
+    predict->flags.isNative = true;
+    predict->flags.isStatic = true;
+    predict->AddParam("Uint64", "generation");
+    predict->AddParam("TweakDBID", "root");
+    predict->AddParam("TweakDBID", "record");
+    predict->SetReturnType("String");
+    rtti->RegisterFunction(predict);
+
+    auto* choice = RED4ext::CGlobalFunction::Create("SkinShakerQueueChoice",
+                                                    "SkinShakerQueueChoice", &QueueChoice);
+    choice->flags.isNative = true;
+    choice->flags.isStatic = true;
+    choice->AddParam("Uint64", "generation");
+    choice->AddParam("Uint64", "mark");
+
+    if (choice->AddParam("whandle:IScriptable", "owner")) {
+        choice->AddParam("gameItemID", "item");
+        choice->AddParam("gameItemID", "part");
+        choice->SetReturnType("Bool");
+        rtti->RegisterFunction(choice);
+    }
+
+    auto* request = RED4ext::CGlobalFunction::Create("SkinShakerRequestContext",
+                                                     "SkinShakerRequestContext", &RequestContext);
+    request->flags.isNative = true;
+    request->flags.isStatic = true;
+    request->AddParam("Uint64", "generation");
+    request->SetReturnType("Bool");
+    rtti->RegisterFunction(request);
+
+    auto* token = RED4ext::CGlobalFunction::Create("SkinShakerObjectToken", "SkinShakerObjectToken",
+                                                   &ObjectToken);
+    token->flags.isNative = true;
+    token->flags.isStatic = true;
+    token->AddParam("handle:IScriptable", "instance");
+    token->SetReturnType("Uint64");
+    rtti->RegisterFunction(token);
+
+    auto* origin = RED4ext::CGlobalFunction::Create("SkinShakerComponentOrigin",
+                                                    "SkinShakerComponentOrigin", &ComponentOrigin);
+    origin->flags.isNative = true;
+    origin->flags.isStatic = true;
+    origin->AddParam("handle:entIComponent", "component");
+    origin->SetReturnType("String");
+    rtti->RegisterFunction(origin);
+
+    auto* tags = RED4ext::CGlobalFunction::Create("SkinShakerAssemblyTags",
+                                                  "SkinShakerAssemblyTags", &AssemblyTags);
+    tags->flags.isNative = true;
+    tags->flags.isStatic = true;
+    tags->AddParam("handle:entEntity", "entity");
+    tags->SetReturnType("String");
+    rtti->RegisterFunction(tags);
+
+    auto* mark = RED4ext::CGlobalFunction::Create("SkinShakerAssemblyMark",
+                                                  "SkinShakerAssemblyMark", &AssemblyMark);
+    mark->flags.isNative = true;
+    mark->flags.isStatic = true;
+    mark->AddParam("Uint64", "generation");
+    mark->AddParam("entEntityID", "entity");
+    mark->AddParam("Uint64", "object");
+    mark->AddParam("CName", "phase");
+
+    if (mark->AddParam("whandle:IScriptable", "initialized")) {
+        mark->SetReturnType("Uint64");
+        rtti->RegisterFunction(mark);
+    }
+
+    auto* assembly = RED4ext::CGlobalFunction::Create(
+        "SkinShakerAssemblyEvidence", "SkinShakerAssemblyEvidence", &AssemblyEvidence);
+    assembly->flags.isNative = true;
+    assembly->flags.isStatic = true;
+    assembly->AddParam("Uint64", "generation");
+    assembly->AddParam("entEntityID", "entity");
+    assembly->AddParam("TweakDBID", "record");
+    assembly->AddParam("gameItemID", "item");
+    assembly->AddParam("gameItemID", "dataID");
+    assembly->AddParam("String", "report");
+    rtti->RegisterFunction(assembly);
 
     auto* report = RED4ext::CGlobalFunction::Create(
         "SkinShakerExtractionEvidence", "SkinShakerExtractionEvidence", &ExtractionEvidence);
@@ -586,6 +1167,7 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
 
     if (queue.failure.load() != IngressFailure::None) {
         if (queue.accepting.exchange(false)) {
+            queue.watch.store(nullptr);
             coordinator.Close();
             changed = true;
             LogIngressFailure(queue.failure.load(), queue.events.size(), logger);
@@ -633,6 +1215,11 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
             continue;
         }
 
+        if (raw.kind == RED4ext::CName("Bridge/AssemblyUnavailable")) {
+            logger.warn("[Temporary] [ATS] Incomplete lifecycle callback registration");
+            continue;
+        }
+
         const auto event = Decode(raw);
 
         if (!event) {
@@ -651,6 +1238,10 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
         changed = true;
         LogTransition(raw, *event, coordinator, logger);
 
+        if (event->kind == SessionEnd || event->kind == Pregame || event->kind == SessionBegin) {
+            queue.watch.store(nullptr);
+        }
+
         if (event->kind == PlayerAttached || event->kind == SessionReady) {
             BindOwner(event->epoch, TargetContext::World, logger);
         } else if (event->kind == PreviewOpened || event->kind == PreviewBindingOpportunity) {
@@ -660,6 +1251,7 @@ bool EngineNotificationBridge::Drain(LifecycleCoordinator& coordinator, spdlog::
 
     if (queue.failure.load() != IngressFailure::None) {
         // Discard the remainder and close before permitting any further native work.
+        queue.watch.store(nullptr);
         coordinator.Close();
         changed = true;
         queue.accepting.store(false);
@@ -686,11 +1278,212 @@ std::optional<AppearanceSelectionCommand> EngineNotificationBridge::TakeSelectio
     return std::exchange(queue.selectionCommand, std::nullopt);
 }
 
-void EngineNotificationBridge::WatchTemplate(std::uint64_t path, std::stop_token session,
-                                             const std::shared_ptr<spdlog::logger>& sink)
+void EngineNotificationBridge::WatchTemplate(
+    std::uint64_t path, std::stop_token session, const std::shared_ptr<spdlog::logger>& sink,
+    const IronFixer::AppearanceResolutionPipeline* pipeline,
+    std::span<const IronFixer::LogicalRecordEvidence> records, bool wardrobe)
 {
-    Queue().watch.store(path ? std::make_shared<TemplateWatch>(path, std::move(session), sink)
-                             : nullptr);
+    static std::atomic_uint64_t serial{};
+    auto trace = pipeline ? std::make_shared<AssemblyTrace>(*pipeline) : nullptr;
+
+    if (wardrobe && sink) {
+        LogWardrobeSignatures(*sink);
+    }
+
+    if (trace && !wardrobe) {
+        for (const auto& record : records) {
+            trace->Include(record.recordID);
+        }
+
+        trace->pending = true;
+    }
+
+    Queue().watch.store(path
+                            ? std::make_shared<TemplateWatch>(path, std::move(session), sink,
+                                                              trace ? ++serial : 0, trace, wardrobe)
+                            : nullptr);
+}
+
+void EngineNotificationBridge::SampleAssemblies(ExecutionHost& host)
+{
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !watch->trace || watch->session.stop_requested()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+
+    if (GetCurrentThreadId() != trace.updateThread || (!trace.pending && !trace.dropped)) {
+        return;
+    }
+
+    const auto sink = watch->sink.lock();
+
+    if (!sink) {
+        return;
+    }
+
+    decltype(trace.choices) choices{};
+    std::size_t choiceCount{};
+    decltype(trace.samples) batch{};
+    {
+        std::unique_lock lock(trace.mutex, std::try_to_lock);
+
+        if (!lock) {
+            return;
+        }
+
+        trace.pending = false;
+        choiceCount = std::exchange(trace.choiceCount, 0);
+
+        for (std::size_t index = 0; index < choiceCount; ++index) {
+            choices[index] = std::move(trace.choices[index]);
+        }
+
+        for (std::size_t index = 0; index < batch.size(); ++index) {
+            auto& sample = trace.samples[index];
+
+            if (!sample.trigger) {
+                continue;
+            }
+
+            // Transfer terminal references to the local batch for release outside the lock.
+            if (sample.open) {
+                batch[index] = sample;
+                sample.trigger = 0;
+            } else {
+                batch[index] = std::exchange(sample, AssemblySample{});
+            }
+        }
+    }
+
+    if (const auto dropped = trace.dropped.exchange(0)) {
+        sink->warn("[Temporary] [ATS8] watch={} dropped={} incomplete trace", watch->assembly,
+                   dropped);
+    }
+
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    auto* function = rtti ? rtti->GetFunction("SkinShakerSampleAssembly") : nullptr;
+
+    if (!function && rtti) {
+        function =
+            rtti->GetFunction("SkinShakerSampleAssembly;Uint64EntityIDUint64Uint64IScriptable");
+    }
+
+    const auto* number = rtti ? rtti->GetType("Uint64") : nullptr;
+    const auto* scriptHandle = rtti ? rtti->GetType("handle:IScriptable") : nullptr;
+    const bool ready = function && number && scriptHandle && function->params.Size() == 5 &&
+                       function->returnType &&
+                       function->returnType->type == rtti->GetType("Int32") &&
+                       function->params[0]->type == number &&
+                       function->params[1]->type == rtti->GetType("entEntityID") &&
+                       function->params[2]->type == number && function->params[3]->type == number &&
+                       function->params[4]->type == scriptHandle;
+
+    for (std::size_t index = 0; index < trace.submitted; ++index) {
+        auto& entry = trace.records[index];
+
+        if (!entry.visible && entry.publication->finished.load()) {
+            entry.visible = true;
+            sink->info("[Temporary] [ATS8] watch={} catalogue={} ready={}", watch->assembly,
+                       entry.id.value, entry.publication->source.has_value());
+        }
+    }
+
+    if (choiceCount) {
+        auto* resolve = rtti ? rtti->GetFunction("SkinShakerResolveChoice") : nullptr;
+
+        if (!resolve && rtti) {
+            resolve =
+                rtti->GetFunction("SkinShakerResolveChoice;Uint64Uint64IScriptableItemIDItemID");
+        }
+
+        const auto* itemType = rtti ? rtti->GetType("gameItemID") : nullptr;
+        const bool canResolve =
+            resolve && number && scriptHandle && itemType && resolve->params.Size() == 5 &&
+            resolve->returnType && resolve->returnType->type == rtti->GetType("Int32") &&
+            resolve->params[0]->type == number && resolve->params[1]->type == number &&
+            resolve->params[2]->type == scriptHandle && resolve->params[3]->type == itemType &&
+            resolve->params[4]->type == itemType;
+
+        for (std::size_t index = 0; index < choiceCount; ++index) {
+            if (watch->session.stop_requested() || Queue().watch.load() != watch) {
+                return;
+            }
+
+            auto& choice = choices[index];
+            auto generation = watch->assembly;
+            const auto begin = ++trace.sequence;
+            auto owner = choice.owner.Lock();
+            std::int32_t status = -1;
+            const bool invoked =
+                owner && canResolve &&
+                RED4ext::ExecuteGlobalFunction(resolve->fullName, &status, generation, choice.mark,
+                                               owner, choice.item, choice.part);
+            const auto end = ++trace.sequence;
+            sink->info("[Temporary] [ATS8] watch={} thread={} choice={} begin={} end={} "
+                       "promoted={} ready={} invoked={} status={}",
+                       generation, GetCurrentThreadId(), choice.mark, begin, end,
+                       static_cast<bool>(owner), canResolve, invoked, status);
+        }
+    }
+
+    for (auto& sample : batch) {
+        if (!sample.trigger || watch->session.stop_requested() || Queue().watch.load() != watch) {
+            continue;
+        }
+
+        // A successful lock protects lifetime only. Keep both reads on this verified update.
+        auto generation = watch->assembly;
+        auto begin = ++trace.sequence;
+        auto initialized = sample.initialized.Lock();
+        const bool promoted = static_cast<bool>(initialized);
+        std::int32_t status = -1;
+        const bool invoked = ready && RED4ext::ExecuteGlobalFunction(
+                                          function->fullName, &status, generation, sample.entity,
+                                          sample.object, begin, initialized);
+        const auto end = ++trace.sequence;
+        initialized.Reset();
+        sink->info("[Temporary] [ATS8] watch={} thread={} entity={} object={} trigger={} "
+                   "initializedAt={} promoted={} begin={} end={} invoked={} status={}",
+                   generation, GetCurrentThreadId(), sample.entity.hash, sample.object,
+                   sample.trigger, sample.initializedAt, promoted, begin, end, invoked, status);
+    }
+    // Cold records are eligible only on a future update. Never wait for authored metadata.
+    using namespace IronFixer;
+
+    while (trace.submitted < trace.count && !watch->session.stop_requested()) {
+        auto& entry = trace.records[trace.submitted];
+        entry.publication = std::make_shared<AuthoredRecord>();
+        const RecordAppearanceSource recipe{
+            entry.id,
+            {FactoryCatalogueScope::WeaponAppearances, FactoryCatalogueScope::PartAppearances}};
+        entry.operation = host.Submit(
+            trace.pipeline, recipe, {},
+            [publication = entry.publication, id = entry.id,
+             session = watch->session](AppearanceResolutionPipeline::Outcome outcome) noexcept {
+                if (session.stop_requested()) {
+                    return;
+                }
+
+                if (auto* resolved = std::get_if<AppearanceResolutionResult>(&outcome)) {
+                    if (auto* source = std::get_if<ResolvedAppearanceCatalogue>(resolved);
+                        source && source->record && source->record->recordID == id) {
+                        publication->source.emplace(std::move(*source));
+                    }
+                }
+
+                publication->finished.store(true);
+            });
+
+        if (!entry.operation) {
+            entry.publication->finished.store(true);
+            sink->warn("[Temporary] [ATS8] catalogue admission rejected record={}", entry.id.value);
+        }
+
+        ++trace.submitted;
+    }
 }
 
 void EngineNotificationBridge::Close(LifecycleCoordinator& coordinator) noexcept

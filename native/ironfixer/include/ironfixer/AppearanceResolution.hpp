@@ -44,6 +44,22 @@ struct ResolvedAppearanceCatalogue {
     std::optional<FactoryMatch> match;
 };
 
+/** [Temporary] ATS8 hypotheses for one authored catalogue. None leaves the name unresolved. */
+enum class PredictionBasis : std::uint8_t { Unresolved, Explicit, Tags, RootName, Singleton };
+
+/** [Temporary] Number of matches for the tested selector and its unique name, if any. */
+struct DefinitionPrediction {
+    RED4ext::CName name{};
+    PredictionBasis basis{};
+    std::size_t matches{};
+};
+
+/** [Temporary, ThreadSafe] Predict from copied record and catalogue metadata only.
+ * Test the record name, its visual tags, a supplied root name, then a sole definition.
+ * Never choose among tied matches or modify the input. */
+[[nodiscard]] DefinitionPrediction PredictDefinition(const ResolvedAppearanceCatalogue& source,
+                                                     RED4ext::CName rootName = {});
+
 using AppearanceResolutionResult = std::variant<ResolvedAppearanceCatalogue, AppearancePackage>;
 
 enum class AppearanceRecipeError : std::uint8_t {

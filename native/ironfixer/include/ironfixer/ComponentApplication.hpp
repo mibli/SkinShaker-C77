@@ -86,7 +86,8 @@ struct PreviewLoaderInspection {
 };
 
 /** [Temporary, VerifiedEngineContext] Inspect appearance proxy, controller, preview loader,
- * listener and preset declarations, their ancestry, direct loader declaration types, and bounded
+ * listener and preset declarations, assembly-related weapon and item data members,
+ * their ancestry, direct loader declaration types, and bounded
  * name-filtered native type and global function metadata. Copy signatures, parameter names and
  * flags only. Never invoke a discovered operation, access instance values, instantiate, load
  * resources, enumerate item records, or alter existing startup compatibility/admission. */
