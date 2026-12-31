@@ -1199,6 +1199,78 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
+    // [Temporary] W3b. Start an untreated control before arming one world registration.
+    if (input.action == RED4ext::CName("w3b")) {
+        const auto session = lifecycle.SessionToken();
+
+        if (input.component == RED4ext::CName("stop")) {
+            EngineNotificationBridge::WatchTemplate(0, {}, logger);
+            reply->Publish("[W3b] Trace stopped. No write.");
+            return;
+        }
+
+        const bool arm = input.component == RED4ext::CName("arm");
+        const bool start = input.component == RED4ext::CName("start");
+
+        if (!session || !lifecycle.SessionReady() ||
+            (!start && !arm && input.component != RED4ext::CName("read"))) {
+            reply->Publish("[W3b] Use start, arm or read in a ready session. No write.");
+            return;
+        }
+
+        if (start) {
+            const auto live = ReadLiveAssembly(ItemOwnerContext::World, *session);
+            const auto* weapon = std::get_if<LiveAssemblySnapshot>(&live);
+
+            if (!weapon || weapon->entityTemplate.IsEmpty() || lifecycle.PreviewOpen() ||
+                weapon->identity.item.tdbid != RED4ext::TweakDBID("Items.Preset_Nue_Default")) {
+                reply->Publish("[W3b] Draw Default Nue in the world before start.");
+                return;
+            }
+
+            EngineNotificationBridge::WatchTemplate(weapon->entityTemplate.hash, *session, logger,
+                                                    &authoredPipeline, {},
+                                                    EngineNotificationBridge::TraceMode::Lifecycle);
+            wardrobeSample.reset();
+            wardrobeRead = 0;
+        }
+
+        const auto mark = EngineNotificationBridge::MarkWeaponSelection(*session);
+
+        if (!mark) {
+            reply->Publish("[W3b] Trace inactive. Use start. No write.");
+            return;
+        }
+
+        if (arm) {
+            if (lifecycle.PreviewOpen()) {
+                reply->Publish("[W3b] Arm in the world with Default drawn.");
+                return;
+            }
+
+            const auto code = EngineNotificationBridge::ReadSample(
+                EngineNotificationBridge::Sample::WorldRegistration, wardrobeRead);
+            logger->info("[Temporary] [W3b] arm code={}", code);
+            reply->Publish(code == 1 ? "[W3b] Armed once for Neon registration, 120 seconds."
+                                     : fmt::format("[W3b] Arm refused ({}). Check start, drawn "
+                                                   "Default, equipped Neon and quest tags.",
+                                                   code));
+            return;
+        }
+
+        ++wardrobeRead;
+        const auto stats = EngineNotificationBridge::ReadSample(
+            EngineNotificationBridge::Sample::WorldSelection, wardrobeRead);
+        const auto world =
+            InspectWardrobe(ItemOwnerContext::World, *session, false, !lifecycle.PreviewOpen());
+        const auto summary =
+            fmt::format("[W3b] #{} {} mark={} stats={} {}", wardrobeRead,
+                        EngineNotificationBridge::RegistrationStatus(*session), mark, stats, world);
+        logger->info("[Temporary] {}", summary);
+        reply->Publish(summary);
+        return;
+    }
+
     // [Temporary] W2l. Never enter a cosmetic trial or change equipment.
     if (input.action == RED4ext::CName("w2l")) {
         const auto session = lifecycle.SessionToken();

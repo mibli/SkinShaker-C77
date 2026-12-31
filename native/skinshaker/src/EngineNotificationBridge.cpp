@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <functional>
 #include <mutex>
@@ -65,6 +66,14 @@ struct ForecastEntry {
     bool visible{};
 };
 
+// [Temporary] W3b publishes only IDs and the session-local player token.
+struct WorldRegistration {
+    std::uint64_t owner;
+    RED4ext::ItemID target;
+    RED4ext::ItemID donor;
+    std::chrono::steady_clock::time_point expires;
+};
+
 struct AssemblyTrace {
     explicit AssemblyTrace(const IronFixer::AppearanceResolutionPipeline& pipeline)
         : pipeline(pipeline)
@@ -98,6 +107,7 @@ struct AssemblyTrace {
     // [Temporary] W2n selection is immutable after publication.
     std::optional<EngineNotificationBridge::PreviewSelection> selection;
     std::atomic_bool selected{};
+    std::atomic<std::shared_ptr<const WorldRegistration>> registration;
     bool lifecycleOnly = false;
     // [Temporary] W2h. Only the verified update thread advances the observation window.
     unsigned remainingUpdates = 0;
@@ -835,6 +845,86 @@ void SelectPreviewItem(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*
     }
 }
 
+// [Temporary] Only the verified update may publish a W3b choice. One per watch.
+void ArmRegistration(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                     const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    WorldRegistration choice{};
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &choice.owner);
+    RED4ext::GetParameter(frame, &choice.target);
+    RED4ext::GetParameter(frame, &choice.donor);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!result) {
+        return;
+    }
+
+    auto& accepted = *static_cast<bool*>(result);
+    accepted = false;
+
+    if (!watch || !watch->path || watch->assembly != generation || !watch->trace ||
+        !watch->trace->lifecycleOnly || watch->trace->selection ||
+        watch->session.stop_requested() || watch->trace->updateThread != GetCurrentThreadId() ||
+        !choice.owner || choice.target.flags || choice.donor.flags ||
+        choice.target.tdbid != RED4ext::TweakDBID("Items.Preset_Nue_Neon") ||
+        choice.donor.tdbid != RED4ext::TweakDBID("Items.Preset_Nue_Default")) {
+        return;
+    }
+
+    choice.expires = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+    std::shared_ptr<const WorldRegistration> empty;
+    accepted = watch->trace->registration.compare_exchange_strong(
+        empty, std::make_shared<const WorldRegistration>(choice));
+}
+
+// [Temporary, ThreadSafe] Called by CET before forwarding. No live owner or inventory queries.
+void RegistrationAppearance(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                            const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{}, owner{};
+    RED4ext::ItemID item{}, original{};
+    RED4ext::CName garment;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &owner);
+    RED4ext::GetParameter(frame, &item);
+    RED4ext::GetParameter(frame, &garment);
+    RED4ext::GetParameter(frame, &original);
+    ++frame->code;
+
+    if (!result) {
+        return;
+    }
+
+    auto& output = *static_cast<RED4ext::ItemID*>(result);
+    output = original;
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !watch->trace || generation != watch->assembly ||
+        watch->session.stop_requested() || !garment.IsNone() || original.tdbid.IsValid()) {
+        return;
+    }
+
+    auto& trace = *watch->trace;
+    const auto choice = trace.registration.load();
+
+    if (!choice || choice->owner != owner || !IronFixer::ExactItemIDEqual(choice->target, item) ||
+        std::chrono::steady_clock::now() >= choice->expires || trace.selected.exchange(true)) {
+        return;
+    }
+
+    output = choice->donor;
+
+    if (const auto sink = watch->sink.lock()) {
+        sink->info("[Temporary] [W3b] watch={} mark={} thread={} owner={} target={}/{} donor={}/{} "
+                   "selected",
+                   generation, ++trace.sequence, GetCurrentThreadId(), owner, item.tdbid.value,
+                   item.rngSeed, output.tdbid.value, output.rngSeed);
+    }
+}
+
 // [Temporary, ThreadSafe] W2h joins CET value arguments to the ATS sequence.
 // Ignore stale callbacks and never resolve an owner or query transactions on this thread.
 void TransactionObservation(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
@@ -1037,6 +1127,30 @@ void PostRegisterTypes()
     selectPreview->AddParam("gameItemID", "original");
     selectPreview->SetReturnType("gameItemID");
     rtti->RegisterFunction(selectPreview);
+
+    auto* arm = RED4ext::CGlobalFunction::Create("SkinShakerArmRegistration",
+                                                 "SkinShakerArmRegistration", &ArmRegistration);
+    arm->flags.isNative = true;
+    arm->flags.isStatic = true;
+    arm->AddParam("Uint64", "generation");
+    arm->AddParam("Uint64", "owner");
+    arm->AddParam("gameItemID", "target");
+    arm->AddParam("gameItemID", "donor");
+    arm->SetReturnType("Bool");
+    rtti->RegisterFunction(arm);
+
+    auto* registration = RED4ext::CGlobalFunction::Create("SkinShakerRegistrationAppearance",
+                                                          "SkinShakerRegistrationAppearance",
+                                                          &RegistrationAppearance);
+    registration->flags.isNative = true;
+    registration->flags.isStatic = true;
+    registration->AddParam("Uint64", "generation");
+    registration->AddParam("Uint64", "owner");
+    registration->AddParam("gameItemID", "item");
+    registration->AddParam("CName", "garment");
+    registration->AddParam("gameItemID", "original");
+    registration->SetReturnType("gameItemID");
+    rtti->RegisterFunction(registration);
 
     auto* observation = RED4ext::CGlobalFunction::Create("SkinShakerTransactionObservation",
                                                          "SkinShakerTransactionObservation",
@@ -1566,7 +1680,7 @@ std::uint64_t EngineNotificationBridge::MarkWeaponSelection(const std::stop_toke
 {
     const auto watch = Queue().watch.load();
 
-    if (!watch || watch->path || !watch->trace || !watch->trace->lifecycleOnly ||
+    if (!watch || !watch->trace || watch->trace->selection || !watch->trace->lifecycleOnly ||
         watch->session != session || session.stop_requested() ||
         watch->trace->updateThread != GetCurrentThreadId()) {
         return 0;
@@ -1589,6 +1703,27 @@ std::uint64_t EngineNotificationBridge::MarkWeaponSelection(const std::stop_toke
     return 0;
 }
 
+const char* EngineNotificationBridge::RegistrationStatus(const std::stop_token& session)
+{
+    const auto watch = Queue().watch.load();
+
+    if (!watch || !watch->trace || watch->session != session || session.stop_requested()) {
+        return "inactive";
+    }
+
+    const auto choice = watch->trace->registration.load();
+
+    if (!choice) {
+        return "control";
+    }
+
+    if (watch->trace->selected.load()) {
+        return "selected";
+    }
+
+    return std::chrono::steady_clock::now() >= choice->expires ? "expired" : "waiting";
+}
+
 std::int32_t EngineNotificationBridge::ReadSample(Sample kind, std::uint64_t sample)
 {
     const auto watch = Queue().watch.load();
@@ -1599,13 +1734,15 @@ std::int32_t EngineNotificationBridge::ReadSample(Sample kind, std::uint64_t sam
     }
 
     auto* rtti = RED4ext::CRTTISystem::Get();
-    const bool stats = kind == Sample::WeaponStats;
-    auto* method = rtti ? rtti->GetFunction(stats ? "SkinShakerWeaponStats;Uint64"
-                                                  : "SkinShakerWardrobeSets;Uint64")
-                        : nullptr;
+    const char* name = kind == Sample::WorldRegistration ? "SkinShakerWorldRegistration"
+                       : kind == Sample::WorldSelection  ? "SkinShakerWorldSelection"
+                       : kind == Sample::WeaponStats     ? "SkinShakerWeaponStats"
+                                                         : "SkinShakerWardrobeSets";
+    auto* method =
+        rtti ? rtti->GetFunction(RED4ext::CName(fmt::format("{};Uint64", name).c_str())) : nullptr;
 
     if (!method && rtti) {
-        method = rtti->GetFunction(stats ? "SkinShakerWeaponStats" : "SkinShakerWardrobeSets");
+        method = rtti->GetFunction(RED4ext::CName(name));
     }
 
     if (!method || method->params.Size() != 1 || !method->params[0] ||

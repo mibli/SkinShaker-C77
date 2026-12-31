@@ -518,3 +518,22 @@ All 14 Military snapshots had the same five installed parts and 39 component row
 - Marks 312–322 placed the substitution before conversion. World flags were 0, preview flags 1. The puppet resolved its own item. Its item and entity stats both referenced the preview EntityID with seven detail entries versus 201 on the world target. The trace did not distinguish reuse from a fresh inventory copy.
 
 **Open risk and W3.** A world replacement could change the gameplay weapon. A copied record alone does not establish installed instance state. Giving even temporary items could trigger acquisition, iconic or quest logic. Observe the Quest tag as a potential exclusion signal. Its absence cannot establish safety. ScheduleAppearanceChange was discovered by reflection only. E25 used ChangeItemAppearanceByName. First trace natural world selection, ownership, equipment notifications, mounted identity, attachments and stats without substituting, cloning or granting items.
+
+### W3–W3b • World weapon identity and equipment registration
+
+**[Temporary] W3, natural draws.** In `dist/logs/w3` watch 2, all five right-hand draws carried the same physical ItemID within each draw through SetSlotActiveItem, the state machine's GetSlotActiveItem, EquipStart.SetItemID, SetRightHandItemParam and HandleWeaponEquip. Of 21 observed weapon GetVisualItemInSlot calls, ten came from diagnostic reads and eleven from the inventory paperdoll (six equip, five unequip). No independent world call was observed. Native paths can bypass these observers.
+
+- The new Neon Nue had a generated GimletEye scope and a different seed from W2n. It shared the Default Nue's live body provider. The preset record alone did not identify the composition.
+- At read 10 the wheel still reported Default while the hand and mounted entity agreed on Neon. The transaction slot's active ID stayed Military Grad across 197 world samples. After loading the new save in W3b, it matched the initially drawn Default Nue and stayed there across 210 samples, including Neon draws. A value retained from loading is plausible. Verify the mounted object and exact item per owner and hand.
+- All three populated slots, including Panam's Grad, reported Quest=false. Creating Neon during setup triggered an inventory addition. Equipment removal and re-registration during watch 2 produced no observed inventory addition or removal. Quest is insufficient for detecting iconics. Acquisition side effects remain untested.
+
+**[Temporary] W3b, registration control.** In `dist/logs/w3b` watch 3, CET forwarded OnItemAddedToEquipmentSlot for the same physical Neon through the same wrapper twice. Both returned true. The control forwarded an empty appearance item (179–180). The one-shot supplied the owned Default world ID (840–842). CET reconstructs optional arguments, so the control covers that forwarding path.
+
+| Registration | World entity | First Extract | First Reassemble | Mounted body |
+|---|---|---|---|---|
+| Control | 10120506 | 183 | 261 | neon2 |
+| Default donor | 10120523 | 848 | 923 | neon2 |
+
+The second entity reassembled before Attach at 1056. Against control read 2, reads 5–8 matched all 40 logged component rows, five installed identities including GimletEye, and 36 sampled entity/item stat rows including available modifiers. The world slot appearance ID stayed empty. Even with fresh construction, this argument produced no observable cosmetic change on this pair. No direct EquipStart substitution was attempted.
+
+**Next review.** Preserve the gameplay item. Compare [legacy preview acquisition](native-preview-donor.md) with authored resources and DMR finish changes. Separate obtaining a look from applying and restoring it on an identified destination. Review reusable donor data, availability before inventory opens, and complete body changes that retain attachments. Test the design against two simultaneous hands with identical records and different seeds. Defer parallel inventories and global Initialize or anonymous Extract writes while ownership, cost and side effects remain unresolved.

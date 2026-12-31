@@ -546,6 +546,20 @@ public class SkinShakerInventoryCallback extends InventoryScriptCallback {
   public let binding: Int32;
   public let owner: EntityID;
 
+  // [Temporary] W3. Copy only the notification values from the bound world inventory.
+  public func OnItemAdded(item: ItemID, itemData: wref<gameItemData>, flaggedAsSilent: Bool) -> Void {
+    let unknown: wref<GameObject>;
+    SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"W3InventoryAdded", unknown, item,
+      "epoch=" + IntToString(this.epoch) + " binding=" + IntToString(this.binding) + " silent=" + ToString(flaggedAsSilent), false);
+  }
+
+  public func OnItemRemoved(item: ItemID, difference: Int32, currentQuantity: Int32) -> Void {
+    let unknown: wref<GameObject>;
+    SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"W3InventoryRemoved", unknown, item,
+      "epoch=" + IntToString(this.epoch) + " binding=" + IntToString(this.binding)
+      + " delta=" + IntToString(difference) + " remaining=" + IntToString(currentQuantity), false);
+  }
+
   public func OnPartRemoved(partID: ItemID, formerItemID: ItemID) -> Void {
     SkinShakerNotify(n"Inventory/PartRemoved", this.epoch, 1, this.binding, this.owner, formerItemID, partID);
   }
@@ -1213,8 +1227,8 @@ public final const func GetItemInEquipSlot(areaType: gamedataEquipmentArea, slot
   let target = wrappedMethod(areaType, slotIndex);
   let generation = SkinShakerWardrobeWatch();
 
-  if generation != 0ul && slotIndex == 0 {
-    SkinShakerWardrobeTrace(generation, n"W2cEquipSlot", this.m_owner, target, "area=" + ToString(areaType), false);
+  if generation != 0ul && Equals(areaType, gamedataEquipmentArea.Weapon) {
+    SkinShakerWardrobeTrace(generation, n"W3EquipSlot", this.m_owner, target, "index=" + IntToString(slotIndex), false);
   }
 
   return target;
@@ -1309,6 +1323,14 @@ public static func SkinShakerMountedStats(generation: Uint64, sample: Uint64, ow
   let entity = weapon.GetEntityID();
   let root = ItemID.GetTDBID(item);
   let prefix = "phase=W2n read=" + ToString(sample) + " context=" + context;
+  let installed: array<InnerItemData>;
+  data.GetItemParts(installed);
+
+  for entry in installed {
+    SkinShakerAssemblyEvidence(generation, entity, root, item, InnerItemData.GetItemID(entry),
+      prefix + " installed=" + TDBID.ToStringDEBUG(InnerItemData.GetSlotID(entry)));
+  }
+
   let scope: ItemID;
   let part: InnerItemData;
   let scopeReport = " scope=absent";
@@ -1376,5 +1398,168 @@ public static func SkinShakerMountedStats(generation: Uint64, sample: Uint64, ow
     }
   }
 
+  return 1;
+}
+
+// [Temporary] W3. Observe the hand assignment, state-machine choice and gameplay consumer.
+// No extra equipment queries from state-machine or inventory callbacks.
+@wrapMethod(EquipmentSystemPlayerData)
+private final func SetSlotActiveItem(slot: EquipmentManipulationRequestSlot, item: ItemID) -> Void {
+  if Equals(slot, EquipmentManipulationRequestSlot.Right) || Equals(slot, EquipmentManipulationRequestSlot.Both) {
+    SkinShakerWardrobeTrace(SkinShakerWardrobeWatch(), n"W3SetHand", this.m_owner, item,
+      "slot=" + ToString(slot) + " owner=" + ToString(SkinShakerObjectToken(this.m_owner)), false);
+  }
+
+  wrappedMethod(slot, item);
+}
+
+@wrapMethod(EquipmentBaseTransition)
+protected final const func GetSlotActiveItem(const scriptInterface: ref<StateGameScriptInterface>, stateMachineInstanceData: StateMachineInstanceData) -> ItemID {
+  let item = wrappedMethod(scriptInterface, stateMachineInstanceData);
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul && IsDefined(this as EquipCycleInitEvents) {
+    SkinShakerWardrobeTrace(generation, n"W3Transition", scriptInterface.executionOwner, item,
+      "machine=" + NameToString(stateMachineInstanceData.referenceName)
+      + " owner=" + ToString(SkinShakerObjectToken(scriptInterface.executionOwner)), false);
+  }
+
+  return item;
+}
+
+@wrapMethod(EquipmentBaseTransition)
+protected final const func HandleWeaponEquip(scriptInterface: ref<StateGameScriptInterface>, stateContext: ref<StateContext>, stateMachineInstanceData: StateMachineInstanceData, item: ItemID, isLeftWeapon: Bool) -> Void {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation != 0ul && !isLeftWeapon {
+    SkinShakerWardrobeTrace(generation, n"W3GameplayEquip", scriptInterface.executionOwner, item,
+      "owner=" + ToString(SkinShakerObjectToken(scriptInterface.executionOwner)), false);
+  }
+
+  wrappedMethod(scriptInterface, stateContext, stateMachineInstanceData, item, isLeftWeapon);
+}
+
+// [Temporary, VerifiedEngineContext] Bracket diagnostic getter calls so they cannot be
+// mistaken for natural visual selection. Return the number of mounted stat samples.
+public static func SkinShakerWorldSelection(sample: Uint64) -> Int32 {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation == 0ul || !SkinShakerRequestContext(generation) {
+    return -1;
+  }
+
+  let game = GetGameInstance();
+  let player = GetPlayer(game);
+  let transaction = GameInstance.GetTransactionSystem(game);
+
+  if !IsDefined(player) || !IsDefined(transaction) {
+    return -2;
+  }
+
+  let equipment = EquipmentSystem.GetData(player);
+
+  if !IsDefined(equipment) {
+    return -2;
+  }
+
+  let area = gamedataEquipmentArea.Weapon;
+  let right = t"AttachmentSlots.WeaponRight";
+  let label = "read=" + ToString(sample) + " owner=" + ToString(SkinShakerObjectToken(player));
+  let empty: ItemID;
+  SkinShakerWardrobeTrace(generation, n"W3ReadBegin", player, empty, label, false);
+  let index = 0;
+
+  for item in EquipmentSystem.GetItemsInArea(player, area) {
+    let report = label + " index=" + IntToString(index);
+    let returned = ItemID.None();
+
+    if ItemID.IsValid(item) {
+      let data: ref<gameItemData> = transaction.GetItemData(player, item);
+
+      if IsDefined(data) {
+        returned = data.GetID();
+        let id = data.GetStatsObjectID();
+        report += " quest=" + ToString(data.HasTag(n"Quest")) + " stats=" + ToString(id.entityHash) + "/" + ToString(id.idType);
+      }
+    }
+
+    SkinShakerAssemblyEvidence(generation, player.GetEntityID(), ItemID.GetTDBID(item), item, returned, "phase=W3Slot " + report);
+    index += 1;
+  }
+
+  SkinShakerWardrobeTrace(generation, n"W3Area", player, equipment.GetActiveItem(area), label, false);
+  SkinShakerWardrobeTrace(generation, n"W3Wheel", player, equipment.GetActiveWeapon(), label, false);
+  SkinShakerWardrobeTrace(generation, n"W3Hand", player, equipment.GetSlotActiveWeapon(), label, false);
+  SkinShakerWardrobeTrace(generation, n"W3Visual", player, equipment.GetVisualItemInSlot(area, right, true), label, false);
+  SkinShakerWardrobeTrace(generation, n"W3ReadEnd", player, empty, label, false);
+  return SkinShakerWeaponStats(sample);
+}
+
+// [Temporary] W3b. Only pass copied values between the update thread and CET.
+public static native func SkinShakerArmRegistration(generation: Uint64, owner: Uint64, target: ItemID, donor: ItemID) -> Bool
+public static native func SkinShakerRegistrationAppearance(generation: Uint64, owner: Uint64, item: ItemID, garment: CName, original: ItemID) -> ItemID
+
+// [Temporary, VerifiedEngineContext] Pin the unique equipped Neon target and the drawn
+// Default donor for this watch. No item creation, equipment or transaction writes.
+public static func SkinShakerWorldRegistration(sample: Uint64) -> Int32 {
+  let generation = SkinShakerWardrobeWatch();
+
+  if generation == 0ul || !SkinShakerRequestContext(generation) {
+    return -1;
+  }
+
+  let game = GetGameInstance();
+  let player = GetPlayer(game);
+  let transaction = GameInstance.GetTransactionSystem(game);
+
+  if !IsDefined(player) || !IsDefined(transaction) {
+    return -2;
+  }
+
+  let weapon = transaction.GetItemInSlot(player, t"AttachmentSlots.WeaponRight") as WeaponObject;
+
+  if !IsDefined(weapon) || ItemID.GetTDBID(weapon.GetItemID()) != t"Items.Preset_Nue_Default" {
+    return -5;
+  }
+
+  let target: ItemID;
+  let donor: ItemID;
+
+  for item in EquipmentSystem.GetItemsInArea(player, gamedataEquipmentArea.Weapon) {
+    if ItemID.GetTDBID(item) == t"Items.Preset_Nue_Neon" {
+      if ItemID.IsValid(target) {
+        return -6;
+      }
+
+      target = item;
+    }
+
+    if item == weapon.GetItemID() {
+      donor = item;
+    }
+  }
+
+  if !ItemID.IsValid(target) || !ItemID.IsValid(donor) {
+    return -7;
+  }
+
+  let targetData: ref<gameItemData> = transaction.GetItemData(player, target);
+  let donorData: ref<gameItemData> = transaction.GetItemData(player, donor);
+
+  if !IsDefined(targetData) || !IsDefined(donorData)
+    || targetData.GetID() != target || donorData.GetID() != donor {
+    return -8;
+  }
+
+  if targetData.HasTag(n"Quest") || donorData.HasTag(n"Quest") {
+    return -9;
+  }
+
+  if !SkinShakerArmRegistration(generation, SkinShakerObjectToken(player), target, donor) {
+    return -10;
+  }
+
+  SkinShakerAssemblyEvidence(generation, player.GetEntityID(), ItemID.GetTDBID(target), target, donor,
+    "phase=W3bArmed afterRead=" + ToString(sample));
   return 1;
 }
