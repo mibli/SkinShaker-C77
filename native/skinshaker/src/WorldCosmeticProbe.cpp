@@ -78,7 +78,7 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
-// [Temporary] AXL9b. Capture both right-hand slots on the same update, even after inventory close.
+// [Temporary] AXL10b. Capture both right-hand slots on the same update, even after inventory close.
 std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
                                                           const LifecycleCoordinator& lifecycle,
                                                           const std::stop_token& command)
@@ -91,7 +91,7 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
     if (step == CName("stop")) {
         if (session && compositionSession == *session) {
             const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 0);
-            logger->info("[Temporary] [AXL9b] release code={}", code);
+            logger->info("[Temporary] [AXL10b] release code={}", code);
         }
 
         fittedPreview = {};
@@ -126,6 +126,9 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
                                                 EngineNotificationBridge::TraceMode::Lifecycle);
         compositionSession = *session;
         compositionSample = 0;
+        previewTemplate = current->assembly.entityTemplate.hash;
+        finishPass = 0;
+        packagePending = false;
     } else if (compositionSession != *session) {
         return "Use start in the world, read in either context, or stop.";
     }
@@ -148,33 +151,45 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
         }
 
         if (!inventory || inventory->stop_requested() ||
-            (!load && fittedPreview != *inventory) || duplicateMesh || automaticMeshTrial ||
-            command.stop_requested() || session->stop_requested()) {
+            ((finishPass || !load) && fittedPreview != *inventory) || duplicateMesh ||
+            automaticMeshTrial || command.stop_requested() || session->stop_requested()) {
             return "Need the same open inventory and no other trial. No dispatch.";
         }
 
         if (rail) {
-            if (dispatchedSession != *session) {
-                return "Apply the preview finish first. No replay.";
+            if (!finishPass || railAttempted || packagePending) {
+                return "One rail replay after each apply, before loading again. No replay.";
             }
 
-            // Consume permission before entering the engine, even if the outcome is uncertain.
-            fittedPreview = {};
+            railAttempted = true;
             const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 4);
 
             if (code != 1) {
                 return fmt::format("Scope replay failed, code={}. Stop here.", code);
             }
 
-            return "ScopeData call returned. Check the rail before closing inventory, then read.";
+            return "ScopeData call returned. Check the rail, then read.";
         }
 
-        if (dispatchedSession == *session) {
-            return "Already dispatched. Read, replay the rail once or stop.";
+        if (finishPass >= 3) {
+            return "Three requests dispatched. Read or stop.";
         }
 
+        if (load == packagePending) {
+            return packagePending ? "Package already requested. Check before applying."
+                                  : "Load the next package first.";
+        }
+
+        if (load && finishPass) {
+            // Each extraction gets a fresh generation and a single detached attachment batch.
+            EngineNotificationBridge::WatchTemplate(previewTemplate, *session, logger, &authoredPipeline,
+                                                    {}, EngineNotificationBridge::TraceMode::Lifecycle);
+        }
+
+        const auto* finish = finishPass == 1 ? "Default" : "Neon2";
+        const auto loadMode = finishPass == 0 ? 1 : finishPass == 1 ? 5 : 6;
         const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest,
-                                                               load ? 1 : check ? 2 : 3);
+                                                               load ? loadMode : check ? 2 : 3);
 
         if (code == 0 && check) {
             return "Waiting for packages. Repeat check.";
@@ -186,20 +201,42 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
 
         if (load) {
             fittedPreview = *inventory;
-            return "Requests submitted. Run check.";
+            packagePending = true;
+            return fmt::format("Pass {} requested {}. Run check.", finishPass + 1, finish);
         }
 
         if (apply) {
             dispatchedSession = *session;
-            return "Preview request dispatched once. Wait for the model, then read.";
+            railAttempted = false;
+            packagePending = false;
+            ++finishPass;
+            return fmt::format("Pass {} dispatched {}. Wait for the model, then read.", finishPass, finish);
         }
 
-        return "Both attachments verified. Ready to apply once.";
+        return fmt::format("Both attachments verified for {}. Ready to apply once.", finish);
     }
 
     const auto sample = ++compositionSample;
     const auto world = EngineNotificationBridge::ReadSample(Sample::WorldComponents, sample);
     const auto preview = EngineNotificationBridge::ReadSample(Sample::PreviewComponents, sample);
+
+    // A visually restored item can still have a self override in the transaction slot.
+    if (preview > 0) {
+        const auto slots = ReadAttachedSlots(ItemOwnerContext::InventoryPreview, *session);
+
+        if (const auto* attached = std::get_if<AttachedSlots>(&slots)) {
+            for (const auto& row : attached->rows) {
+                if (row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight")) {
+                    logger->info("[Temporary] [AXL10b] sample={} previewEntity={} physical={} "
+                                 "active={} spawning={} appearance={}",
+                                 sample, row.entity.hash, row.objectItem ? ItemText(*row.objectItem) : "none",
+                                 ItemText(row.active), ItemText(row.spawning), ItemText(row.appearance));
+                }
+            }
+        } else {
+            logger->info("[Temporary] [AXL10b] sample={} preview slot unavailable", sample);
+        }
+    }
 
     return fmt::format("#{} mark={} open={} world={} preview={}. {}", sample, mark,
                        lifecycle.PreviewOpen(), world, preview,

@@ -257,13 +257,13 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         action.hash = command->definition;
                         RED4ext::CName component;
                         component.hash = command->component;
-                        // [Temporary] AXL9b. Report after dequeue, outside the ingress lock.
+                        // [Temporary] AXL10b. Report after dequeue, outside the ingress lock.
                         using namespace std::chrono;
                         const auto begin = steady_clock::now();
 
                         if (command->ingressThread) {
                             state.resolutionLogger->info(
-                                "[Temporary] [AXL9b] begin step={} ingressThread={} updateThread={} "
+                                "[Temporary] [AXL10b] begin step={} ingressThread={} updateThread={} "
                                 "ingressUs={} queueUs={}",
                                 component.hash, command->ingressThread, GetCurrentThreadId(),
                                 duration_cast<microseconds>(command->queued - command->entered).count(),
@@ -277,7 +277,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         if (command->ingressThread) {
                             const auto elapsed = steady_clock::now() - begin;
                             state.resolutionLogger->info(
-                                "[Temporary] [AXL9b] end step={} executionUs={}", component.hash,
+                                "[Temporary] [AXL10b] end step={} executionUs={}", component.hash,
                                 duration_cast<microseconds>(elapsed).count());
                         }
                     } else {

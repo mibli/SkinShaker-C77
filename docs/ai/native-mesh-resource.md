@@ -730,3 +730,41 @@ tweak above. Use CET action `axl9b`. Start in world, open inventory, read,
 load, check until ready, apply, read, rail if missing, read, close, read,
 reopen, read and stop. Use a disposable save and exit without saving.
 Stop leaves the substitution in place. Next test restoration and reapplication.
+
+### AXL10–AXL10b • Returning to self and switching private finishes
+
+**[Temporary] AXL10.** After fitted Neon2, passing the preview physical ID
+as its own visual ID restored the original right-hand appearanceItemID.
+No Extract or Reassemble was observed before the next read 36 seconds later.
+Preview 10120405 still had the private alias and the same 62 component
+objects. Manual unequip and re-equip created preview 10120511. All 84
+original descriptors returned, including 22 repeated identity tuples.
+Among six installed IDs only the Receiver counter changed (22293 to 22319).
+All 60 world objects and logged properties matched throughout.
+
+**AXL10b.** Keep the original scope and muzzle resource references and
+definition names. After the first extraction all attached components carry
+the body stamp. For each switch decode fresh packages, match each attachment
+member once on the current weapon and publish once under a fresh watch.
+The two alias entries select neon2 and default on the same Nue provider.
+
+| Preview 10120404 | Apply execution | Begin to Reassemble | Rail execution |
+|---|---:|---:|---:|
+| Neon2 | 3090 µs | 20 ms | 197 µs |
+| Private Default | 3259 µs | 20 ms | 203 µs |
+| Neon2 again | 3842 µs | 20 ms | 210 µs |
+
+Each switch retained 11 core objects and replaced 51 appearance members.
+All 22 attachment identities and checked visual properties matched and all
+six installed IDs were stable. The orange passes matched on all 62 descriptors.
+Silver matched all 29 stock whole-body descriptors but kept the private alias,
+62 components and zero repeated tuples. ScopeData replay restored the rail
+on each pass. The same 60 world objects and descriptors survived eight reads.
+This demonstrates switching on one fitted preview, with vanilla restoration
+still open. Timings exclude preparation, queue delay and final rendering.
+
+**Replay this checkpoint.** Pair the DLL and scripts with the [Neon2](../../tools/axl7/SkinShaker-AXL7.yaml)
+and [silver](../../tools/axl10b/SkinShaker-AXL10b.yaml) tweaks. On a disposable
+save draw the fitted Default Nue, start `axl10b` in world, open inventory
+and read. Repeat load, check until ready, apply, read, rail if missing and
+read for each of the three passes. Stop in inventory and exit without saving.

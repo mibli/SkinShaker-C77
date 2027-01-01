@@ -5,7 +5,7 @@ import IronFixer.FittedAttachments
 import IronFixer.PackageSample
 import IronFixer.MountedPart
 
-// [Temporary] AXL9b. Publish on the verified update thread, take once in the matching extraction.
+// [Temporary] AXL10b. Publish on the verified update thread, take once in the matching extraction.
 public static native func SkinShakerPublishAttachments(generation: Uint64, attachments: ref<IScriptable>) -> Bool
 public static native func SkinShakerTakeAttachments(generation: Uint64) -> ref<IScriptable>
 
@@ -708,7 +708,7 @@ public class SkinShakerNotificationService extends ScriptableService {
 
   // [Temporary, Resource/Load] Edit only this callback-local vanilla root before postload.
   // Never append to an already published template or replace another mod's entries.
-  private cb func OnAXL9bRootLoad(evt: ref<ResourceEvent>) -> Void {
+  private cb func OnAXL10bRootLoad(evt: ref<ResourceEvent>) -> Void {
     let path = ResRef.GetHash(r"base\\weapons\\weapon_root.ent");
 
     if ResRef.GetHash(evt.GetPath()) != path {
@@ -729,6 +729,9 @@ public class SkinShakerNotificationService extends ScriptableService {
     entry.appearanceName = n"neon2";
     entry.appearanceResource = reference;
     ArrayPush(root.appearances, entry);
+    entry.name = n"if_axl10b_silver";
+    entry.appearanceName = n"default";
+    ArrayPush(root.appearances, entry);
   }
 
   private cb func OnLoad() -> Void {
@@ -737,7 +740,7 @@ public class SkinShakerNotificationService extends ScriptableService {
       this.Register(n"Session/BeforeEnd", n"OnBeforeEnd");
     if this.enabled {
       let rootLoad = GameInstance.GetCallbackSystem()
-        .RegisterCallback(n"Resource/Load", this, n"OnAXL9bRootLoad");
+        .RegisterCallback(n"Resource/Load", this, n"OnAXL10bRootLoad");
 
       if IsDefined(rootLoad) && rootLoad.IsRegistered() {
         rootLoad.AddTarget(ResourceTarget.Path(r"base\\weapons\\weapon_root.ent"));
@@ -1008,10 +1011,11 @@ public class SkinShakerNotificationService extends ScriptableService {
     }
 
     let group = builder.GetAppearance();
+    let expected = Equals(builder.GetAppearanceName(), n"if_axl10b_silver") ? n"default" : n"neon2";
 
     if !IsDefined(group) || !IsDefined(group.GetResource()) || !IsDefined(group.GetDefinition())
       || ResRef.GetHash(group.GetResource().path) != ResRef.GetHash(r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app")
-      || NotEquals(group.GetDefinition().name, n"neon2") {
+      || NotEquals(group.GetDefinition().name, expected) {
       return " wrong main";
     }
 
@@ -1037,11 +1041,11 @@ public class SkinShakerNotificationService extends ScriptableService {
 
     let generation = SkinShakerAssemblyWatch();
     if generation != 0ul {
-      if Equals(builder.GetAppearanceName(), n"if_axl7_fitted") {
+      if Equals(builder.GetAppearanceName(), n"if_axl7_fitted") || Equals(builder.GetAppearanceName(), n"if_axl10b_silver") {
         let empty: ItemID;
         let detail = this.AppendAttachments(builder, generation);
         SkinShakerAssemblyEvidence(generation, builder.GetEntityID(), builder.GetRecordID(), empty, empty,
-          "phase=AXL9bExtract" + detail);
+          "phase=AXL10bExtract alias=" + NameToString(builder.GetAppearanceName()) + detail);
       }
 
       this.AssemblyExtract(builder, generation);
@@ -1645,7 +1649,7 @@ public static func SkinShakerWorldRegistration(sample: Uint64) -> Int32 {
   return 1;
 }
 
-// [Temporary] AXL9b. Hold only pending reads on the player, never live component handles.
+// [Temporary] AXL10b. Hold only pending reads on the player, never live component handles.
 public class SkinShakerNueObservation extends IScriptable {
   private let generation: Uint64;
   private let samples: array<ref<PackageSample>>;
@@ -1653,17 +1657,42 @@ public class SkinShakerNueObservation extends IScriptable {
   private let verified: Bool;
   private let target: wref<WeaponObject>;
 
-  // [Verified update] Request the stock body and both mounted providers once.
-  public func Begin(generation: Uint64, weapon: ref<WeaponObject>, scope: ResRef, scopeFinish: CName, muzzle: ResRef, muzzleFinish: CName) -> Void {
-    this.generation = generation;
+  private let scope: ResRef;
+  private let scopeFinish: CName;
+  private let muzzle: ResRef;
+  private let muzzleFinish: CName;
+  public let currentAlias: CName;
+  public let nextAlias: CName;
+  public let finish: CName;
+
+  // [Verified update] Capture the original providers before extraction replaces their stamps.
+  public func Capture(weapon: ref<WeaponObject>, scope: ResRef, scopeFinish: CName, muzzle: ResRef, muzzleFinish: CName) -> Void {
     this.target = weapon;
+    this.scope = scope;
+    this.scopeFinish = scopeFinish;
+    this.muzzle = muzzle;
+    this.muzzleFinish = muzzleFinish;
+  }
+
+  // [Verified update] Require the same weapon and the previously requested appearance.
+  public func IsCurrent(weapon: ref<WeaponObject>) -> Bool {
+    let target: ref<WeaponObject> = this.target;
+    return Equals(target, weapon) && Equals(weapon.GetCurrentAppearanceName(), this.currentAlias);
+  }
+
+  // [Verified update] Load new detached packages for every pass.
+  public func Begin(generation: Uint64, silver: Bool) -> Void {
+    this.generation = generation;
+    this.verified = false;
+    this.nextAlias = silver ? n"if_axl10b_silver" : n"if_axl7_fitted";
+    this.finish = silver ? n"default" : n"neon2";
     let body = new PackageSample();
     let optic = new PackageSample();
     let power = new PackageSample();
     this.root = GameInstance.GetResourceDepot().LoadResource(r"base\\weapons\\weapon_root.ent");
-    body.Begin(r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app", n"neon2", n"None");
-    optic.Begin(scope, scopeFinish, n"Scope");
-    power.Begin(muzzle, muzzleFinish, n"Power Module");
+    body.Begin(r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app", this.finish, n"None");
+    optic.Begin(this.scope, this.scopeFinish, n"Scope");
+    power.Begin(this.muzzle, this.muzzleFinish, n"Power Module");
     this.samples = [body, optic, power];
   }
 
@@ -1671,16 +1700,19 @@ public class SkinShakerNueObservation extends IScriptable {
     let empty: ItemID;
     let physical = weapon.GetItemID();
     SkinShakerAssemblyEvidence(this.generation, weapon.GetEntityID(), ItemID.GetTDBID(physical),
-      physical, empty, "phase=AXL9b " + report);
+      physical, empty, "phase=AXL10b " + report);
   }
 
   // [Verified update] Check the private alias and live attachments again before handoff.
   public func Compare(generation: Uint64, weapon: ref<WeaponObject>, scope: ResRef, scopeFinish: CName,
     muzzle: ResRef, muzzleFinish: CName, apply: Bool) -> Int32 {
-    let target: ref<WeaponObject> = this.target;
+    let combined = NotEquals(this.currentAlias, n"None");
 
-    if NotEquals(target, weapon) || generation != this.generation || !this.samples[1].Matches(scope, scopeFinish)
-      || !this.samples[2].Matches(muzzle, muzzleFinish) {
+    if !this.IsCurrent(weapon) || generation != this.generation || ArraySize(this.samples) != 3 {
+      return -32;
+    }
+
+    if !combined && (!this.samples[1].Matches(scope, scopeFinish) || !this.samples[2].Matches(muzzle, muzzleFinish)) {
       return -32;
     }
 
@@ -1701,13 +1733,13 @@ public class SkinShakerNueObservation extends IScriptable {
     let template = this.root.GetResource() as entEntityTemplate;
 
     if !IsDefined(template) || ResRef.GetHash(template.path) != ResRef.GetHash(weapon.GetTemplatePath())
-      || ArraySize(template.appearances) != 1 {
+      || ArraySize(template.appearances) != 2 {
       return -24;
     }
 
-    let mapped = template.appearances[0];
+    let mapped = template.appearances[Equals(this.finish, n"default") ? 1 : 0];
 
-    if NotEquals(mapped.name, n"if_axl7_fitted") || NotEquals(mapped.appearanceName, n"neon2")
+    if NotEquals(mapped.name, this.nextAlias) || NotEquals(mapped.appearanceName, this.finish)
       || ResourceAsyncRef.GetHash(mapped.appearanceResource) != ResRef.GetHash(r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app") {
       return -25;
     }
@@ -1744,7 +1776,7 @@ public class SkinShakerNueObservation extends IScriptable {
 
       this.Trace(weapon, "decoded=" + labels[index] + rows);
 
-      if index > 0 && !group.MatchesMounted(weapon) {
+      if index > 0 && !group.MatchesMounted(weapon, combined) {
         this.Trace(weapon, "mismatch=" + labels[index]);
         return -33;
       }
@@ -1754,7 +1786,7 @@ public class SkinShakerNueObservation extends IScriptable {
 
     let prepared = new FittedAttachments();
     let projection: String;
-    let valid = prepared.Prepare(weapon, this.samples, projection);
+    let valid = prepared.Prepare(weapon, this.samples, this.finish, projection);
     this.Trace(weapon, "valid=" + ToString(valid) + " apply=" + ToString(apply) + projection);
 
     if !valid {
@@ -1770,6 +1802,9 @@ public class SkinShakerNueObservation extends IScriptable {
       return -38;
     }
 
+    ArrayClear(this.samples);
+    this.root = null;
+    this.currentAlias = this.nextAlias;
     return 1;
   }
 }
@@ -1777,15 +1812,11 @@ public class SkinShakerNueObservation extends IScriptable {
 @addField(PlayerPuppet)
 public let ssNueObservation: ref<SkinShakerNueObservation>;
 
-// [Temporary] Only the preview weapon that received this request may replay ScopeData.
-@addField(PlayerPuppet)
-public let ssNueRailTarget: wref<WeaponObject>;
-
-// [Temporary, verified update] Release, load, check, dispatch or replay on the inventory puppet only.
+// [Temporary, verified update] Load, verify, dispatch and replay only on the inventory puppet.
 public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
   let generation = SkinShakerWardrobeWatch();
 
-  if !SkinShakerRequestContext(generation) || mode > 4ul {
+  if !SkinShakerRequestContext(generation) || mode > 6ul {
     return -5;
   }
 
@@ -1793,7 +1824,6 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
   let player = GetPlayer(game);
   if mode == 0ul && IsDefined(player) {
     player.ssNueObservation = null;
-    player.ssNueRailTarget = null;
     return 1;
   }
 
@@ -1844,48 +1874,54 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     return -28;
   }
 
-  if mode == 4ul {
-    let target: ref<WeaponObject> = player.ssNueRailTarget;
-    player.ssNueRailTarget = null;
+  if mode == 1ul {
+    player.ssNueObservation = new SkinShakerNueObservation();
+    player.ssNueObservation.Capture(weapon, scope, scopeFinish, muzzle, muzzleFinish);
+  }
+
+  let trial = player.ssNueObservation;
+
+  if !IsDefined(trial) || !trial.IsCurrent(weapon) {
+    return -44;
+  }
+
+  if Equals(trial.currentAlias, n"None") {
+    if !HasPreviewBarrels(weapon, r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app") {
+      return -41;
+    }
+  } else {
     let barrel: ResRef;
     let finish: CName;
+    let expected = Equals(trial.currentAlias, n"if_axl10b_silver") ? n"default" : n"neon2";
 
-    if NotEquals(target, weapon) || NotEquals(weapon.GetCurrentAppearanceName(), n"if_axl7_fitted")
-      || !MountedPart(weapon, n"Barrel", barrel, finish) || NotEquals(finish, n"neon2")
+    if !MountedPart(weapon, n"Barrel", barrel, finish) || NotEquals(finish, expected)
       || NotEquals(scopeFinish, finish) || NotEquals(muzzleFinish, finish)
       || ResRef.GetHash(barrel) != ResRef.GetHash(scope) || ResRef.GetHash(barrel) != ResRef.GetHash(muzzle) {
       return -40;
     }
+  }
 
+  if mode == 4ul {
     let report = "";
     let result = ReplayScopeData(weapon, report);
     let empty: ItemID;
     SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), ItemID.GetTDBID(physical), physical, empty,
-      "phase=AXL9bRail result=" + ToString(result) + report);
+      "phase=AXL10bRail result=" + ToString(result) + report);
     return result;
   }
 
-  if !HasPreviewBarrels(weapon, r"base\\weapons\\firearms\\handgun\\tsunami_nue\\w_handgun__tsunami_nue.app") {
-    return -41;
-  }
-
-  if mode == 1ul {
-    player.ssNueObservation = new SkinShakerNueObservation();
-    player.ssNueObservation.Begin(generation, weapon, scope, scopeFinish, muzzle, muzzleFinish);
+  if mode == 1ul || mode == 5ul || mode == 6ul {
+    trial.Begin(generation, mode == 5ul);
     return 1;
   }
 
-  if !IsDefined(player.ssNueObservation) {
-    return -27;
-  }
-
-  let recordID = t"Items.IF_AXL7_Nue";
+  let recordID = Equals(trial.finish, n"default") ? t"Items.IF_AXL10b_Nue_Default" : t"Items.IF_AXL7_Nue";
   let record = TweakDBInterface.GetWeaponItemRecord(recordID);
   let visual = ItemID.FromTDBID(recordID);
 
   if !IsDefined(record) || !ItemID.IsValid(visual) || NotEquals(record.EntityName(), n"weapon_root")
     || NotEquals(record.AppearanceResourceName(), n"Preset_Nue_Default")
-    || NotEquals(record.AppearanceName(), n"if_axl7_fitted") {
+    || NotEquals(record.AppearanceName(), trial.nextAlias) {
     return -9;
   }
 
@@ -1893,9 +1929,9 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     return -15;
   }
 
-  let status = player.ssNueObservation.Compare(generation, weapon, scope, scopeFinish, muzzle, muzzleFinish, mode == 3ul);
+  let status = trial.Compare(generation, weapon, scope, scopeFinish, muzzle, muzzleFinish, mode == 3ul);
 
-  if status < 0 || mode == 3ul {
+  if status < 0 {
     player.ssNueObservation = null;
   }
 
@@ -1903,17 +1939,16 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     return status;
   }
 
-  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL9b dispatch");
-  player.ssNueRailTarget = weapon;
+  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL10b dispatch");
   transaction.ChangeItemAppearanceByItemID(owner, physical, visual);
-  SkinShakerWardrobeTrace(generation, n"AXL9bReturned", owner, physical, "if_axl7_fitted", false);
+  SkinShakerWardrobeTrace(generation, n"AXL10bReturned", owner, physical, NameToString(trial.nextAlias), false);
   return 1;
 }
 
-// [Temporary] AXL9b. [Verified update] Keep both right-hand observations under one
+// [Temporary] AXL10b. [Verified update] Keep both right-hand observations under one
 // sample number. Object tokens distinguish equal CRUIDs within a live snapshot.
 private static func SkinShakerNueComponents(generation: Uint64, sample: Uint64, owner: ref<GameObject>, context: String) -> Int32 {
-  let prefix = "phase=AXL9b sample=" + ToString(sample) + " context=" + context;
+  let prefix = "phase=AXL10b sample=" + ToString(sample) + " context=" + context;
   let empty: ItemID;
   let noEntity: EntityID;
   let noRecord: TweakDBID;

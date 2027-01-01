@@ -107,7 +107,7 @@ struct AssemblyTrace {
     // [Temporary] W2n selection is immutable after publication.
     std::optional<EngineNotificationBridge::PreviewSelection> selection;
     std::atomic_bool selected{};
-    // [Temporary] AXL9b. Only the update thread publishes, one matching extract can claim it.
+    // [Temporary] AXL10b. Only the update thread publishes, one matching extract can claim it.
     std::atomic<std::shared_ptr<RED4ext::Handle<RED4ext::IScriptable>>> attachments;
     bool attachmentsPublished = false;
     std::atomic<std::shared_ptr<const WorldRegistration>> registration;
@@ -338,7 +338,7 @@ void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*
     command.definition = action.hash;
     command.component = component.hash;
 
-    if (action == RED4ext::CName("axl9b")) {
+    if (action == RED4ext::CName("axl10b")) {
         command.entered = entered;
         command.ingressThread = GetCurrentThreadId();
     }

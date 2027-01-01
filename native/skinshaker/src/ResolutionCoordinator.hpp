@@ -318,11 +318,15 @@ class ResolutionCoordinator {
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
 
-    // [Temporary] AXL9b. One preview substitution per session, tied to the open inventory.
+    // [Temporary] AXL10b. Three private finish requests within one open inventory.
     std::stop_token compositionSession;
     std::uint64_t compositionSample = 0;
     std::stop_token fittedPreview;
     std::stop_token dispatchedSession;
+    unsigned finishPass = 0;
+    bool packagePending = false;
+    bool railAttempted = false;
+    std::uint64_t previewTemplate = 0;
 
     // [MainThread] Sample both slots or request the private finish on the inventory puppet.
     std::string ProbePreviewComposition(RED4ext::CName step, const LifecycleCoordinator& lifecycle,

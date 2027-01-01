@@ -1205,10 +1205,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
-    if (input.action == RED4ext::CName("axl9b")) {
+    if (input.action == RED4ext::CName("axl10b")) {
         const auto summary = ProbePreviewComposition(input.component, lifecycle, reply->Token());
-        logger->info("[Temporary] [AXL9b] {} {}", DescribeName(input.component), summary);
-        reply->Publish("[AXL9b] " + summary);
+        logger->info("[Temporary] [AXL10b] {} {}", DescribeName(input.component), summary);
+        reply->Publish("[AXL10b] " + summary);
         return;
     }
 

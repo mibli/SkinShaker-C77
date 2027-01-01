@@ -1,0 +1,6 @@
+# [Temporary] Explicit silver switch target. The original item remains untouched.
+Items.IF_AXL10b_Nue_Default:
+  $base: Items.Preset_Nue_Default
+  entityName: weapon_root
+  appearanceResourceName: Preset_Nue_Default
+  appearanceName: if_axl10b_silver
