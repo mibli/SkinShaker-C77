@@ -1,6 +1,6 @@
 module IronFixer
 
-// [Temporary] AXL10b. Identify one attachment provider from the mounted component stamp.
+// [Temporary] AXL11. Identify one attachment provider from the mounted component stamp.
 // [Verified update] Returns false if the anchor is missing, ambiguous or unstamped.
 public func MountedPart(weapon: ref<WeaponObject>, anchor: CName, out path: ResRef, out finish: CName) -> Bool {
   let found = false;
@@ -37,7 +37,7 @@ public func UniqueDefinition(provider: ref<appearanceAppearanceResource>, name: 
   return match;
 }
 
-// [Temporary] AXL10b. A single detached definition, held only while reading its package.
+// [Temporary] AXL11. A single detached definition, held only while reading its package.
 public class PackageSample extends IScriptable {
   private let token: ref<ResourceToken>;
   private let buffer: ref<PackageBuffer>;
@@ -260,7 +260,7 @@ public class PackageSample extends IScriptable {
   }
 }
 
-// [Temporary] AXL10b. Names and CRUIDs can each repeat on a stock Nue.
+// [Temporary] AXL11. Names and CRUIDs can each repeat on a stock Nue.
 private struct Member {
   public let name: CName;
   public let kind: CName;
@@ -279,7 +279,7 @@ private func SameMember(left: Member, right: Member) -> Bool {
   return left.id == right.id && Equals(left.name, right.name) && Equals(left.kind, right.kind);
 }
 
-// [Temporary] AXL10b. Only detached attachments and value identities cross into extraction.
+// [Temporary] AXL11. Only detached attachments and value identities cross into extraction.
 public class FittedAttachments extends IScriptable {
   private let expectedFinish: CName;
   private let body: array<Member>;
@@ -414,7 +414,7 @@ public class FittedAttachments extends IScriptable {
 }
 
 
-// [Temporary] AXL10b. [Verified update] Describe one mounted member. Enabled flags
+// [Temporary] AXL11. [Verified update] Describe one mounted member. Enabled flags
 // and declared tracks describe configuration, not evaluated render visibility.
 public func DescribeMountedMember(component: ref<IComponent>) -> String {
   if !IsDefined(component) {
@@ -495,7 +495,7 @@ public func HasPreviewBarrels(weapon: ref<WeaponObject>, main: ResRef) -> Bool {
   return whole == 1 && installed == 1;
 }
 
-// [Temporary] AXL10b. [Verified update] Replay only the scope-present case on the
+// [Temporary] AXL11. [Verified update] Replay only the scope-present case on the
 // existing controller. The return value reports submission, not evaluated visibility.
 public func ReplayScopeData(weapon: ref<WeaponObject>, out report: String) -> Int32 {
   let controller: ref<AnimationControllerComponent>;

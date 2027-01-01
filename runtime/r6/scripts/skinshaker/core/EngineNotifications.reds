@@ -5,7 +5,7 @@ import IronFixer.FittedAttachments
 import IronFixer.PackageSample
 import IronFixer.MountedPart
 
-// [Temporary] AXL10b. Publish on the verified update thread, take once in the matching extraction.
+// [Temporary] AXL11c. Publish on the verified update thread, take once in the matching extraction.
 public static native func SkinShakerPublishAttachments(generation: Uint64, attachments: ref<IScriptable>) -> Bool
 public static native func SkinShakerTakeAttachments(generation: Uint64) -> ref<IScriptable>
 
@@ -708,7 +708,7 @@ public class SkinShakerNotificationService extends ScriptableService {
 
   // [Temporary, Resource/Load] Edit only this callback-local vanilla root before postload.
   // Never append to an already published template or replace another mod's entries.
-  private cb func OnAXL10bRootLoad(evt: ref<ResourceEvent>) -> Void {
+  private cb func OnAXL11cRootLoad(evt: ref<ResourceEvent>) -> Void {
     let path = ResRef.GetHash(r"base\\weapons\\weapon_root.ent");
 
     if ResRef.GetHash(evt.GetPath()) != path {
@@ -740,7 +740,7 @@ public class SkinShakerNotificationService extends ScriptableService {
       this.Register(n"Session/BeforeEnd", n"OnBeforeEnd");
     if this.enabled {
       let rootLoad = GameInstance.GetCallbackSystem()
-        .RegisterCallback(n"Resource/Load", this, n"OnAXL10bRootLoad");
+        .RegisterCallback(n"Resource/Load", this, n"OnAXL11cRootLoad");
 
       if IsDefined(rootLoad) && rootLoad.IsRegistered() {
         rootLoad.AddTarget(ResourceTarget.Path(r"base\\weapons\\weapon_root.ent"));
@@ -1045,7 +1045,7 @@ public class SkinShakerNotificationService extends ScriptableService {
         let empty: ItemID;
         let detail = this.AppendAttachments(builder, generation);
         SkinShakerAssemblyEvidence(generation, builder.GetEntityID(), builder.GetRecordID(), empty, empty,
-          "phase=AXL10bExtract alias=" + NameToString(builder.GetAppearanceName()) + detail);
+          "phase=AXL11cExtract alias=" + NameToString(builder.GetAppearanceName()) + detail);
       }
 
       this.AssemblyExtract(builder, generation);
@@ -1649,7 +1649,7 @@ public static func SkinShakerWorldRegistration(sample: Uint64) -> Int32 {
   return 1;
 }
 
-// [Temporary] AXL10b. Hold only pending reads on the player, never live component handles.
+// [Temporary] AXL11c. Hold only pending reads on the player, never live component handles.
 public class SkinShakerNueObservation extends IScriptable {
   private let generation: Uint64;
   private let samples: array<ref<PackageSample>>;
@@ -1700,7 +1700,7 @@ public class SkinShakerNueObservation extends IScriptable {
     let empty: ItemID;
     let physical = weapon.GetItemID();
     SkinShakerAssemblyEvidence(this.generation, weapon.GetEntityID(), ItemID.GetTDBID(physical),
-      physical, empty, "phase=AXL10b " + report);
+      physical, empty, "phase=AXL11c " + report);
   }
 
   // [Verified update] Check the private alias and live attachments again before handoff.
@@ -1812,11 +1812,11 @@ public class SkinShakerNueObservation extends IScriptable {
 @addField(PlayerPuppet)
 public let ssNueObservation: ref<SkinShakerNueObservation>;
 
-// [Temporary, verified update] Load, verify, dispatch and replay only on the inventory puppet.
+// [Temporary, verified update] Fit the inventory weapon or reset then equip its active item.
 public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
   let generation = SkinShakerWardrobeWatch();
 
-  if !SkinShakerRequestContext(generation) || mode > 6ul {
+  if !SkinShakerRequestContext(generation) || mode == 8ul || mode > 9ul {
     return -5;
   }
 
@@ -1901,12 +1901,42 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     }
   }
 
+  if mode == 7ul || mode == 9ul {
+    if NotEquals(trial.currentAlias, n"if_axl7_fitted") {
+      return -45;
+    }
+
+    let empty: ItemID;
+    let operation = mode == 7ul ? "ResetItemAppearance" : "EquipActiveItemInSlot";
+    SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), ItemID.GetTDBID(physical), physical, empty,
+      "phase=AXL11cRestore operation=" + operation + " owner=" + ToString(SkinShakerObjectToken(owner))
+      + " weapon=" + ToString(SkinShakerObjectToken(weapon)));
+
+    if mode == 7ul {
+      transaction.ResetItemAppearance(owner, physical);
+    } else {
+      if NotEquals(transaction.GetItemAppearance(owner, physical), trial.currentAlias) {
+        return -46;
+      }
+
+      // Capture the original entity before the call can replace the mounted weapon.
+      let entity = weapon.GetEntityID();
+      let equipped = transaction.EquipActiveItemInSlot(owner, right, true);
+      SkinShakerAssemblyEvidence(generation, entity, ItemID.GetTDBID(physical), physical, empty,
+        "phase=AXL11cEquip slot=" + TDBID.ToStringDEBUG(right)
+        + " highPriority=true returned=" + ToString(equipped));
+      return equipped ? 1 : 0;
+    }
+
+    return 1;
+  }
+
   if mode == 4ul {
     let report = "";
     let result = ReplayScopeData(weapon, report);
     let empty: ItemID;
     SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), ItemID.GetTDBID(physical), physical, empty,
-      "phase=AXL10bRail result=" + ToString(result) + report);
+      "phase=AXL11cRail result=" + ToString(result) + report);
     return result;
   }
 
@@ -1939,16 +1969,16 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     return status;
   }
 
-  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL10b dispatch");
+  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL11c dispatch");
   transaction.ChangeItemAppearanceByItemID(owner, physical, visual);
-  SkinShakerWardrobeTrace(generation, n"AXL10bReturned", owner, physical, NameToString(trial.nextAlias), false);
+  SkinShakerWardrobeTrace(generation, n"AXL11cReturned", owner, physical, NameToString(trial.nextAlias), false);
   return 1;
 }
 
-// [Temporary] AXL10b. [Verified update] Keep both right-hand observations under one
+// [Temporary] AXL11c. [Verified update] Keep both right-hand observations under one
 // sample number. Object tokens distinguish equal CRUIDs within a live snapshot.
 private static func SkinShakerNueComponents(generation: Uint64, sample: Uint64, owner: ref<GameObject>, context: String) -> Int32 {
-  let prefix = "phase=AXL10b sample=" + ToString(sample) + " context=" + context;
+  let prefix = "phase=AXL11c sample=" + ToString(sample) + " context=" + context;
   let empty: ItemID;
   let noEntity: EntityID;
   let noRecord: TweakDBID;
@@ -1985,6 +2015,7 @@ private static func SkinShakerNueComponents(generation: Uint64, sample: Uint64, 
   let data = weapon.GetItemData();
   prefix += " weapon=" + ToString(SkinShakerObjectToken(weapon));
   SkinShakerAssemblyEvidence(generation, entity, root, item, empty, prefix + " count=" + ToString(ArraySize(components))
+    + " transaction=" + NameToString(transaction.GetItemAppearance(owner, item))
     + " appearance=" + NameToString(weapon.GetCurrentAppearanceName()) + " hasScope=" + ToString(weapon.HasScope()));
 
   if IsDefined(data) {

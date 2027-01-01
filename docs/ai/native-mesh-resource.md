@@ -768,3 +768,37 @@ and [silver](../../tools/axl10b/SkinShaker-AXL10b.yaml) tweaks. On a disposable
 save draw the fitted Default Nue, start `axl10b` in world, open inventory
 and read. Repeat load, check until ready, apply, read, rail if missing and
 read for each of the three passes. Stop in inventory and exit without saving.
+
+### AXL11–AXL11c • Vanilla restoration on the inventory puppet
+
+**[Temporary]** The fitted Default Nue started with 84 preview components,
+its own physical ID in `appearanceItemID` and both transaction and mounted
+appearance names set to `None`. Applying Neon2 left 62 components and
+`if_axl7_fitted` in both name reads. Each row below started from a fresh run.
+
+| Operation on the inventory puppet | Preview entity | Observed result |
+|---|---:|---|
+| AXL11 reset | 10120403 | `ResetItemAppearance` restored the physical ID in the slot |
+| AXL11 clear | 10120404 | `ClearAttachmentAppearance` left the slot appearance ID empty |
+| AXL11b reset then refresh | 10120402 | `RefreshAttachment` returned the supplied WeaponRight slot with keepWorldTransform enabled |
+| AXL11c reset then equip | 10120405 | `EquipActiveItemInSlot` returned true with highPriority enabled |
+
+In every run the same preview weapon retained both private appearance names,
+all 62 fitted component objects and all six installed part IDs through inventory
+close and reopen. No Extract or Reassemble was observed after reset or clear.
+All 60 world components stayed unchanged. A successful equip return alone
+does not establish that the engine rebuilt the weapon.
+
+**Decision.** Use private substitution for finish switches. For vanilla
+restoration, reset the preview slot and re-equip the weapon on the puppet.
+AXL10 verified the manual re-equip after self-assignment. The automated
+reset and re-equip sequence still needs verification. Check for the stock
+composition and both vanilla names. A silver finish alone also occurs with
+the private Default alias. Test world behavior separately on the drawn Nue.
+
+**Replay AXL11c.** Use the two tweaks linked above and a disposable save.
+Draw the fitted Default Nue, start `axl11c` in world, open inventory and read.
+Load, check until ready, apply Neon2, replay rail if needed and read. Reset
+and read in the same inventory. If still fitted with self observed, issue
+`equip` once and read after settling. Read again after closing and reopening
+inventory, then stop and exit without saving.
