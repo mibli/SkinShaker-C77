@@ -1,8 +1,28 @@
 
-// SkinShaker palette lifecycle only. IronFixer maintains the generic host.
+// The inventory item controller can outlive a single picker.
+public class SSSelectionService extends ScriptableService {
+  private let m_controller: wref<InventoryItemModeLogicController>;
+
+  public static func Get() -> ref<SSSelectionService> {
+    return GameInstance
+      .GetScriptableServiceContainer()
+      .GetService(n"SSSelectionService") as SSSelectionService;
+  }
+
+  public func SetItemModeController(controller: ref<InventoryItemModeLogicController>) -> Void {
+    this.m_controller = controller;
+  }
+
+  public func GetItemModeController() -> wref<InventoryItemModeLogicController> {
+    return this.m_controller;
+  }
+}
+
+
 @wrapMethod(InventoryItemModeLogicController)
 protected cb func OnInitialize() -> Bool {
   let result = wrappedMethod();
+  SSSelectionService.Get().SetItemModeController(this);
   this.SSUpdatePalettes();
   return result;
 }
@@ -10,6 +30,7 @@ protected cb func OnInitialize() -> Bool {
 @wrapMethod(InventoryItemModeLogicController)
 private final func SetEquipmentArea(equipmentArea: gamedataEquipmentArea) -> Void {
   wrappedMethod(equipmentArea);
+  SSSelectionService.Get().SetItemModeController(this);
   this.SSUpdatePalettes();
 }
 

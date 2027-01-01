@@ -39,18 +39,14 @@ struct AppearanceSelectionCommand {
     std::uint64_t component = 0;
     std::uint64_t meshAppearance = 0;
     std::shared_ptr<AppearanceQueryReply> reply;
-    // [Temporary] AXL6c. Steady times at RTTI entry and under the ingress lock.
-    std::chrono::steady_clock::time_point entered{};
-    std::chrono::steady_clock::time_point queued{};
-    std::uint32_t ingressThread = 0;
 };
 
 /** Native ingress for the scoped REDscript notification service. The temporary ATS8 watch retains
  * only weak references to weapons and choice owners. */
 class EngineNotificationBridge {
   public:
-    /** [Temporary] Lifecycle marks callbacks and samples slot transitions on verified updates. */
-    enum class TraceMode { Forecast, Wardrobe, Lifecycle };
+    /** [Temporary] Fitted uses lifecycle tracing without the wardrobe signature dump. */
+    enum class TraceMode { Forecast, Wardrobe, Lifecycle, Fitted };
 
     /** [Temporary] W2n. Exact world IDs copied at arm time, never preview IDs or handles. */
     struct PreviewSelection {
@@ -87,7 +83,6 @@ class EngineNotificationBridge {
 
     /** [Temporary] Explicit operation requested from the current watch. */
     enum class Sample {
-        ArchiveRequest,
         WorldComponents,
         PreviewComponents,
         WardrobeSets,
@@ -97,10 +92,7 @@ class EngineNotificationBridge {
     };
 
     /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number.
-     * ArchiveRequest releases (0), loads initial Neon2 (1), checks (2), dispatches (3),
-     * replays ScopeData (4) or prepares private Default (5) or Neon2 again (6).
-     * Mode 7 requests a reset on the original drawn world weapon.
-     * WorldComponents and PreviewComponents return component counts for mounted Nue snapshots.
+     * WorldComponents and PreviewComponents return component counts for mounted weapon snapshots.
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */
     [[nodiscard]] static std::int32_t ReadSample(Sample kind, std::uint64_t sample);

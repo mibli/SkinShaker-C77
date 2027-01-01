@@ -51,6 +51,10 @@ class ResolutionCoordinator {
      */
     void Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host);
 
+    /** [VerifiedEngineContext] Advance the inventory UI and a single fitted finish request.
+     * The changed flag requests a tab update after the current notification batch. */
+    void UpdatePalette(const LifecycleCoordinator& lifecycle, bool changed);
+
     /** [SerializedContextOwner] Cancel work and discard current results; no wait for retirement.
      * nativeAccess must only be true on the verified engine context. */
     void Close(bool nativeAccess) noexcept;
@@ -318,20 +322,16 @@ class ResolutionCoordinator {
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
 
-    // [Temporary] AXL12. Pin the drawn weapon for three private switches and one reset.
-    std::stop_token compositionSession;
-    std::uint64_t compositionSample = 0;
-    IronFixer::LiveAssemblyIdentity fittedWorld{};
-    std::stop_token dispatchedSession;
-    unsigned finishPass = 0;
-    bool packagePending = false;
-    bool railAttempted = false;
-    bool resetAttempted = false;
-    std::uint64_t worldTemplate = 0;
+    /** [VerifiedEngineContext] Read the current slot identity from the accepted lifecycle notifications. */
+    static RED4ext::ItemID MountedItem(const LifecycleCoordinator& lifecycle, TargetContext context);
 
-    // [MainThread] Sample both owners or switch/reset the drawn world weapon. Returns a CET summary.
-    std::string ProbeWorldComposition(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
-                                       const std::stop_token& command);
+    // [Temporary] GUI3. Choices wake on slot changes even with the inventory closed.
+    bool hasSkinSelections = false;
+    std::chrono::steady_clock::time_point paletteUpdate{};
+    bool paletteOpen = false;
+    bool palettePending = false;
+    bool paletteWatch = false;
+    bool palettePreview = false;
 
     // [Temporary] W2b. Session-scoped values only, never share IDs between owners.
     struct WardrobeSample {

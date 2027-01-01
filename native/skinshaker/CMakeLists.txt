@@ -63,3 +63,21 @@ install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/core/EngineNo
 install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/ironfixer/ScopePackage.reds"
     DESTINATION r6/scripts/ironfixer
 )
+
+# [Temporary] GUI2 uses the inventory picker without the legacy CET runtime.
+set(scripts "${PROJECT_SOURCE_DIR}/runtime/r6/scripts")
+install(DIRECTORY "${scripts}/skinshaker/ui" DESTINATION r6/scripts/skinshaker)
+install(FILES "${scripts}/skinshaker/UserSettings.reds" DESTINATION r6/scripts/skinshaker)
+install(FILES
+    "${scripts}/skinshaker/core/RuntimeHosts.reds"
+    "${scripts}/skinshaker/core/SkinSelection.reds"
+    DESTINATION r6/scripts/skinshaker/core
+)
+install(FILES "${scripts}/ironfixer/FittedWeapon.reds" DESTINATION r6/scripts/ironfixer)
+install(FILES
+    "${PROJECT_SOURCE_DIR}/tools/axl7/SkinShaker-AXL7.yaml"
+    "${PROJECT_SOURCE_DIR}/tools/axl10b/SkinShaker-AXL10b.yaml"
+    "${PROJECT_SOURCE_DIR}/tools/axl6/SkinShaker-AXL6.yaml"
+    "${PROJECT_SOURCE_DIR}/tools/gui2/SkinShaker-GUI2.yaml"
+    DESTINATION r6/tweaks
+)

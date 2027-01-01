@@ -431,18 +431,18 @@ public final func SSRunPalettes(host: wref<gameuiInventoryGameController>, overl
   this.ssPaletteHost = host;
   let service = SSPaletteService.Get();
   let data = this.GetModifiedItemData();
-  let scope = SSPaletteItems.Scope(data);
+  let scope: ItemID;
   this.ssWeaponID = data.ID;
   this.ssScopeID = scope;
-  let muzzle = SSPaletteItems.Muzzle(data);
+  let muzzle: ItemID;
   this.ssMuzzleID = muzzle;
   let weaponTile = this.SSWeaponTile(data.ID);
   let budget = 1024;
   if !IsDefined(weaponTile) {
     weaponTile = SSPaletteUI.FindTile(this.GetRootWidget(), data.ID, 0, budget);
   }
-  let weaponOptions: array<ref<SSVariantOption>> = SSPaletteItems.WeaponOptions(data.ID);
-  let scopeOptions: array<ref<SSVariantOption>> = SSPaletteItems.AttachmentOptions(scope);
+  let weaponOptions: array<ref<SkinOption>> = SSPaletteItems.WeaponOptions(data.ID);
+  let scopeOptions: array<ref<SkinOption>> = SSPaletteItems.AttachmentOptions(scope);
   let weaponCount = ArraySize(weaponOptions);
   let scopeCount = ArraySize(scopeOptions);
   let scopeTile: wref<inkCompoundWidget>;
@@ -490,34 +490,8 @@ public final func SSRunPalettes(host: wref<gameuiInventoryGameController>, overl
       n"SSMuzzlePalette",
       n"OnSSMuzzlePalette"
     );
-  let weapons = SSRuntimeWeaponSystem.Get();
-  let scopes = SSRuntimeAttachmentSystem.Get();
   if IsDefined(this.ssWeaponPalette) {
-    this
-      .ssWeaponPalette
-      .SetAppliedLook(
-        IsDefined(weapons)
-          && ItemID.IsValid(data.ID)
-          && TDBID.IsValid(weapons.Variant(data.ID))
-      );
-  }
-  if IsDefined(this.ssScopePalette) {
-    this
-      .ssScopePalette
-      .SetAppliedLook(
-        IsDefined(scopes)
-          && ItemID.IsValid(scope)
-          && TDBID.IsValid(scopes.Variant(scope))
-      );
-  }
-  if IsDefined(this.ssMuzzlePalette) {
-    this
-      .ssMuzzlePalette
-      .SetAppliedLook(
-        IsDefined(scopes)
-          && ItemID.IsValid(muzzle)
-          && TDBID.IsValid(scopes.Variant(muzzle))
-      );
+    this.ssWeaponPalette.SetAppliedLook(TDBID.IsValid(SkinSelection.Get().Selected(data.ID)));
   }
 }
 
@@ -608,51 +582,17 @@ public final func SSOpenPalette(command: ref<SSPaletteCommand>) -> Void {
   if data.ID != command.weapon || !SSPaletteItems.Equipped(data.ID) {
     return;
   }
-  let options: array<ref<SSVariantOption>>;
+  let options: array<ref<SkinOption>>;
   if command.isAttachment {
-    if (command.isMuzzle ? SSPaletteItems.Muzzle(data) : SSPaletteItems.Scope(data))
-      != command.attachment {
-      return;
-    }
-    options = SSPaletteItems.AttachmentOptions(command.attachment);
-  } else {
-    options = SSPaletteItems.WeaponOptions(command.weapon);
-  }
-  let count = ArraySize(options);
-  if !SSPaletteItems.ValidCount(count, command.isAttachment) {
     return;
   }
-  let tile = command.isAttachment ? this.ssScopeTile : this.ssWeaponTile;
-  if command.isMuzzle {
-    tile = this.ssMuzzleTile;
-  }
-  let root = this.ssPaletteHost.GetRootCompoundWidget();
+
+  options = SSPaletteItems.WeaponOptions(command.weapon);
+  let tile = this.ssWeaponTile;
   let position: Vector2;
   let size: Vector2;
-  if !SSPaletteUI.Locate(root, tile, position, size) {
-    return;
-  }
 
-  if command.isAttachment {
-    let display = tile.GetController() as InventoryItemDisplayController;
-
-    if !IsDefined(display) {
-      display = tile.GetControllerByType(n"InventoryItemDisplayController") as InventoryItemDisplayController;
-    }
-
-    if IsDefined(display) && display.GetItemID() == command.attachment {
-      service
-        .OpenPicker(
-          this.ssPaletteHost,
-          tile,
-          display.GetItemData(),
-          options,
-          position,
-          size,
-          true
-        );
-    }
-
+  if ArraySize(options) == 0 || !SSPaletteUI.Locate(this.ssPaletteHost.GetRootCompoundWidget(), tile, position, size) {
     return;
   }
 

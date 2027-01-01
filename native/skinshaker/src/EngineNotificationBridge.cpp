@@ -107,7 +107,8 @@ struct AssemblyTrace {
     // [Temporary] W2n selection is immutable after publication.
     std::optional<EngineNotificationBridge::PreviewSelection> selection;
     std::atomic_bool selected{};
-    // [Temporary] AXL12. Only the update thread publishes, one matching extract can claim it.
+    // [Temporary] GUI2. A different private alias must leave the pending batch available.
+    std::atomic_uint64_t attachmentAlias{};
     std::atomic<std::shared_ptr<RED4ext::Handle<RED4ext::IScriptable>>> attachments;
     bool attachmentsPublished = false;
     std::atomic<std::shared_ptr<const WorldRegistration>> registration;
@@ -212,9 +213,6 @@ void PushSelection(AppearanceSelectionCommand command)
         }
 
         previous = queue.latestReply.exchange(command.reply);
-        if (command.ingressThread) {
-            command.queued = std::chrono::steady_clock::now();
-        }
 
         queue.selectionCommand = std::move(command);
         queue.selectionPending.store(true);
@@ -327,7 +325,6 @@ void ProbeProperties(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
 void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                        const RED4ext::rtti::IType*)
 {
-    const auto entered = std::chrono::steady_clock::now();
     AppearanceSelectionCommand command;
     command.kind = AppearanceCommandKind::ProbeMeshResource;
     RED4ext::CName action;
@@ -337,11 +334,6 @@ void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*
     ++frame->code;
     command.definition = action.hash;
     command.component = component.hash;
-
-    if (action == RED4ext::CName("axl12")) {
-        command.entered = entered;
-        command.ingressThread = GetCurrentThreadId();
-    }
 
     PushSelection(std::move(command));
 }
@@ -410,8 +402,10 @@ void PublishAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void
                         const RED4ext::rtti::IType*)
 {
     std::uint64_t generation{};
+    RED4ext::CName alias;
     RED4ext::Handle<RED4ext::IScriptable> attachments;
     RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &alias);
     RED4ext::GetParameter(frame, &attachments);
     ++frame->code;
     const auto watch = Queue().watch.load();
@@ -430,6 +424,7 @@ void PublishAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void
     }
 
     watch->trace->attachmentsPublished = true;
+    watch->trace->attachmentAlias.store(alias.hash);
     watch->trace->attachments.store(std::make_shared<decltype(attachments)>(std::move(attachments)));
     published = true;
 }
@@ -439,7 +434,9 @@ void TakeAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* r
                      const RED4ext::rtti::IType*)
 {
     std::uint64_t generation{};
+    RED4ext::CName alias;
     RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &alias);
     ++frame->code;
     const auto watch = Queue().watch.load();
 
@@ -450,7 +447,8 @@ void TakeAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* r
     auto& attachments = *static_cast<RED4ext::Handle<RED4ext::IScriptable>*>(result);
     attachments.Reset();
 
-    if (!watch || !watch->trace || watch->assembly != generation || watch->session.stop_requested()) {
+    if (!watch || !watch->trace || watch->assembly != generation ||
+        watch->session.stop_requested() || watch->trace->attachmentAlias.load() != alias.hash) {
         return;
     }
 
@@ -1277,6 +1275,7 @@ void PostRegisterTypes()
     publish->flags.isNative = true;
     publish->flags.isStatic = true;
     publish->AddParam("Uint64", "generation");
+    publish->AddParam("CName", "alias");
     publish->AddParam("handle:IScriptable", "attachments");
     publish->SetReturnType("Bool");
     rtti->RegisterFunction(publish);
@@ -1286,6 +1285,7 @@ void PostRegisterTypes()
     take->flags.isNative = true;
     take->flags.isStatic = true;
     take->AddParam("Uint64", "generation");
+    take->AddParam("CName", "alias");
     take->SetReturnType("handle:IScriptable");
     rtti->RegisterFunction(take);
 
@@ -1721,15 +1721,16 @@ void EngineNotificationBridge::WatchTemplate(
     std::span<const IronFixer::LogicalRecordEvidence> records, TraceMode mode,
     std::optional<PreviewSelection> selection)
 {
-    const bool wardrobe = mode == TraceMode::Wardrobe || mode == TraceMode::Lifecycle;
+    const bool lifecycle = mode == TraceMode::Lifecycle || mode == TraceMode::Fitted;
+    const bool wardrobe = mode == TraceMode::Wardrobe || lifecycle;
     static std::atomic_uint64_t serial{};
     auto trace = pipeline ? std::make_shared<AssemblyTrace>(*pipeline) : nullptr;
 
-    if (wardrobe && sink && path) {
+    if (wardrobe && sink && path && mode != TraceMode::Fitted) {
         LogWardrobeSignatures(*sink);
     }
 
-    if (trace && mode == TraceMode::Lifecycle) {
+    if (trace && lifecycle) {
         trace->selection = selection;
         trace->lifecycleOnly = true;
         trace->pending = true;
@@ -1819,8 +1820,7 @@ std::int32_t EngineNotificationBridge::ReadSample(Sample kind, std::uint64_t sam
     }
 
     auto* rtti = RED4ext::CRTTISystem::Get();
-    const char* name = kind == Sample::ArchiveRequest    ? "SkinShakerWorldArchiveRequest"
-                       : kind == Sample::WorldComponents   ? "SkinShakerWorldComponents"
+    const char* name = kind == Sample::WorldComponents   ? "SkinShakerWorldComponents"
                        : kind == Sample::PreviewComponents ? "SkinShakerPreviewComponents"
                        : kind == Sample::WorldRegistration ? "SkinShakerWorldRegistration"
                        : kind == Sample::WorldSelection    ? "SkinShakerWorldSelection"

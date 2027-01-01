@@ -58,6 +58,13 @@ public class SSPaletteService extends ScriptableService {
     }
   }
 
+  // [MainThread] Forward application feedback to the open picker for this choice.
+  public func PreviewStatus(item: ItemID, finish: TweakDBID, status: Int32) -> Void {
+    if IsDefined(this.m_picker) {
+      this.m_picker.PreviewStatus(item, finish, status);
+    }
+  }
+
   public func ShapeResourceReady() -> Bool {
     return IsDefined(this.m_shapeToken) && this.m_shapeToken.IsLoaded();
   }
@@ -87,7 +94,7 @@ public class SSPaletteService extends ScriptableService {
     host: ref<gameuiInventoryGameController>,
     tile: wref<inkCompoundWidget>,
     item: InventoryItemData,
-    options: array<ref<SSVariantOption>>,
+    options: array<ref<SkinOption>>,
     position: Vector2,
     tileSize: Vector2,
     isAttachment: Bool
@@ -107,6 +114,7 @@ public class SSPaletteService extends ScriptableService {
 
     this.m_picker = null;
     this.m_heldAfterClose = held;
+    this.RequestUpdate(SSSelectionService.Get().GetItemModeController());
     this.m_openCooldown = 0.35;
   }
 
@@ -340,13 +348,13 @@ public class SSPaletteService extends ScriptableService {
     return this.m_overlay;
   }
 
-  // [MainThread] Returns whether CET needs to advance the inventory layout.
+  // [MainThread] Returns whether the inventory layout needs an update.
   public func NeedsUpdate() -> Bool {
     return IsDefined(this.m_screenHost) || this.m_removeOverlay;
   }
 
-  // [MainThread] Advance tab layout by dt seconds and dispatch a queued open once.
-  public func Tick(dt: Float) -> Void {
+  // [MainThread] Advance layout by dt seconds and refresh the chooser after slot changes.
+  public func Tick(dt: Float, changed: Bool) -> Void {
     let step = ClampF(dt, 0.0, 0.05);
     this.m_openCooldown = MaxF(0.0, this.m_openCooldown - step);
 
@@ -363,7 +371,8 @@ public class SSPaletteService extends ScriptableService {
     if IsDefined(selection) {
       active = selection.GetItemModeController();
     }
-    let update = this.m_update;
+    // Slot/Visual can arrive after the chooser has already updated its tile.
+    let update = changed ? active : this.m_update;
     this.m_update = null;
     if IsDefined(this.m_screenHost) {
       this.m_layoutAge += step;
@@ -419,74 +428,39 @@ public abstract class SSPaletteItems {
     return IsDefined(data) && data.IsEquipped(id);
   }
 
-  public static func WeaponOptions(id: ItemID) -> array<ref<SSVariantOption>> {
-    let result: array<ref<SSVariantOption>>;
-    if !SSPaletteItems.Equipped(id) {
-      return result;
-    }
-    let base = ItemID.GetTDBID(id);
-    result = SSInventoryVariants.GetVariantsById(base);
-    if ArraySize(result) == 0 {
-      result = SSInventoryVariants.GetIconicVariantsById(base);
-    }
-    return result;
+  // [MainThread] Only equipped inventory tiles can open a weapon picker.
+  public static func WeaponOptions(id: ItemID) -> array<ref<SkinOption>> {
+    let empty: array<ref<SkinOption>>;
+    return SSPaletteItems.Equipped(id) ? SkinSelection.Options(id) : empty;
   }
 
-  // The actual inventory attachment descriptor and owned slot must agree.
-  private static func Fitted(data: InventoryItemData, slot: TweakDBID, role: String) -> ItemID {
-    let empty: ItemID;
-    let result: ItemID;
-    let player = GetPlayer(GetGameInstance());
-    if !IsDefined(player) || !SSPaletteItems.Equipped(data.ID) {
-      return empty;
-    }
-    let ts = GameInstance.GetTransactionSystem(GetGameInstance());
-    if !IsDefined(ts) {
-      return empty;
-    }
-    let weapon = ts.GetItemData(player, data.ID);
-    if !IsDefined(weapon) {
-      return empty;
-    }
-    let part: InnerItemData;
-    let attachments = InventoryItemData.GetAttachments(data);
-    if ArraySize(attachments) > 128 {
-      return empty;
-    }
-    for attachment in attachments {
-      if IsDefined(attachment)
-        && Equals(attachment.SlotID, slot)
-        && weapon.HasPartInSlot(slot) {
-        weapon.GetItemPart(part, slot);
-        let id = InnerItemData.GetItemID(part);
-        if ItemID.IsValid(id) {
-          let family = SSAttachmentCatalogue.Family(ItemID.GetTDBID(id));
-          if IsDefined(family) && Equals(family.role, role) {
-            if ItemID.IsValid(result) {
-              return empty;
-            }
-            result = id;
-          }
-        }
-      }
-    }
-    return result;
-  }
-
-  public static func Scope(data: InventoryItemData) -> ItemID {
-    return SSPaletteItems.Fitted(data, t"AttachmentSlots.Scope", "scope");
-  }
-
-  public static func Muzzle(data: InventoryItemData) -> ItemID {
-    return SSPaletteItems.Fitted(data, t"AttachmentSlots.PowerModule", "muzzle");
-  }
-
-  public static func AttachmentOptions(id: ItemID) -> array<ref<SSVariantOption>> {
-    let result: array<ref<SSVariantOption>>;
-    if ItemID.IsValid(id) {
-      return SSAttachmentCatalogue.Variants(ItemID.GetTDBID(id));
-    }
-    return result;
+  // [Temporary] GUI2 preserves installed attachments. No independent choices yet.
+  public static func AttachmentOptions(id: ItemID) -> array<ref<SkinOption>> {
+    let empty: array<ref<SkinOption>>;
+    return empty;
   }
 }
 
+// [Verified update] Drive the inventory layout and reconcile the current slot.
+public static func SkinShakerPaletteUpdate(open: Bool, dt: Float, changed: Bool, mounted: ItemID) -> Int32 {
+  let palette = SSPaletteService.Get();
+  let selection = SkinSelection.Get();
+
+  if !IsDefined(palette) || !IsDefined(selection) {
+    return -52;
+  }
+
+  if palette.NeedsUpdate() {
+    palette.Tick(dt, changed);
+  }
+
+  let item: ItemID;
+  let finish: TweakDBID;
+  let status = selection.Advance(open, mounted, changed, dt, item, finish);
+
+  if open && (status == 3 || status < 0) {
+    palette.PreviewStatus(item, finish, status);
+  }
+
+  return status;
+}

@@ -1205,13 +1205,6 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
-    if (input.action == RED4ext::CName("axl12")) {
-        const auto summary = ProbeWorldComposition(input.component, lifecycle, reply->Token());
-        logger->info("[Temporary] [AXL12] {} {}", DescribeName(input.component), summary);
-        reply->Publish("[AXL12] " + summary);
-        return;
-    }
-
     // [Temporary] W3b. Start an untreated control before arming one world registration.
     if (input.action == RED4ext::CName("w3b")) {
         const auto session = lifecycle.SessionToken();

@@ -1,6 +1,6 @@
 module IronFixer
 
-// [Temporary] AXL12. Identify one attachment provider from the mounted component stamp.
+// [Temporary] GUI2. Identify one attachment provider from the mounted component stamp.
 // [Verified update] Returns false if the anchor is missing, ambiguous or unstamped.
 public func MountedPart(weapon: ref<WeaponObject>, anchor: CName, out path: ResRef, out finish: CName) -> Bool {
   let found = false;
@@ -37,7 +37,7 @@ public func UniqueDefinition(provider: ref<appearanceAppearanceResource>, name: 
   return match;
 }
 
-// [Temporary] AXL12. A single detached definition, held only while reading its package.
+// [Temporary] GUI2. A single detached definition, held only while reading its package.
 public class PackageSample extends IScriptable {
   private let token: ref<ResourceToken>;
   private let buffer: ref<PackageBuffer>;
@@ -260,7 +260,7 @@ public class PackageSample extends IScriptable {
   }
 }
 
-// [Temporary] AXL12. Names and CRUIDs can each repeat on a stock Nue.
+// [Temporary] GUI2. Names and CRUIDs can each repeat on a stock weapon.
 private struct Member {
   public let name: CName;
   public let kind: CName;
@@ -279,16 +279,18 @@ private func SameMember(left: Member, right: Member) -> Bool {
   return left.id == right.id && Equals(left.name, right.name) && Equals(left.kind, right.kind);
 }
 
-// [Temporary] AXL12. Only detached attachments and value identities cross into extraction.
+// [Temporary] GUI2. Only detached attachments and value identities cross into extraction.
 public class FittedAttachments extends IScriptable {
   private let expectedFinish: CName;
+  private let expectedProvider: ResRef;
   private let body: array<Member>;
   private let attachments: array<ref<IComponent>>;
 
   // [Verified update] Project the three groups plus unstamped members. Every participant
   // in a duplicate name or ID must already exist on the original weapon.
-  public func Prepare(weapon: ref<WeaponObject>, samples: array<ref<PackageSample>>, finish: CName, out report: String) -> Bool {
+  public func Prepare(weapon: ref<WeaponObject>, samples: array<ref<PackageSample>>, provider: ResRef, finish: CName, preview: Bool, out report: String) -> Bool {
     this.expectedFinish = finish;
+    this.expectedProvider = provider;
     let original: array<Member>;
     let projected: array<Member>;
 
@@ -297,13 +299,24 @@ public class FittedAttachments extends IScriptable {
         return false;
       }
 
-      // [Temporary] AXL12b. The stock world body spans part providers absent from
-      // the replacement. Check collisions against the full mounted weapon.
+      // Stock preview duplicates body members in separately mounted parts. The
+      // world instead distributes its body across those providers (AXL12b).
       let key = IdentityOf(component);
-      ArrayPush(original, key);
 
       if ResRef.GetHash(component.appearancePath) == 0ul {
+        ArrayPush(original, key);
         ArrayPush(projected, key);
+      } else {
+        if preview {
+          for source in samples {
+            if source.UsesProvider(component.appearancePath) {
+              ArrayPush(original, key);
+              break;
+            }
+          }
+        } else {
+          ArrayPush(original, key);
+        }
       }
     }
 
@@ -368,7 +381,8 @@ public class FittedAttachments extends IScriptable {
 
   // [Entity/Extract] Require the verified body identities before the first append.
   public func Append(group: ref<EntityBuilderAppearanceWrapper>) -> String {
-    if !IsDefined(group.GetDefinition()) || NotEquals(group.GetDefinition().name, this.expectedFinish) {
+    if !IsDefined(group.GetResource()) || ResRef.GetHash(group.GetResource().path) != ResRef.GetHash(this.expectedProvider)
+      || !IsDefined(group.GetDefinition()) || NotEquals(group.GetDefinition().name, this.expectedFinish) {
       return " unexpected finish";
     }
 
@@ -408,7 +422,7 @@ public class FittedAttachments extends IScriptable {
 }
 
 
-// [Temporary] AXL12. [Verified update] Describe one mounted member. Enabled flags
+// [Temporary] GUI2. [Verified update] Describe one mounted member. Enabled flags
 // and declared tracks describe configuration, not evaluated render visibility.
 public func DescribeMountedMember(component: ref<IComponent>) -> String {
   if !IsDefined(component) {
@@ -465,7 +479,7 @@ public func DescribeMountedMember(component: ref<IComponent>) -> String {
   return text;
 }
 
-// [Temporary] AXL12. [Verified update] Replay only the scope-present case on the
+// [Temporary] GUI2. [Verified update] Replay only the scope-present case on the
 // existing controller. The return value reports submission, not evaluated visibility.
 public func ReplayScopeData(weapon: ref<WeaponObject>, out report: String) -> Int32 {
   let controller: ref<AnimationControllerComponent>;

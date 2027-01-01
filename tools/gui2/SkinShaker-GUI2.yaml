@@ -1,0 +1,6 @@
+# [Temporary] Military finish for the fitted Grad. The visual item stays unowned.
+Items.IF_GUI2_Grad_Military:
+  $base: Items.Preset_Grad_Military
+  entityName: weapon_root
+  appearanceResourceName: Preset_Grad_Default
+  appearanceName: if_gui2_military

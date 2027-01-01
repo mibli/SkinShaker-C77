@@ -235,9 +235,13 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                     SkinShaker::EngineNotificationBridge::SampleAssemblies(execution);
                 }
 
-                if (std::exchange(state.resolutionDirty, false)) {
+                const bool changed = std::exchange(state.resolutionDirty, false);
+
+                if (changed) {
                     state.resolution.Synchronize(state.lifecycle, execution);
                 }
+
+                state.resolution.UpdatePalette(state.lifecycle, changed);
 
                 // [Temporary] Optional explicit CET command, consumed only after lifecycle ingress.
                 if (auto command = state.notifications.TakeSelectionCommand()) {
@@ -257,29 +261,9 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         action.hash = command->definition;
                         RED4ext::CName component;
                         component.hash = command->component;
-                        // [Temporary] AXL12. Report after dequeue, outside the ingress lock.
-                        using namespace std::chrono;
-                        const auto begin = steady_clock::now();
-
-                        if (command->ingressThread) {
-                            state.resolutionLogger->info(
-                                "[Temporary] [AXL12] begin step={} ingressThread={} updateThread={} "
-                                "ingressUs={} queueUs={}",
-                                component.hash, command->ingressThread, GetCurrentThreadId(),
-                                duration_cast<microseconds>(command->queued - command->entered).count(),
-                                duration_cast<microseconds>(begin - command->queued).count());
-                        }
-
                         state.resolution.ProbeMeshResource(
                             {.action = action, .component = component}, state.lifecycle, execution,
                             command->reply);
-
-                        if (command->ingressThread) {
-                            const auto elapsed = steady_clock::now() - begin;
-                            state.resolutionLogger->info(
-                                "[Temporary] [AXL12] end step={} executionUs={}", component.hash,
-                                duration_cast<microseconds>(elapsed).count());
-                        }
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;

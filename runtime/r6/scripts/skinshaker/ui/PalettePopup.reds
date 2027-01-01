@@ -1,7 +1,7 @@
 
 import Codeware.UI.*
 
-// Read-only finish picker using wardrobe slots and popup-owned controls.
+// Inventory finish picker using wardrobe slots and popup-owned controls.
 public class SSPalettePopup extends InMenuPopup {
   private let m_host: wref<gameuiInventoryGameController>;
   private let m_tile: wref<inkCompoundWidget>;
@@ -14,20 +14,21 @@ public class SSPalettePopup extends InMenuPopup {
   private let m_inventoryHints: wref<inkWidget>;
   private let m_hintOpacity: Float;
   private let m_item: InventoryItemData;
-  private let m_options: array<ref<SSVariantOption>>;
+  private let m_options: array<ref<SkinOption>>;
   private let m_slots: array<wref<inkWidget>>;
   private let m_label: ref<inkText>;
+  private let m_notice: ref<inkText>;
   private let m_scroll: ref<inkScrollController>;
   private let m_index: Int32;
   private let m_directions: array<Int32>;
   private let m_selected: Int32;
 
-  // [MainThread] Opens the host's read-only finish list and remembers the source tile for focus restoration.
+  // [MainThread] Opens the host's finish list and remembers the source tile for focus restoration.
   public func ShowOptions(
     host: ref<gameuiInventoryGameController>,
     tile: wref<inkCompoundWidget>,
     item: InventoryItemData,
-    options: array<ref<SSVariantOption>>,
+    options: array<ref<SkinOption>>,
     position: Vector2,
     tileSize: Vector2,
     isAttachment: Bool
@@ -36,7 +37,7 @@ public class SSPalettePopup extends InMenuPopup {
     this.m_tile = tile;
     this.m_isAttachment = isAttachment;
     this.m_cellWidth = (isAttachment ? 194.0 * 96.0 / 98.0 : 650.0);
-    this.m_gridWidth = 3.0 * (this.m_cellWidth + 16.0);
+    this.m_gridWidth = Cast<Float>(Min(3, ArraySize(options))) * (this.m_cellWidth + 16.0);
     this.m_position = position;
     this.m_tileWidth = tileSize.X;
 
@@ -191,14 +192,26 @@ public class SSPalettePopup extends InMenuPopup {
       this.BindSlot(slot, option);
     }
 
-    let notice = this.Label(744.0, 500.0);
-    notice.SetText("READ ONLY");
-    notice.SetFontSize(30);
+    this.m_notice = this.Label(724.0, this.m_gridWidth - 350.0);
+    this.m_notice.SetText("Select a finish to apply");
+    this.m_notice.SetFontSize(30);
     this.AddHints();
     this.AttachScroll(area);
 
+    let selected = SkinSelection.Get().Selected(this.m_item.ID);
+    let index = 0;
+
+    while index < ArraySize(this.m_slots) {
+      if this.m_options[index].record == selected {
+        this.Highlight(index);
+        break;
+      }
+
+      index += 1;
+    }
+
     if ArraySize(this.m_slots) > 0 {
-      this.ShowLabel(0);
+      this.ShowLabel(Max(0, this.m_selected));
     }
 
     let closeButton = PopupButton.Create();
@@ -231,7 +244,6 @@ public class SSPalettePopup extends InMenuPopup {
     row.SetChildMargin(new inkMargin(12.0, 0.0, 12.0, 0.0));
     row.SetInteractive(false);
     row.Reparent(this.m_inventoryCanvas);
-    this.AddHint(hints, row, n"secondaryAction", "Preview");
     this.AddHint(hints, row, n"proceed", "Apply");
     this.AddHint(hints, row, n"cancel", "Close");
 
@@ -262,7 +274,7 @@ public class SSPalettePopup extends InMenuPopup {
     }
   }
 
-  private func BindSlot(slot: ref<InventoryItemDisplayController>, option: ref<SSVariantOption>) -> Void {
+  private func BindSlot(slot: ref<InventoryItemDisplayController>, option: ref<SkinOption>) -> Void {
     let root = slot.GetRootWidget();
 
     // Keep the stock button states but prevent delayed inventory tooltips and inventory actions.
@@ -274,11 +286,14 @@ public class SSPalettePopup extends InMenuPopup {
 
     // Setup owns asynchronous image loading. Supply the finish before it starts.
     let display = this.m_item;
-    if this.m_isAttachment {
-      display.IconPath = SSInventoryIcons
-        .ForVariant(option.record, false, ItemID.GetTDBID(display.ID));
-    } else {
-      display.IconPath = SSInventoryIcons.ForVariant(option.record);
+    let resolver = IconsNameResolver.GetIconsNameResolver();
+
+    if IsDefined(resolver) {
+      let icon = resolver.TranslateItemToIconName(option.record, false);
+
+      if NotEquals(icon, n"None") && NotEquals(icon, n"undefined") {
+        display.IconPath = NameToString(icon);
+      }
     }
 
     slot
@@ -387,18 +402,40 @@ public class SSPalettePopup extends InMenuPopup {
       return false;
     }
 
-    if this.m_selected != index {
-      if this.m_selected >= 0 {
-        this.MarkSelection(this.m_selected, false);
-      }
+    this.Choose(index);
+    evt.Handle();
+    return true;
+  }
 
-      this.m_selected = index;
-      this.MarkSelection(index, true);
+  private func Choose(index: Int32) -> Void {
+    if index < 0 || index >= ArraySize(this.m_slots) {
+      return;
     }
 
     this.ShowLabel(index);
-    evt.Handle();
-    return true;
+    SkinSelection.Get().Select(this.m_item.ID, this.m_options[index].record);
+    this.Highlight(index);
+    this.m_notice.SetText("Selected " + this.m_options[index].label);
+  }
+
+  private func Highlight(index: Int32) -> Void {
+    if this.m_selected == index {
+      return;
+    }
+
+    if this.m_selected >= 0 {
+      this.MarkSelection(this.m_selected, false);
+    }
+
+    this.m_selected = index;
+    this.MarkSelection(index, true);
+  }
+
+  // [MainThread] Only the matching item and finish receive this preview result.
+  public func PreviewStatus(item: ItemID, finish: TweakDBID, status: Int32) -> Void {
+    if item == this.m_item.ID && this.m_selected >= 0 && this.m_options[this.m_selected].record == finish {
+      this.m_notice.SetText(status == 3 ? "Preview applied" : "Preview unavailable (" + ToString(status) + ")");
+    }
   }
 
   // [MainThread] Map overlapping notification and menu actions to one direction, or zero.
@@ -544,7 +581,11 @@ public class SSPalettePopup extends InMenuPopup {
   protected cb func OnGlobalReleaseInput(evt: ref<inkPointerEvent>) -> Bool {
     if this.IsTopPopup()
       && !evt.IsAction(n"cancel")
-      && (evt.IsAction(n"proceed") || evt.IsAction(n"secondaryAction")) {
+      && evt.IsAction(n"proceed") {
+      if !evt.IsHandled() {
+        this.Choose(this.m_index);
+      }
+
       evt.Handle();
       return true;
     }

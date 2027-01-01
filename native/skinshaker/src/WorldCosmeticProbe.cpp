@@ -78,198 +78,80 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
-// [Temporary] AXL12. Capture both right-hand slots on the same update, even after inventory close.
-std::string ResolutionCoordinator::ProbeWorldComposition(RED4ext::CName step,
-                                                          const LifecycleCoordinator& lifecycle,
-                                                          const std::stop_token& command)
+// [Temporary] GUI3. Keep all engine requests on the verified Running update.
+void ResolutionCoordinator::UpdatePalette(const LifecycleCoordinator& lifecycle, bool changed)
 {
-    using namespace IronFixer;
-    using Sample = EngineNotificationBridge::Sample;
-    using RED4ext::CName;
+    bool open = lifecycle.PreviewOpen();
+
+    if (!open && !paletteOpen && !palettePending && !(changed && hasSkinSelections)) {
+        return;
+    }
+
     const auto session = lifecycle.SessionToken();
+    const auto now = std::chrono::steady_clock::now();
+    const float elapsed = std::chrono::duration<float>(now - paletteUpdate).count();
+    float dt = paletteOpen || palettePending ? elapsed : 0.0F;
+    paletteUpdate = now;
+    const bool transition = open != paletteOpen;
+    paletteOpen = open;
+    std::int32_t status = 0;
 
-    if (step == CName("stop")) {
-        if (session && compositionSession == *session) {
-            const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 0);
-            logger->info("[Temporary] [AXL12] release code={}", code);
+    if (session && lifecycle.SessionReady()) {
+        auto mounted = MountedItem(lifecycle, open ? TargetContext::Preview : TargetContext::World);
+        auto* rtti = RED4ext::CRTTISystem::Get();
+        auto* method = rtti ? rtti->GetFunction("SkinShakerPaletteUpdate;BoolFloatBoolItemID") : nullptr;
+
+        if (!method && rtti) {
+            method = rtti->GetFunction("SkinShakerPaletteUpdate");
         }
 
-        fittedWorld = {};
+        if (!method || method->params.Size() != 4 || !method->returnType ||
+            method->params[0]->type != rtti->GetType("Bool") ||
+            method->params[1]->type != rtti->GetType("Float") ||
+            method->params[2]->type != rtti->GetType("Bool") ||
+            method->params[3]->type != rtti->GetType("gameItemID") ||
+            method->returnType->type != rtti->GetType("Int32") ||
+            !RED4ext::ExecuteGlobalFunction(method->fullName, &status, open, dt, changed, mounted)) {
+            status = -100;
+        }
+    }
+
+    // One fresh generation per owner and finish. Never reuse a claimed extraction batch.
+    if (status == 1 && session) {
+        EngineNotificationBridge::WatchTemplate(
+            RED4ext::ResourcePath("base\\weapons\\weapon_root.ent").hash, *session, logger,
+            &authoredPipeline, {}, EngineNotificationBridge::TraceMode::Fitted);
+        palettePreview = open;
+        paletteWatch = true;
+        const auto context = open ? EngineNotificationBridge::Sample::PreviewComponents
+                                  : EngineNotificationBridge::Sample::WorldComponents;
+        const auto count = EngineNotificationBridge::ReadSample(context, 0);
+        logger->info("[Temporary] [GUI3] before preview={} components={}", open, count);
+    }
+
+    // A finish selected during an extraction remains pending until that watch retires.
+    // Reconcile on the next verified update, including when inventory just closed.
+    palettePending = status == 1 || status == 2;
+    hasSkinSelections = status != 0;
+    const bool finishedWatch = paletteWatch && !palettePending;
+
+    if (finishedWatch) {
+        if (status == 3) {
+            const auto context = palettePreview ? EngineNotificationBridge::Sample::PreviewComponents
+                                                : EngineNotificationBridge::Sample::WorldComponents;
+            const auto count = EngineNotificationBridge::ReadSample(context, 1);
+            logger->info("[Temporary] [GUI3] settled preview={} components={}", palettePreview, count);
+        }
+
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
-        compositionSession = {};
-        return "Trace stopped. Exit without saving to discard any substitution.";
+        paletteWatch = false;
     }
 
-    if (!session || !lifecycle.SessionReady() || command.stop_requested()) {
-        return "Wait for a ready session.";
+    palettePending = palettePending || finishedWatch;
+
+    if (transition || status == 1 || status < 0) {
+        logger->info("[Temporary] [GUI3] preview={} status={}", open, status);
     }
-
-    if (step == CName("start")) {
-        if (dispatchedSession == *session || compositionSession == *session) {
-            return "Already started. Read or stop.";
-        }
-
-        if (lifecycle.PreviewOpen()) {
-            return "Start in the world with the fitted Default Nue drawn.";
-        }
-
-        auto result = ReadMountedCosmetic(ItemOwnerContext::World, *session);
-        const auto* current = std::get_if<WorldCosmetic>(&result);
-
-        if (!current || current->assembly.identity.item.tdbid != RED4ext::TweakDBID("Items.Preset_Nue_Default") ||
-            current->assembly.entityTemplate.IsEmpty() || current->cosmetic.tdbid.IsValid()) {
-            return "Need the stock Default Nue drawn on a clean save.";
-        }
-
-        EngineNotificationBridge::WatchTemplate(current->assembly.entityTemplate.hash, *session,
-                                                logger, &authoredPipeline, {},
-                                                EngineNotificationBridge::TraceMode::Lifecycle);
-        compositionSession = *session;
-        compositionSample = 0;
-        worldTemplate = current->assembly.entityTemplate.hash;
-        finishPass = 0;
-        fittedWorld = current->assembly.identity;
-        resetAttempted = false;
-        packagePending = false;
-    } else if (compositionSession != *session) {
-        return "Use start in the world, read in either context, or stop.";
-    }
-
-    const auto mark = EngineNotificationBridge::MarkWeaponSelection(*session);
-
-    if (!mark) {
-        return "Trace inactive. Start again in the world.";
-    }
-
-    if (step != CName("start") && step != CName("read")) {
-        const bool load = step == CName("load");
-        const bool check = step == CName("check");
-        const bool apply = step == CName("apply");
-        const bool rail = step == CName("rail");
-        const bool reset = step == CName("reset");
-
-        if (!load && !check && !apply && !rail && !reset) {
-            return "Use start, read, load, check, apply, rail, reset or stop.";
-        }
-
-        if (lifecycle.PreviewOpen() || duplicateMesh || automaticMeshTrial || command.stop_requested() ||
-            session->stop_requested() || resetAttempted) {
-            return "Need the active world trial before reset, inventory closed. No dispatch.";
-        }
-
-        // The active slot ID can survive weapon swaps. Check the actual mounted object instead.
-        const auto slots = ReadAttachedSlots(ItemOwnerContext::World, *session);
-        const auto* attached = std::get_if<AttachedSlots>(&slots);
-
-        if (!attached || attached->owner != fittedWorld.owner ||
-            std::none_of(attached->rows.begin(), attached->rows.end(), [&](const auto& row) {
-                return row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight") &&
-                       row.entity == fittedWorld.weapon && row.objectItem &&
-                       ExactItemIDEqual(*row.objectItem, fittedWorld.item);
-            })) {
-            return "Original drawn Nue unavailable. Read and stop.";
-        }
-
-        if (reset) {
-            if (finishPass != 3 || packagePending) {
-                return "Reset only after Neon2, Default and Neon2 again. No write.";
-            }
-
-            resetAttempted = true;
-            const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 7);
-            const auto after = EngineNotificationBridge::MarkWeaponSelection(*session);
-            logger->info("[Temporary] [AXL12] reset before={} after={} code={}", mark, after, code);
-
-            if (code != 1) {
-                return fmt::format("Reset failed, code={}. Read and stop.", code);
-            }
-
-            return "ResetItemAppearance returned. Read before holstering.";
-        }
-
-        if (rail) {
-            if (!finishPass || railAttempted || packagePending) {
-                return "One rail replay after each apply, before loading again. No replay.";
-            }
-
-            railAttempted = true;
-            const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 4);
-
-            if (code != 1) {
-                return fmt::format("Scope replay failed, code={}. Stop here.", code);
-            }
-
-            return "ScopeData call returned. Check the rail, then read.";
-        }
-
-        if (finishPass >= 3) {
-            return "Three requests dispatched. Read or stop.";
-        }
-
-        if (load == packagePending) {
-            return packagePending ? "Package already requested. Check before applying."
-                                  : "Load the next package first.";
-        }
-
-        if (load && finishPass) {
-            // Each extraction gets a fresh generation and a single detached attachment batch.
-            EngineNotificationBridge::WatchTemplate(worldTemplate, *session, logger, &authoredPipeline,
-                                                    {}, EngineNotificationBridge::TraceMode::Lifecycle);
-        }
-
-        const auto* finish = finishPass == 1 ? "Default" : "Neon2";
-        const auto loadMode = finishPass == 0 ? 1 : finishPass == 1 ? 5 : 6;
-        const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest,
-                                                               load ? loadMode : check ? 2 : 3);
-
-        if (code == 0 && check) {
-            return "Waiting for packages. Repeat check.";
-        }
-
-        if (code != 1) {
-            return fmt::format("Preflight failed, code={}. Stop here.", code);
-        }
-
-        if (load) {
-            packagePending = true;
-            return fmt::format("Pass {} requested {}. Run check.", finishPass + 1, finish);
-        }
-
-        if (apply) {
-            dispatchedSession = *session;
-            railAttempted = false;
-            packagePending = false;
-            ++finishPass;
-            return fmt::format("Pass {} dispatched {}. Wait for the model, then read.", finishPass, finish);
-        }
-
-        return fmt::format("Both attachments verified for {}. Ready to apply once.", finish);
-    }
-
-    const auto sample = ++compositionSample;
-    const auto world = EngineNotificationBridge::ReadSample(Sample::WorldComponents, sample);
-    const auto preview = EngineNotificationBridge::ReadSample(Sample::PreviewComponents, sample);
-
-    const auto stats = EngineNotificationBridge::ReadSample(Sample::WeaponStats, sample);
-    const auto slots = ReadAttachedSlots(ItemOwnerContext::World, *session);
-
-    if (const auto* attached = std::get_if<AttachedSlots>(&slots)) {
-        for (const auto& row : attached->rows) {
-            if (row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight")) {
-                logger->info("[Temporary] [AXL12] sample={} worldEntity={} physical={} "
-                             "active={} spawning={} appearance={}",
-                             sample, row.entity.hash, row.objectItem ? ItemText(*row.objectItem) : "none",
-                             ItemText(row.active), ItemText(row.spawning), ItemText(row.appearance));
-            }
-        }
-    } else {
-        logger->info("[Temporary] [AXL12] sample={} world slot unavailable", sample);
-    }
-
-    return fmt::format("#{} mark={} open={} world={} preview={} stats={}. {}", sample, mark,
-                       lifecycle.PreviewOpen(), world, preview, stats,
-                       world < 0 || preview < 0 || stats < 0 ? "Read failed. Collect logs."
-                                                            : "No write.");
 }
 
 // [Temporary] W2k. Compare visible composition across fresh entities without relying on

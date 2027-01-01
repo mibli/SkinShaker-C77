@@ -829,3 +829,39 @@ The final screenshot remained orange. No detailed read followed the redraw.
 Repeat load, check until ready, apply, rail if needed and read three times.
 Reset, read, holster, redraw and read. Stop and exit without saving.
 Defer forced reconstruction while testing finish selection in inventory.
+
+### GUI1–GUI3 • Per-item finish selection
+
+**[Temporary]** GUI1 applied 13 Nue previews and three world finishes. Nine
+preview requests started within 3.2 seconds. GUI2 switched the scoped Grad
+with two different optics. The SKIN tab could disappear when the puppet
+changed weapons or the scope swap replaced its assembly. GUI3 reads the
+equipped tile for eligibility and updates the picker on slot events.
+
+SkinShaker's `SkinSelection` keeps the public finish key per inventory ItemID
+until session end. The picker reads the choice on open and records clicks
+immediately. The world slot uses the owned ID. Preview lookup uses
+`CreatePreviewItemID`. IronFixer retains attachment sources per item and
+owner, resolves the private visual record and publishes one batch for the
+matching extraction alias. The four choices and root mappings are experimental.
+
+**GUI3 run.** In `dist/logs/gui3` the Nue preview showed Neon 2, then the
+Grad preview showed Neon 1. Inventory closed on a Silver Nue. Drawing the
+Grad applied Neon 1 and reopening the Nue restored Silver on its new puppet
+entity. The next Nue switch selected Neon 2. Repeated draws reused the
+fitted world entities. Both attachment changes triggered fresh assemblies.
+
+| Change | Fitted components | Retained finish |
+|---|---:|---|
+| Grad scope | 41 → 47 | Neon 1 |
+| Nue power module | 62 → 61 | Neon 2 |
+
+All nine preview and four world applications settled. Each preserved its
+installed part IDs. For each finish and attachment setup, the logged
+component descriptors matched across owners. Both Nue rails stayed enabled.
+The tester confirmed the highlights visually.
+
+**Replay.** Install the native package with its four tweaks. In a disposable
+session equip the scoped Military Grad and fitted Default Nue. Choose a
+finish for each, reopen their pickers, draw both and swap an attachment.
+Check the retained choices on the puppet and in hand. Exit without saving.

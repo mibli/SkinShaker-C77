@@ -1257,6 +1257,18 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
     material->Restore(*session, *logger, *reply);
 }
 
+RED4ext::ItemID ResolutionCoordinator::MountedItem(const LifecycleCoordinator& lifecycle,
+                                                      TargetContext context)
+{
+    const auto target = lifecycle.Target(context);
+
+    if (target && (target->visual || target->seeded)) {
+        return ExpectedItem(context, *target).item;
+    }
+
+    return {};
+}
+
 void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, ExecutionHost& host)
 {
     RetireDuplicateMesh(false, true);
