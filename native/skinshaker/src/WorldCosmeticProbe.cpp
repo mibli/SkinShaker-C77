@@ -78,8 +78,8 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
-// [Temporary] AXL11c. Capture both right-hand slots on the same update, even after inventory close.
-std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
+// [Temporary] AXL12. Capture both right-hand slots on the same update, even after inventory close.
+std::string ResolutionCoordinator::ProbeWorldComposition(RED4ext::CName step,
                                                           const LifecycleCoordinator& lifecycle,
                                                           const std::stop_token& command)
 {
@@ -91,10 +91,10 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
     if (step == CName("stop")) {
         if (session && compositionSession == *session) {
             const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 0);
-            logger->info("[Temporary] [AXL11c] release code={}", code);
+            logger->info("[Temporary] [AXL12] release code={}", code);
         }
 
-        fittedPreview = {};
+        fittedWorld = {};
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         compositionSession = {};
         return "Trace stopped. Exit without saving to discard any substitution.";
@@ -126,9 +126,10 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
                                                 EngineNotificationBridge::TraceMode::Lifecycle);
         compositionSession = *session;
         compositionSample = 0;
-        previewTemplate = current->assembly.entityTemplate.hash;
+        worldTemplate = current->assembly.entityTemplate.hash;
         finishPass = 0;
-        restoration = PreviewRestoration::Ready;
+        fittedWorld = current->assembly.identity;
+        resetAttempted = false;
         packagePending = false;
     } else if (compositionSession != *session) {
         return "Use start in the world, read in either context, or stop.";
@@ -146,49 +147,44 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
         const bool apply = step == CName("apply");
         const bool rail = step == CName("rail");
         const bool reset = step == CName("reset");
-        const bool equip = step == CName("equip");
-        const auto inventory = lifecycle.PreviewDemandToken();
 
-        if (!load && !check && !apply && !rail && !reset && !equip) {
-            return "Use start, read, load, check, apply, rail, reset, equip or stop.";
+        if (!load && !check && !apply && !rail && !reset) {
+            return "Use start, read, load, check, apply, rail, reset or stop.";
         }
 
-        if (!inventory || inventory->stop_requested() ||
-            ((finishPass || !load) && fittedPreview != *inventory) || duplicateMesh ||
-            automaticMeshTrial || command.stop_requested() || session->stop_requested()) {
-            return "Need the same open inventory and no other trial. No dispatch.";
+        if (lifecycle.PreviewOpen() || duplicateMesh || automaticMeshTrial || command.stop_requested() ||
+            session->stop_requested() || resetAttempted) {
+            return "Need the active world trial before reset, inventory closed. No dispatch.";
         }
 
-        if (equip && restoration != PreviewRestoration::SelfObserved) {
-            return "Need a post-reset read with the physical preview ID in the appearance slot. No equip.";
+        // The active slot ID can survive weapon swaps. Check the actual mounted object instead.
+        const auto slots = ReadAttachedSlots(ItemOwnerContext::World, *session);
+        const auto* attached = std::get_if<AttachedSlots>(&slots);
+
+        if (!attached || attached->owner != fittedWorld.owner ||
+            std::none_of(attached->rows.begin(), attached->rows.end(), [&](const auto& row) {
+                return row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight") &&
+                       row.entity == fittedWorld.weapon && row.objectItem &&
+                       ExactItemIDEqual(*row.objectItem, fittedWorld.item);
+            })) {
+            return "Original drawn Nue unavailable. Read and stop.";
         }
 
-        if (!equip && restoration != PreviewRestoration::Ready) {
-            return "Reset already attempted. Read, equip once if still fitted, or stop.";
-        }
-
-        if (reset || equip) {
-            if (finishPass != 1 || packagePending) {
-                return "Use after the first Neon2 apply, before loading another finish. No write.";
+        if (reset) {
+            if (finishPass != 3 || packagePending) {
+                return "Reset only after Neon2, Default and Neon2 again. No write.";
             }
 
-            // Consume each attempt before invoking the engine. A void return only confirms dispatch.
-            restoration = PreviewRestoration::Finished;
-            const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, reset ? 7 : 9);
+            resetAttempted = true;
+            const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 7);
             const auto after = EngineNotificationBridge::MarkWeaponSelection(*session);
-            logger->info("[Temporary] [AXL11c] operation={} before={} after={} code={}",
-                         NameText(step), mark, after, code);
+            logger->info("[Temporary] [AXL12] reset before={} after={} code={}", mark, after, code);
 
-            if (code != 1 && !(equip && code == 0)) {
-                return fmt::format("Restoration probe failed, code={}. Read and stop.", code);
+            if (code != 1) {
+                return fmt::format("Reset failed, code={}. Read and stop.", code);
             }
 
-            if (reset) {
-                restoration = PreviewRestoration::AwaitingRead;
-                return "ResetItemAppearance returned. Read before equip.";
-            }
-
-            return fmt::format("EquipActiveItemInSlot returned {}. Let the model settle and read.", code == 1);
+            return "ResetItemAppearance returned. Read before holstering.";
         }
 
         if (rail) {
@@ -217,7 +213,7 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
 
         if (load && finishPass) {
             // Each extraction gets a fresh generation and a single detached attachment batch.
-            EngineNotificationBridge::WatchTemplate(previewTemplate, *session, logger, &authoredPipeline,
+            EngineNotificationBridge::WatchTemplate(worldTemplate, *session, logger, &authoredPipeline,
                                                     {}, EngineNotificationBridge::TraceMode::Lifecycle);
         }
 
@@ -235,7 +231,6 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
         }
 
         if (load) {
-            fittedPreview = *inventory;
             packagePending = true;
             return fmt::format("Pass {} requested {}. Run check.", finishPass + 1, finish);
         }
@@ -255,38 +250,26 @@ std::string ResolutionCoordinator::ProbePreviewComposition(RED4ext::CName step,
     const auto world = EngineNotificationBridge::ReadSample(Sample::WorldComponents, sample);
     const auto preview = EngineNotificationBridge::ReadSample(Sample::PreviewComponents, sample);
 
-    if (restoration == PreviewRestoration::SelfObserved) {
-        restoration = PreviewRestoration::AwaitingRead;
-    }
+    const auto stats = EngineNotificationBridge::ReadSample(Sample::WeaponStats, sample);
+    const auto slots = ReadAttachedSlots(ItemOwnerContext::World, *session);
 
-    if (preview > 0) {
-        const auto slots = ReadAttachedSlots(ItemOwnerContext::InventoryPreview, *session);
-
-        if (const auto* attached = std::get_if<AttachedSlots>(&slots)) {
-            for (const auto& row : attached->rows) {
-                if (row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight")) {
-                    if (restoration == PreviewRestoration::AwaitingRead && lifecycle.PreviewOpen() &&
-                        world > 0 && row.objectItem && ExactItemIDEqual(row.appearance, *row.objectItem)) {
-                        restoration = PreviewRestoration::SelfObserved;
-                    }
-
-                    logger->info("[Temporary] [AXL11c] sample={} previewEntity={} physical={} "
-                                 "active={} spawning={} appearance={}",
-                                 sample, row.entity.hash, row.objectItem ? ItemText(*row.objectItem) : "none",
-                                 ItemText(row.active), ItemText(row.spawning), ItemText(row.appearance));
-                }
+    if (const auto* attached = std::get_if<AttachedSlots>(&slots)) {
+        for (const auto& row : attached->rows) {
+            if (row.slot == RED4ext::TweakDBID("AttachmentSlots.WeaponRight")) {
+                logger->info("[Temporary] [AXL12] sample={} worldEntity={} physical={} "
+                             "active={} spawning={} appearance={}",
+                             sample, row.entity.hash, row.objectItem ? ItemText(*row.objectItem) : "none",
+                             ItemText(row.active), ItemText(row.spawning), ItemText(row.appearance));
             }
-        } else {
-            logger->info("[Temporary] [AXL11c] sample={} preview slot unavailable", sample);
         }
+    } else {
+        logger->info("[Temporary] [AXL12] sample={} world slot unavailable", sample);
     }
 
-    return fmt::format("#{} mark={} open={} world={} preview={}. {}", sample, mark,
-                       lifecycle.PreviewOpen(), world, preview,
-                       world < 0 || preview < 0 ? "Read failed. Collect logs."
-                       : lifecycle.PreviewOpen() && !preview ? "No preview Nue yet. Repeat read."
-                       : restoration == PreviewRestoration::SelfObserved ? "Self observed. Use equip only if still fitted."
-                                                                         : "No write.");
+    return fmt::format("#{} mark={} open={} world={} preview={} stats={}. {}", sample, mark,
+                       lifecycle.PreviewOpen(), world, preview, stats,
+                       world < 0 || preview < 0 || stats < 0 ? "Read failed. Collect logs."
+                                                            : "No write.");
 }
 
 // [Temporary] W2k. Compare visible composition across fresh entities without relying on

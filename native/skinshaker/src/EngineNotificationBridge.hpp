@@ -99,7 +99,7 @@ class EngineNotificationBridge {
     /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number.
      * ArchiveRequest releases (0), loads initial Neon2 (1), checks (2), dispatches (3),
      * replays ScopeData (4) or prepares private Default (5) or Neon2 again (6).
-     * Mode 7 resets the preview item. Mode 9 equips the active right-hand item. Mode 8 is unused.
+     * Mode 7 requests a reset on the original drawn world weapon.
      * WorldComponents and PreviewComponents return component counts for mounted Nue snapshots.
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */

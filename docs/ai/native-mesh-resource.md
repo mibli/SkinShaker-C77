@@ -802,3 +802,30 @@ Load, check until ready, apply Neon2, replay rail if needed and read. Reset
 and read in the same inventory. If still fitted with self observed, issue
 `equip` once and read after settling. Read again after closing and reopening
 inventory, then stop and exit without saving.
+
+### AXL12–AXL12b • Drawn Nue switches and reset
+
+**[Temporary]** AXL12 stopped before dispatch with -34. The preview provider
+filter admitted 33 of 60 world members. It missed existing StatsComponent,
+scanning, Magazine and MagazineReload collision participants. Comparing
+against the entire mounted world weapon admitted all 11 participants in both
+captures. All 62 projected tuples were distinct. Keep the preview filter for
+the puppet's overlapping stock groups.
+
+In `dist/logs/axl12b` reset was refused after only one pass. Switching away
+and back reused the fitted entity. In `dist/logs/axl12b-bis` world 10120404
+went from 60 stock components through Neon2, private Default and Neon2 again.
+Each extraction combined 29 body and 22 attachment members with 11 survivors.
+The screenshots show orange, silver and orange with the pink optic. Six
+installed part IDs and all 36 sampled entity/item stat rows including logged
+modifiers matched across 11 reads at rest. This does not cover combat behavior.
+
+Reset returned at 14:34:36.867. Read 11 showed the physical ID in the
+appearance slot (initially empty), both names still if_axl7_fitted and the
+same 62 member objects. Holster and redraw reused 10120404 with 62 components.
+The final screenshot remained orange. No detailed read followed the redraw.
+
+**Replay.** Use both AXL10b tweaks. Start `axl12` on the drawn fitted Nue.
+Repeat load, check until ready, apply, rail if needed and read three times.
+Reset, read, holster, redraw and read. Stop and exit without saving.
+Defer forced reconstruction while testing finish selection in inventory.

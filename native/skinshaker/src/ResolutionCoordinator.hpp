@@ -318,20 +318,19 @@ class ResolutionCoordinator {
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
 
-    // [Temporary] AXL11c. One reset and one active-slot equip attempt in the same inventory.
+    // [Temporary] AXL12. Pin the drawn weapon for three private switches and one reset.
     std::stop_token compositionSession;
     std::uint64_t compositionSample = 0;
-    std::stop_token fittedPreview;
+    IronFixer::LiveAssemblyIdentity fittedWorld{};
     std::stop_token dispatchedSession;
     unsigned finishPass = 0;
     bool packagePending = false;
     bool railAttempted = false;
-    enum class PreviewRestoration { Ready, AwaitingRead, SelfObserved, Finished };
-    PreviewRestoration restoration = PreviewRestoration::Ready;
-    std::uint64_t previewTemplate = 0;
+    bool resetAttempted = false;
+    std::uint64_t worldTemplate = 0;
 
-    // [MainThread] Sample both slots, fit the preview or request reset followed by active-slot equip.
-    std::string ProbePreviewComposition(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
+    // [MainThread] Sample both owners or switch/reset the drawn world weapon. Returns a CET summary.
+    std::string ProbeWorldComposition(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
                                        const std::stop_token& command);
 
     // [Temporary] W2b. Session-scoped values only, never share IDs between owners.
