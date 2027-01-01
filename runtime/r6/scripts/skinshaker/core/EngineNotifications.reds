@@ -695,11 +695,44 @@ public class SkinShakerNotificationService extends ScriptableService {
     return false;
   }
 
+  // [Temporary, Resource/Load] Edit only this callback-local vanilla root before postload.
+  // Never append to an already published template or replace another mod's entries.
+  private cb func OnAXL3RootLoad(evt: ref<ResourceEvent>) -> Void {
+    let path = ResRef.GetHash(r"base\\weapons\\weapon_root.ent");
+
+    if ResRef.GetHash(evt.GetPath()) != path {
+      return;
+    }
+
+    let root = evt.GetResource() as entEntityTemplate;
+
+    if !IsDefined(root) || ResRef.GetHash(root.path) != path || ArraySize(root.appearances) != 0
+      || ArraySize(root.includes) != 0 || NotEquals(root.defaultAppearance, n"default") {
+      return;
+    }
+
+    let entry: entTemplateAppearance;
+    let reference: ResourceAsyncRef;
+    ResourceAsyncRef.SetPath(reference, r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app");
+    entry.name = n"if_grad_neon";
+    entry.appearanceName = n"neon1";
+    entry.appearanceResource = reference;
+    ArrayPush(root.appearances, entry);
+  }
+
   private cb func OnLoad() -> Void {
     this.enabled = this.Register(n"Session/BeforeStart", n"OnBeforeStart") &&
       this.Register(n"Session/Ready", n"OnReady") &&
       this.Register(n"Session/BeforeEnd", n"OnBeforeEnd");
     if this.enabled {
+      let rootLoad = GameInstance.GetCallbackSystem()
+        .RegisterCallback(n"Resource/Load", this, n"OnAXL3RootLoad");
+
+      if IsDefined(rootLoad) && rootLoad.IsRegistered() {
+        rootLoad.AddTarget(ResourceTarget.Path(r"base\\weapons\\weapon_root.ent"));
+        ArrayPush(this.handlers, rootLoad);
+      }
+
       this.Emit(n"Bridge/Ready");
       if !this.Register(n"Entity/Extract", n"OnTemplateExtract") {
         this.Emit(n"Bridge/TemplateUnavailable");
@@ -844,6 +877,7 @@ public class SkinShakerNotificationService extends ScriptableService {
     let mark = SkinShakerAssemblyMark(generation, builder.GetEntityID(), 0ul, phase, empty);
     let report = "phase=Extract mark=" + ToString(mark) + " type=" + NameToString(builder.GetEntityType())
       + " requested=" + NameToString(builder.GetAppearanceName()) + " hasEntity=" + ToString(builder.HasEntity());
+    report += " builderPath=" + ToString(ResRef.GetHash(builder.GetTemplatePath()));
     let params = builder.GetEntityParams();
 
     if IsDefined(params) {
@@ -857,6 +891,12 @@ public class SkinShakerNotificationService extends ScriptableService {
 
     let template = builder.GetTemplate();
     if IsDefined(template) {
+      let templateResource = template.GetResource();
+
+      if IsDefined(templateResource) {
+        report += " resourcePath=" + ToString(ResRef.GetHash(templateResource.path));
+      }
+
       report += " templateAppearance=" + NameToString(template.GetAppearanceName());
 
       if builder.HasEntity() {
@@ -1562,4 +1602,261 @@ public static func SkinShakerWorldRegistration(sample: Uint64) -> Int32 {
   SkinShakerAssemblyEvidence(generation, player.GetEntityID(), ItemID.GetTDBID(target), target, donor,
     "phase=W3bArmed afterRead=" + ToString(sample));
   return 1;
+}
+
+// [Temporary] AXL3. Each batch keeps its requests alive through the warm comparison.
+// Only immutable labels and the delivered token are used on the callback thread.
+public class SkinShakerAXL3Timing extends IScriptable {
+  private let generation: Uint64;
+  private let pass: String;
+  public let root: ref<ResourceToken>;
+  public let control: ref<ResourceToken>;
+  public let grad: ref<ResourceToken>;
+
+  private func Trace(path: Uint64, event: String) -> Void {
+    let empty: ItemID;
+    let entity: EntityID;
+    let record: TweakDBID;
+    SkinShakerAssemblyEvidence(this.generation, entity, record, empty, empty,
+      "phase=AXL3Time pass=" + this.pass + " path=" + ToString(path) + " event=" + event);
+  }
+
+  private cb func OnReady(token: ref<ResourceToken>) -> Void {
+    this.Trace(token.GetHash(), "callback loaded=" + ToString(token.IsLoaded()));
+  }
+
+  private func Request(path: ResRef) -> ref<ResourceToken> {
+    let depot = GameInstance.GetResourceDepot();
+    let hash = ResRef.GetHash(path);
+    this.Trace(hash, "submit");
+    let token = depot.LoadResource(path);
+
+    if !IsDefined(token) {
+      this.Trace(hash, "unavailable");
+      return null;
+    }
+
+    this.Trace(hash, "returned finished=" + ToString(token.IsFinished()) + " loaded=" + ToString(token.IsLoaded()));
+    token.RegisterCallback(this, n"OnReady");
+    return token;
+  }
+
+  // [Verified update] Submit the mounted root, untouched copy and stock Grad provider once.
+  public func Begin(generation: Uint64, pass: String) -> Void {
+    this.generation = generation;
+    this.pass = pass;
+    this.root = this.Request(r"base\\weapons\\weapon_root.ent");
+    this.control = this.Request(r"ironfixer\\axl3\\control.ent");
+    this.grad = this.Request(r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app");
+  }
+
+  // [Verified update] Return -1 for failed submission/load, 0 for pending or 1 for ready.
+  public func Status() -> Int32 {
+    if !IsDefined(this.root) || !IsDefined(this.control) || !IsDefined(this.grad)
+      || this.root.IsFailed() || this.control.IsFailed() || this.grad.IsFailed() {
+      return -1;
+    }
+
+    if !this.root.IsLoaded() || !this.control.IsLoaded() || !this.grad.IsLoaded() {
+      return 0;
+    }
+
+    return 1;
+  }
+}
+
+@addField(PlayerPuppet)
+private let ssAXLFirst: ref<SkinShakerAXL3Timing>;
+
+@addField(PlayerPuppet)
+private let ssAXLWarm: ref<SkinShakerAXL3Timing>;
+
+@addField(PlayerPuppet)
+private let ssAXLGeneration: Uint64;
+
+@addField(PlayerPuppet)
+private let ssAXLVerified: Uint64;
+
+// [Temporary, verified update] Check the load-time mapping without touching the live table.
+// Only the check command submits warm requests. Apply requires both batches to have finished.
+@addMethod(PlayerPuppet)
+public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: ResRef, out mapping: String) -> Int32 {
+  let copyPath = r"ironfixer\\axl3\\control.ent";
+  let gradPath = r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app";
+
+  if ResRef.GetHash(rootPath) != ResRef.GetHash(r"base\\weapons\\weapon_root.ent")
+    || !GameInstance.GetResourceDepot().ResourceExists(copyPath) {
+    return -20;
+  }
+
+  if mode == 1ul {
+    if this.ssAXLGeneration != generation {
+      this.ssAXLGeneration = generation;
+      this.ssAXLWarm = null;
+      this.ssAXLFirst = new SkinShakerAXL3Timing();
+      this.ssAXLFirst.Begin(generation, "first");
+    }
+
+    return this.ssAXLFirst.Status() < 0 ? -21 : 1;
+  }
+
+  if mode == 3ul && this.ssAXLVerified != generation {
+    return -27;
+  }
+
+  if this.ssAXLGeneration != generation || !IsDefined(this.ssAXLFirst) || this.ssAXLFirst.Status() < 0 {
+    return -21;
+  }
+
+  if this.ssAXLFirst.Status() == 0 {
+    return 0;
+  }
+
+  if mode == 2ul && !IsDefined(this.ssAXLWarm) {
+    this.ssAXLWarm = new SkinShakerAXL3Timing();
+    this.ssAXLWarm.Begin(generation, "warm");
+  }
+
+  if !IsDefined(this.ssAXLWarm) || this.ssAXLWarm.Status() < 0 {
+    return -26;
+  }
+
+  if this.ssAXLWarm.Status() == 0 {
+    return 0;
+  }
+
+  let root = this.ssAXLFirst.root.GetResource() as entEntityTemplate;
+  let copy = this.ssAXLFirst.control.GetResource() as entEntityTemplate;
+  let grad = this.ssAXLFirst.grad.GetResource() as appearanceAppearanceResource;
+
+  if !IsDefined(root) || !IsDefined(copy) || !IsDefined(grad) || Equals(root, copy)
+    || ResRef.GetHash(root.path) != ResRef.GetHash(rootPath)
+    || ResRef.GetHash(copy.path) != ResRef.GetHash(copyPath)
+    || ResRef.GetHash(grad.path) != ResRef.GetHash(gradPath) {
+    return -22;
+  }
+
+  mapping = " rootPath=" + ToString(ResRef.GetHash(root.path)) + SkinShakerTemplateMap(root)
+    + " controlPath=" + ToString(ResRef.GetHash(copy.path)) + " controlEntries=" + ToString(ArraySize(copy.appearances))
+    + " gradPath=" + ToString(ResRef.GetHash(grad.path));
+
+  let matches = 0;
+
+  for definition in grad.appearances {
+    if IsDefined(definition) && Equals(definition.name, n"neon1") {
+      matches += 1;
+    }
+  }
+
+  if matches != 1 || ArraySize(copy.appearances) != 0 || ArraySize(root.includes) != 0
+    || NotEquals(root.defaultAppearance, n"default") {
+    return -23;
+  }
+
+  if ArraySize(root.appearances) != 1 {
+    return -24;
+  }
+
+  let mapped = root.appearances[0];
+
+  if NotEquals(mapped.name, n"if_grad_neon") || NotEquals(mapped.appearanceName, n"neon1")
+    || ResourceAsyncRef.GetHash(mapped.appearanceResource) != ResRef.GetHash(gradPath) {
+    return -25;
+  }
+
+  if mode == 2ul {
+    this.ssAXLVerified = generation;
+  }
+
+  return 1;
+}
+
+// [Temporary] Use an unowned visual ID only. No GiveItem, equip, slot or shared flat changes.
+public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
+  let generation = SkinShakerWardrobeWatch();
+
+  if !SkinShakerRequestContext(generation) || (mode < 1ul || mode > 3ul) {
+    return -5;
+  }
+
+  let game = GetGameInstance();
+  let player = GetPlayer(game);
+  let transaction = GameInstance.GetTransactionSystem(game);
+
+  if !IsDefined(player) || !IsDefined(transaction) {
+    return -6;
+  }
+
+  let weapon = transaction.GetItemInSlot(player, t"AttachmentSlots.WeaponRight") as WeaponObject;
+
+  if !IsDefined(weapon) || !weapon.IsAttached() {
+    return -7;
+  }
+
+  let physical = weapon.GetItemID();
+  let data: ref<gameItemData> = transaction.GetItemData(player, physical);
+
+  if ItemID.GetTDBID(physical) != t"Items.Preset_Grad_Military" || !IsDefined(data)
+    || data.GetID() != physical || data.HasTag(n"Quest") {
+    return -8;
+  }
+
+  let recordID = t"Items.IF_AXL3_Grad";
+  let record = TweakDBInterface.GetWeaponItemRecord(recordID);
+  let visual = ItemID.FromTDBID(recordID);
+
+  if !IsDefined(record) || !ItemID.IsValid(visual) || NotEquals(record.EntityName(), n"weapon_root")
+    || NotEquals(record.AppearanceResourceName(), n"Preset_Grad_Default")
+    || NotEquals(record.AppearanceName(), n"if_grad_neon") {
+    return -9;
+  }
+
+  if transaction.GetItemQuantity(player, visual) != 0 {
+    return -15;
+  }
+
+  let mapping: String;
+  let ready = player.SSAXLRootMapping(generation, mode, weapon.GetTemplatePath(), mapping);
+
+  let detail = "mode=" + ToString(mode) + " status=" + ToString(ready) + " alias=" + NameToString(record.EntityName())
+    + mapping
+    + " ArchiveXL=" + ArchiveXL.Version();
+  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL3 " + detail);
+
+  if ready != 1 || mode != 3ul {
+    return ready;
+  }
+
+  transaction.ChangeItemAppearanceByItemID(player, physical, visual);
+  SkinShakerWardrobeTrace(generation, n"AXL3Returned", player, physical, detail, false);
+  return 1;
+}
+
+// [Temporary] Read the template's alias-to-definition mappings without resolving includes.
+private static func SkinShakerTemplateMap(template: ref<entEntityTemplate>) -> String {
+  let report = " root default=" + NameToString(template.defaultAppearance)
+    + " entries=" + ToString(ArraySize(template.appearances))
+    + " includes=" + ToString(ArraySize(template.includes))
+    + " schema=" + ToString(IsDefined(template.visualTagsSchema));
+
+  if IsDefined(template.visualTagsSchema) {
+    report += " schemaName=" + NameToString(template.visualTagsSchema.schema);
+
+    for tag in template.visualTagsSchema.visualTags.tags {
+      report += " tag=" + NameToString(tag) + "/" + ToString(NameToHash(tag));
+    }
+  }
+
+  for entry in template.appearances {
+    report += " || alias=" + NameToString(entry.name)
+      + " provider=" + ToString(ResourceAsyncRef.GetHash(entry.appearanceResource))
+      + " definition=" + NameToString(entry.appearanceName);
+  }
+
+  for include in template.includes {
+    report += " || include=" + NameToString(include.name)
+      + " path=" + ToString(ResourceAsyncRef.GetHash(include.template));
+  }
+
+  return report;
 }

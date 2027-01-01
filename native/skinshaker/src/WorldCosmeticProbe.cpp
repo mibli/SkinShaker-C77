@@ -77,6 +77,126 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
+// [Temporary] AXL3. A record-only donor is deliberately outside W2d's owned-item contract.
+std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
+                                                          const LifecycleCoordinator& lifecycle,
+                                                          const std::stop_token& command)
+{
+    using namespace IronFixer;
+    using Sample = EngineNotificationBridge::Sample;
+    using RED4ext::CName;
+    const auto session = lifecycle.SessionToken();
+
+    if (step == CName("stop")) {
+        EngineNotificationBridge::WatchTemplate(0, {}, logger);
+        archiveBaseline.reset();
+        return "Trace stopped. Reload without saving to discard any appearance request.";
+    }
+
+    if (!session || !lifecycle.SessionReady() || lifecycle.PreviewOpen() ||
+        command.stop_requested()) {
+        return "Use in the ready world with inventory closed. No write.";
+    }
+
+    const bool start = step == CName("start");
+    const bool timeLoads = step == CName("time");
+    const bool check = step == CName("check");
+    const bool apply = step == CName("apply");
+
+    if (!start && !timeLoads && !check && !apply && step != CName("read")) {
+        return "Use start, time, check, apply, read or stop. No write.";
+    }
+
+    if (!start && (archiveSession != *session || !archiveBaseline)) {
+        return "Start with Military Grad drawn. No write.";
+    }
+
+    if (start && archiveSession == *session && archiveSent) {
+        return "One request per loaded session. Reload the clean save.";
+    }
+
+    auto result = ReadMountedCosmetic(ItemOwnerContext::World, *session);
+    auto* current = std::get_if<WorldCosmetic>(&result);
+
+    if (!current) {
+        if (archiveSession == *session && archiveBaseline) {
+            InspectWardrobe(ItemOwnerContext::World, *session, false, true);
+        }
+
+        return "Mounted world data unavailable. No write.";
+    }
+
+    const auto& id = current->assembly.identity;
+
+    if (start) {
+        if (id.item.tdbid != RED4ext::TweakDBID("Items.Preset_Grad_Military") ||
+            !current->HasFinish(CName("military1")) || current->assembly.entityTemplate.IsEmpty() ||
+            (current->cosmetic.tdbid.IsValid() && !ExactItemIDEqual(current->cosmetic, id.item))) {
+            return "Need an unchanged Military Grad (military1) in the right hand. No write.";
+        }
+
+        EngineNotificationBridge::WatchTemplate(current->assembly.entityTemplate.hash, *session,
+                                                logger, &authoredPipeline, {},
+                                                EngineNotificationBridge::TraceMode::Lifecycle);
+        archiveBaseline = *current;
+        archiveSession = *session;
+        archiveSent = false;
+        wardrobeRead = 0;
+    }
+
+    const auto mark = EngineNotificationBridge::MarkWeaponSelection(*session);
+
+    if (!mark) {
+        return "Trace inactive. No write.";
+    }
+
+    const auto& original = *archiveBaseline;
+    const bool same = id == original.assembly.identity;
+    const bool parts = current->composition.parts == original.composition.parts;
+    const bool geometry = current->SameGeometry(original);
+    const auto stats = EngineNotificationBridge::ReadSample(Sample::WorldSelection, ++wardrobeRead);
+    LogSnapshot(*logger, *current);
+    const auto report =
+        fmt::format("#{} mark={} entity={} same={} parts={} geometry={} stats={} "
+                    "slot={} military1={} neon1={} named={}",
+                    wardrobeRead, mark, id.weapon.hash, same, parts, geometry, stats,
+                    current->cosmetic.tdbid.value, current->HasFinish(CName("military1")),
+                    current->HasFinish(CName("neon1")), current->HasFinish(CName("if_grad_neon")));
+
+    if (!apply && !timeLoads && !check) {
+        return report;
+    }
+
+    if (archiveSent || !same || !parts || !geometry || stats < 1 ||
+        !ExactItemIDEqual(original.cosmetic, current->cosmetic) ||
+        original.transaction != current->transaction || command.stop_requested() ||
+        session->stop_requested()) {
+        return "Changed baseline or already attempted. No write. " + report;
+    }
+
+    logger->info("[Temporary] [AXL3] preflight {}", report);
+    const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest,
+                                                           timeLoads ? 1 : check ? 2 : 3);
+
+    if (timeLoads || check) {
+        if (code == 0) {
+            return "Still loading. Repeat check in a moment. No dispatch.";
+        }
+
+        if (code != 1) {
+            return fmt::format("Preflight failed, code={}. Stop here.", code);
+        }
+
+        return timeLoads ? "Initial requests submitted. Run check."
+                         : "Root mapping verified. Warm requests submitted. No dispatch.";
+    }
+
+    archiveSent = code == 1;
+    return archiveSent
+               ? "Dispatched once. Wait for the weapon to settle, then read."
+               : fmt::format("No dispatch. Check record, owner and provider. code={}", code);
+}
+
 // [Temporary] W2k. Compare visible composition across fresh entities without relying on
 // runtime component IDs or ordering. Recheck the retained world object separately.
 std::string ResolutionCoordinator::ProbePreviewSlot(RED4ext::CName step,

@@ -537,3 +537,42 @@ All 14 Military snapshots had the same five installed parts and 39 component row
 The second entity reassembled before Attach at 1056. Against control read 2, reads 5–8 matched all 40 logged component rows, five installed identities including GimletEye, and 36 sampled entity/item stat rows including available modifiers. The world slot appearance ID stayed empty. Even with fresh construction, this argument produced no observable cosmetic change on this pair. No direct EquipStart substitution was attempted.
 
 **Next review.** Preserve the gameplay item. Compare [legacy preview acquisition](native-preview-donor.md) with authored resources and DMR finish changes. Separate obtaining a look from applying and restoring it on an identified destination. Review reusable donor data, availability before inventory opens, and complete body changes that retain attachments. Test the design against two simultaneous hands with identical records and different seeds. Defer parallel inventories and global Initialize or anonymous Extract writes while ownership, cost and side effects remain unresolved.
+
+### [Temporary] AXL1–3 • World Grad via a named template entry
+
+Scoped Military Grad, record 112383679730, seed 2212566548. Each test submitted one
+unowned visual ID through ChangeItemAppearanceByItemID. ArchiveXL 1.29.0.
+The stock root (13036079894144937951) exposed default=default, zero appearances,
+zero includes and a schema with no observed tags. The stock Grad provider and
+all five mounted providers (including the scope) listed military1 and neon1.
+Both sampled definitions exposed zero partsValues and partsOverrides.
+
+| Trial | Request and mapping | Observed extraction and reassembly |
+|---|---|---|
+| AXL1-A, twice | Explicit neon1 on stock root | Empty template, no main group, 39 → 11 components, no meshes |
+| AXL2 | if_grad_neon on private root 7540315838554808698 | Verified private entry, but builder and resource paths both stock. 39 → 11 again |
+| AXL3 | if_grad_neon on stock root during Resource/Load | Main group from Grad.app 18409553461461911675, neon1, 20 components. 39 → 31, visibly green |
+
+AXL2 factory loading was submitted twice. Alias resolution was never confirmed.
+AXL3 left a separate control copy empty. The shared mapping applies for the whole
+resource lifetime, potentially affecting unrelated weapons. Stop only ends observation.
+This is experimental, with no demonstrated safe restoration or loot isolation.
+
+AXL3 retained world entity 10119535 and the physical ID through reassembly.
+Compared by name, all 29 non-scope components remained, the ten pimp2 scope
+components disappeared and AppearanceProxyMesh plus AppearanceVisualController
+appeared. Matching names do not prove object reuse. No settled read was taken,
+so installed parts and post-change stats remain unverified.
+
+**Timing.** All three first submissions and callbacks logged at 00:51:13.648.
+Only the root was ready on return. The ArchiveXL control copy and stock Grad
+provider completed asynchronously. All three pinned repeat requests returned
+ready and logged callbacks at 00:51:28.792. Each interval fell within one
+millisecond timestamp bucket. No cold disk latency or isolated copy cost was
+measured. Dispatch at 00:51:43.988 reached Extract at .996 (+8 ms) and
+Reassemble at 00:51:44.004 (+16 ms). Rendering completion was not timed.
+
+Evidence in local dist/logs/axl1/stock, axl1_1, axl2 and axl3. The checkpoint
+contains the AXL3 probe and its two configuration files. Next compare the
+assembled body with a composition retaining the target scope, including the
+settled item, attachment IDs, sampled modifiers and visible scope behavior.

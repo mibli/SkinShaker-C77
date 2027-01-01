@@ -1734,10 +1734,11 @@ std::int32_t EngineNotificationBridge::ReadSample(Sample kind, std::uint64_t sam
     }
 
     auto* rtti = RED4ext::CRTTISystem::Get();
-    const char* name = kind == Sample::WorldRegistration ? "SkinShakerWorldRegistration"
-                       : kind == Sample::WorldSelection  ? "SkinShakerWorldSelection"
-                       : kind == Sample::WeaponStats     ? "SkinShakerWeaponStats"
-                                                         : "SkinShakerWardrobeSets";
+    const char* name = kind == Sample::ArchiveRequest    ? "SkinShakerArchiveRequest"
+                       : kind == Sample::WorldRegistration ? "SkinShakerWorldRegistration"
+                       : kind == Sample::WorldSelection    ? "SkinShakerWorldSelection"
+                       : kind == Sample::WeaponStats       ? "SkinShakerWeaponStats"
+                                                           : "SkinShakerWardrobeSets";
     auto* method =
         rtti ? rtti->GetFunction(RED4ext::CName(fmt::format("{};Uint64", name).c_str())) : nullptr;
 

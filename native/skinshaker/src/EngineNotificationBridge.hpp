@@ -79,10 +79,18 @@ class EngineNotificationBridge {
      * the choice. A selected item still needs confirmation from the transaction return. */
     [[nodiscard]] static const char* RegistrationStatus(const std::stop_token& session);
 
-    /** [Temporary] Explicit read requested from the current watch. */
-    enum class Sample { WardrobeSets, WeaponStats, WorldSelection, WorldRegistration };
+    /** [Temporary] Explicit operation requested from the current watch. */
+    enum class Sample {
+        ArchiveRequest,
+        WardrobeSets,
+        WeaponStats,
+        WorldSelection,
+        WorldRegistration
+    };
 
-    /** [Temporary, VerifiedEngineContext] Log the requested data under the supplied read number.
+    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL3 mode.
+     * ArchiveRequest starts timing (1), verifies the root and times warm loads (2)
+     * or rechecks the mapping and submits one appearance change (3).
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */
     [[nodiscard]] static std::int32_t ReadSample(Sample kind, std::uint64_t sample);

@@ -1,0 +1,5 @@
+# [Temporary] Unreferenced copy for first and warm load timings only.
+resource:
+  copy:
+    base\weapons\weapon_root.ent:
+      - ironfixer\axl3\control.ent
