@@ -683,3 +683,50 @@ pattern with action `axl7c`. Start, load, check until ready, apply once, read
 at hip fire, rail once if missing, read, test ADS/fire/reload, read, open and
 close inventory, read and stop. Use a disposable save and exit without saving.
 Stop leaves the shared root alias and the visual change in place.
+
+### AXL8–AXL9b • Fitted Nue on the inventory puppet
+
+**[Temporary] AXL8.** Paired reads on the update thread found 60 world and
+84 preview components on the same Default Nue with Short Scope 02 and Power
+Module 03. The puppet mounted a whole-weapon definition alongside separate
+part definitions. Its 22 repeated (name, class, CRUID) tuples included 15
+mesh pairs across barrel, magazine and reload. The optic and muzzle each
+occurred once. The preview Receiver slot referenced the root record. Its
+role in choosing these groups remains open.
+
+**AXL8b.** On preview 10120406, disabling the nine whole-weapon barrel
+meshes or the nine installed copies independently left a complete-looking
+body. Disabling their exact union removed it while the attachments stayed
+visible. All three restores verified. Either set sufficed in isolation.
+Overlapping finishes could explain the Glitcher. These toggles alone cannot
+prove simultaneous draw calls. The temporary DMR group trials check every
+untouched peer while testing one side.
+
+**AXL9.** ChangeItemAppearanceByItemID targeted the inventory puppet's own
+physical ID with the AXL7 visual record. Check projected collisions against
+the core and the three participating providers only. The separate magazine
+copies otherwise make valid witnesses ambiguous. Extraction combined 29
+Neon2 members with 17 optic and five muzzle members. Eleven core objects
+survived. The result had 62 components, 29 meshes, zero repeated tuples
+and all six installed IDs unchanged. No manual removal. The orange body,
+pink scope and muzzle appeared together. Both rail meshes were enabled with
+visibleWithScope tracks, yet the rail was missing.
+
+**AXL9b.** A single ScopeData replay on preview 10120405 restored the rail
+visually. All 62 objects and logged descriptors matched before replay, after
+replay, while closed and on reopening. The tester confirmed the rail stayed
+visible. All 60 world objects and descriptors matched throughout. This covers
+reuse of the same puppet weapon. Fresh entity creation remains untested.
+
+| Run | Prepared apply execution | Apply begin to Reassemble | Rail execution |
+|---|---:|---:|---:|
+| AXL9 | 2980 µs | 20 ms | — |
+| AXL9b | 2996 µs | 20 ms | 222 µs |
+
+Timings exclude preparation, queue delay and final rendering.
+
+**Replay this checkpoint.** Install the DLL, both scripts and the AXL7
+tweak above. Use CET action `axl9b`. Start in world, open inventory, read,
+load, check until ready, apply, read, rail if missing, read, close, read,
+reopen, read and stop. Use a disposable save and exit without saving.
+Stop leaves the substitution in place. Next test restoration and reapplication.

@@ -587,7 +587,8 @@ enum class PreviewPeerOutcome : std::uint8_t { Missing, Unsupported, Different, 
 ComparePreviewPeer(const ResolvedAppearanceReconciliation& resolved,
                    const CorrespondencePlanInspection& projection, DuplicateMeshPair pair);
 
-enum class DuplicateMeshSelection : std::uint8_t { Weapon, Part, Both, Group };
+// [Temporary] AXL8b. Group variants cover only controller-matched pairs of the anchored part.
+enum class DuplicateMeshSelection : std::uint8_t { Weapon, Part, Both, Group, WeaponGroup, PartGroup };
 
 using DuplicateMeshRead = std::variant<std::vector<DuplicateMeshPair>, LiveAssemblyFailure>;
 
@@ -620,8 +621,8 @@ using DuplicateFinishRead = std::variant<DuplicateFinishes, ComponentWriteStatus
  * first attempt through restoration or expiry. Never pass to the worker. */
 class DuplicateMeshTrial {
   public:
-    /** [VerifiedEngineContext] Recheck the named anchor. Disable one side, both sides or both
-     * sides of all eligible pairs sharing its installed provider and definition.
+    /** [VerifiedEngineContext] Recheck the named anchor. Disable either or both sides of it, or
+     * of all eligible pairs sharing its installed provider and definition.
      * Verify the full assembly. Any attempt requires restoration. */
     [[nodiscard]] ComponentWriteResult Hide(const ResolvedLiveAppearance& live, RED4ext::CName name,
                                             DuplicateMeshSelection selection,
@@ -657,7 +658,8 @@ class DuplicateMeshTrial {
   private:
     ComponentBatch batch{};
     AssemblyLifetime lifetime;
-    std::optional<std::size_t> peer;
+    // Opposite occurrences in batch order. They must stay untouched through restoration.
+    std::vector<std::size_t> isolatedPeers;
 };
 
 /** [VerifiedEngineContext] Reacquire exact attached owner/weapon and validate the

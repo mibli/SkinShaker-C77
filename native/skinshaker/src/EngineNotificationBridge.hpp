@@ -88,15 +88,17 @@ class EngineNotificationBridge {
     /** [Temporary] Explicit operation requested from the current watch. */
     enum class Sample {
         ArchiveRequest,
+        WorldComponents,
+        PreviewComponents,
         WardrobeSets,
         WeaponStats,
         WorldSelection,
         WorldRegistration
     };
 
-    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL7c mode.
-     * ArchiveRequest loads inputs (1), stages and verifies the scope package (2)
-     * rechecks and dispatches (3), or replays ScopeData once after dispatch (4).
+    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number.
+     * ArchiveRequest releases (0), loads (1), checks (2), dispatches (3) or replays ScopeData (4).
+     * WorldComponents and PreviewComponents return component counts for mounted Nue snapshots.
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */
     [[nodiscard]] static std::int32_t ReadSample(Sample kind, std::uint64_t sample);

@@ -280,20 +280,17 @@ std::optional<RED4ext::Vector4> PositionArgument(const LocalPositionBits& bits)
     return argument;
 }
 
-bool ValidBatch(const ComponentBatch& batch, std::optional<std::size_t> isolatedPeer = {})
+bool ValidBatch(const ComponentBatch& batch, std::span<const std::size_t> isolatedPeers = {})
 {
     if (batch.changes.empty() || batch.baseline.components.size() > 256 ||
         batch.changes.size() > 4 * batch.baseline.components.size()) {
         return false;
     }
 
-    // [Temporary] Only the private DMR path can supply a peer. Ordinary callers still
-    // have to select every repeated key. DMR permits a single preview disable only.
-    if (isolatedPeer &&
+    // [Temporary] AXL8b. Only DMR preview disables can leave paired peers untouched.
+    if (!isolatedPeers.empty() &&
         (batch.baseline.identity.context != ItemOwnerContext::InventoryPreview ||
-         batch.changes.size() != 1 || batch.changes.front().desired != ComponentValue{false} ||
-         *isolatedPeer >= batch.baseline.components.size() ||
-         *isolatedPeer == batch.changes.front().occurrence)) {
+         isolatedPeers.size() != batch.changes.size())) {
         return false;
     }
 
@@ -314,7 +311,9 @@ bool ValidBatch(const ComponentBatch& batch, std::optional<std::size_t> isolated
         return false;
     }
 
-    for (const auto& change : batch.changes) {
+    for (std::size_t step = 0; step < batch.changes.size(); ++step) {
+        const auto& change = batch.changes[step];
+
         if (change.occurrence >= batch.baseline.components.size() ||
             std::ranges::count_if(batch.changes, [&](const auto& candidate) {
                 return ChangeKey(candidate) == ChangeKey(change);
@@ -374,8 +373,19 @@ bool ValidBatch(const ComponentBatch& batch, std::optional<std::size_t> isolated
             return false;
         }
 
-        if (isolatedPeer) {
-            const auto& peer = batch.baseline.components[*isolatedPeer];
+        const auto isolatedPeer = isolatedPeers.empty() ? batch.baseline.components.size()
+                                                         : isolatedPeers[step];
+
+        if (!isolatedPeers.empty()) {
+            if (change.desired != ComponentValue{false} ||
+                isolatedPeer >= batch.baseline.components.size() ||
+                std::ranges::count(isolatedPeers, isolatedPeer) != 1 ||
+                std::ranges::find(batch.changes, isolatedPeer, &ComponentChange::occurrence) !=
+                    batch.changes.end()) {
+                return false;
+            }
+
+            const auto& peer = batch.baseline.components[isolatedPeer];
             if (peer.ownership != ComponentOwnership::Assembly || !peer.descriptor.enabled ||
                 !SameMeshKey(descriptor, peer.descriptor) ||
                 peer.descriptor.appearancePath == descriptor.appearancePath ||
@@ -723,11 +733,11 @@ bool SameWriteObservation(const LiveAssemblySnapshot& expected, const LiveAssemb
 ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToken& token,
                                 bool restore, AssemblyLifetime* capture,
                                 const AssemblyLifetime* lifetime, bool retainDescriptors = false,
-                                std::optional<std::size_t> isolatedPeer = {})
+                                std::span<const std::size_t> isolatedPeers = {})
 {
     ComponentWriteResult result{Status::InvalidBatch, 0, 0, {}};
     try {
-        if (!ValidBatch(batch, isolatedPeer)) {
+        if (!ValidBatch(batch, isolatedPeers)) {
             return result;
         }
 
@@ -766,7 +776,7 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
             !MatchesResourceWitness(lifetime, initial) ||
             !MatchesDescriptorWitness(lifetime, initial) ||
             (retainDescriptors && !SameResourceObservation(batch.baseline, initial.snapshot)) ||
-            ((isolatedPeer || Detail::AssemblyLifetimeAccess::Descriptors(lifetime) ||
+            ((!isolatedPeers.empty() || Detail::AssemblyLifetimeAccess::Descriptors(lifetime) ||
               Detail::AssemblyLifetimeAccess::Resource(lifetime)) &&
              !std::ranges::equal(
                  batch.baseline.components, initial.snapshot.components,
@@ -791,7 +801,7 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
         // Preflight all methods, including those currently disabled but scheduled for re-enable.
         std::vector<DescriptorWitness> witnesses;
         if (retainDescriptors) {
-            witnesses.reserve(batch.changes.size());
+            witnesses.reserve(batch.changes.size() + isolatedPeers.size());
         }
 
         for (const auto& change : batch.changes) {
@@ -809,16 +819,20 @@ ComponentWriteResult WriteBatch(const ComponentBatch& batch, const LifecycleToke
             }
         }
 
-        if (isolatedPeer && retainDescriptors) {
-            const ComponentChange peer{*isolatedPeer, false};
-            const auto access = GetRefreshAccess(initial, peer);
-            if (!access || witnesses.size() != 1 ||
-                witnesses.front().component.Lock().GetPtr() == access->component.GetPtr()) {
-                result.status = Status::ObservationChanged;
-                return result;
-            }
+        if (retainDescriptors) {
+            for (const auto index : isolatedPeers) {
+                const ComponentChange peer{index, false};
+                const auto access = GetRefreshAccess(initial, peer);
 
-            witnesses.push_back({peer, RED4ext::WeakHandle<IComponent>(access->component)});
+                if (!access || std::ranges::any_of(witnesses, [&](const auto& witness) {
+                        return witness.component.Lock().GetPtr() == access->component.GetPtr();
+                    })) {
+                    result.status = Status::ObservationChanged;
+                    return result;
+                }
+
+                witnesses.push_back({peer, RED4ext::WeakHandle<IComponent>(access->component)});
+            }
         }
 
         // Capture the exact checked item while its native-local strong handle is still alive.
@@ -2381,29 +2395,30 @@ ComponentWriteResult DuplicateMeshTrial::Hide(const ResolvedLiveAppearance& live
 
     batch.baseline = live.assembly;
 
-    if (selection == DuplicateMeshSelection::Weapon || selection == DuplicateMeshSelection::Part) {
-        const bool weapon = selection == DuplicateMeshSelection::Weapon;
-        batch.changes.push_back({weapon ? anchor->weapon : anchor->part, false});
-        peer = weapon ? anchor->part : anchor->weapon;
-    } else if (selection == DuplicateMeshSelection::Both ||
-               selection == DuplicateMeshSelection::Group) {
-        const auto& source = components[anchor->part].descriptor;
+    using Side = DuplicateMeshSelection;
+    const bool group = selection == Side::Group || selection == Side::WeaponGroup ||
+                       selection == Side::PartGroup;
+    const auto& source = components[anchor->part].descriptor;
 
-        for (const auto& pair : pairs) {
-            const auto& part = components[pair.part].descriptor;
+    for (const auto& pair : pairs) {
+        const auto& part = components[pair.part].descriptor;
 
-            if (pair.part != anchor->part && (selection != DuplicateMeshSelection::Group ||
-                                              part.appearancePath != source.appearancePath ||
-                                              part.appearanceName != source.appearanceName)) {
-                continue;
-            }
+        if (pair.part != anchor->part && (!group || part.appearancePath != source.appearancePath ||
+                                          part.appearanceName != source.appearanceName)) {
+            continue;
+        }
 
+        if (selection == Side::Both || selection == Side::Group) {
             batch.changes.push_back({pair.weapon, false});
             batch.changes.push_back({pair.part, false});
+        } else {
+            const bool weapon = selection == Side::Weapon || selection == Side::WeaponGroup;
+            batch.changes.push_back({weapon ? pair.weapon : pair.part, false});
+            isolatedPeers.push_back(weapon ? pair.part : pair.weapon);
         }
     }
 
-    return WriteBatch(batch, token, false, &lifetime, &lifetime, true, peer);
+    return WriteBatch(batch, token, false, &lifetime, &lifetime, true, isolatedPeers);
 }
 
 DuplicateFinishRead InspectDuplicateFinishes(const ResolvedLiveAppearance& live,
@@ -2572,7 +2587,7 @@ ComponentWriteResult DuplicateMeshTrial::Restore(const LifecycleToken& token)
         return {Status::InvalidBatch, 0, 0, {}};
     }
 
-    auto result = WriteBatch(batch, token, true, nullptr, &lifetime, false, peer);
+    auto result = WriteBatch(batch, token, true, nullptr, &lifetime, false, isolatedPeers);
 
     if (result.status == Status::Verified &&
         std::holds_alternative<RED4ext::CName>(batch.changes.front().desired)) {

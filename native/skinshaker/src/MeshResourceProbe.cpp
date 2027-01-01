@@ -733,11 +733,13 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
     const bool options = input.action == RED4ext::CName("dmr_options");
     const bool finish = input.action == RED4ext::CName("dmr_finish");
     const bool neon = input.action == RED4ext::CName("dmr_neon");
+    const bool weaponGroup = input.action == RED4ext::CName("dmr_weapon_group");
+    const bool partGroup = input.action == RED4ext::CName("dmr_part_group");
     const bool group = input.action == RED4ext::CName("dmr_group");
     const bool status = input.action == RED4ext::CName("dmr_status");
     const bool restore = input.action == RED4ext::CName("dmr_restore");
     if (!duplicateMesh && !list && !weapon && !part && !both && !group && !neon && !options &&
-        !finish && !status && !restore) {
+        !weaponGroup && !partGroup && !finish && !status && !restore) {
         return false;
     }
 
@@ -853,23 +855,25 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
     }
 
     auto& held = duplicateMesh.emplace(PreviewMeshTrial{*session, *demand, target->token});
-    const auto selection = group    ? DuplicateMeshSelection::Group
-                           : both   ? DuplicateMeshSelection::Both
-                           : weapon ? DuplicateMeshSelection::Weapon
-                                    : DuplicateMeshSelection::Part;
+    const auto selection = weaponGroup ? DuplicateMeshSelection::WeaponGroup
+                           : partGroup ? DuplicateMeshSelection::PartGroup
+                           : group     ? DuplicateMeshSelection::Group
+                           : both      ? DuplicateMeshSelection::Both
+                           : weapon    ? DuplicateMeshSelection::Weapon
+                                       : DuplicateMeshSelection::Part;
     const bool applyFinish = finish || neon;
     const auto result = applyFinish
                             ? held.trial.ApplyFinish(live, input.component, scope, original,
                                                      desired, reply->Token())
                             : held.trial.Hide(live, input.component, selection, reply->Token());
 
-    if (applyFinish) {
+    if (applyFinish || weaponGroup || partGroup || group) {
         for (const auto& step : result.verifiedSteps) {
             const auto& descriptor = live.assembly.components[step.occurrence].descriptor;
             logger->info(
-                "[Temporary] [DMR] finish={} preview={}; occurrence={}; name={}; provider={}",
-                DescribeName(desired), id, step.occurrence, DescribeName(descriptor.name),
-                descriptor.appearancePath.hash);
+                "[Temporary] [DMR] action={} preview={}; occurrence={}; name={}; provider={}",
+                DescribeName(applyFinish ? desired : input.action), id, step.occurrence,
+                DescribeName(descriptor.name), descriptor.appearancePath.hash);
         }
     }
 
@@ -891,11 +895,13 @@ bool ResolutionCoordinator::ProbeDuplicateMesh(MeshProbeInput input,
 
     return publish(fmt::format(
         "preview={} side={} name={} {}={} status={} attempted={} outstanding={}. {}", id,
-        applyFinish ? DescribeName(desired)
-        : group     ? "group"
-        : both      ? "both"
-        : weapon    ? "weapon"
-                    : "part",
+        applyFinish   ? DescribeName(desired)
+        : weaponGroup ? "weapon_group"
+        : partGroup   ? "part_group"
+        : group       ? "group"
+        : both        ? "both"
+        : weapon      ? "weapon"
+                      : "part",
         DescribeName(input.component), applyFinish ? "descriptorsVerified" : "disableVerified",
         verified, static_cast<unsigned>(result.status), result.attempted, duplicateMesh.has_value(),
         next));
@@ -1199,10 +1205,10 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
         return;
     }
 
-    if (input.action == RED4ext::CName("axl7c")) {
-        const auto summary = ProbeArchiveAppearance(input.component, lifecycle, reply->Token());
-        logger->info("[Temporary] [AXL7c] {} {}", DescribeName(input.component), summary);
-        reply->Publish("[AXL7c] " + summary);
+    if (input.action == RED4ext::CName("axl9b")) {
+        const auto summary = ProbePreviewComposition(input.component, lifecycle, reply->Token());
+        logger->info("[Temporary] [AXL9b] {} {}", DescribeName(input.component), summary);
+        reply->Publish("[AXL9b] " + summary);
         return;
     }
 
@@ -1648,6 +1654,7 @@ void ResolutionCoordinator::ProbeMeshResource(MeshProbeInput input,
             "apply_multi_hold, restore_auto, restore_hold, auto_status, resume_auto, "
             "lifetime_status, inspect_resources, inspect_proxy, inspect_dependencies, "
             "inspect_composition, pgp, aco, dmr_list, dmr_weapon, dmr_part, dmr_group, dmr_both, "
+            "dmr_weapon_group, dmr_part_group, "
             "dmr_neon, dmr_options, dmr_finish, "
             "dmr_status, dmr_restore, "
             "ats, stop_template_watch, "

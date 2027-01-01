@@ -318,14 +318,14 @@ class ResolutionCoordinator {
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
 
-    // [Temporary] AXL7c. Retain only value evidence until the next session.
-    std::optional<IronFixer::WorldCosmetic> archiveBaseline;
-    std::stop_token archiveSession;
-    bool archiveSent = false;
-    bool scopeReplayAttempted = false;
+    // [Temporary] AXL9b. One preview substitution per session, tied to the open inventory.
+    std::stop_token compositionSession;
+    std::uint64_t compositionSample = 0;
+    std::stop_token fittedPreview;
+    std::stop_token dispatchedSession;
 
-    // [MainThread] Compare against the original mounted item before a single visual request.
-    std::string ProbeArchiveAppearance(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
+    // [MainThread] Sample both slots or request the private finish on the inventory puppet.
+    std::string ProbePreviewComposition(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
                                        const std::stop_token& command);
 
     // [Temporary] W2b. Session-scoped values only, never share IDs between owners.

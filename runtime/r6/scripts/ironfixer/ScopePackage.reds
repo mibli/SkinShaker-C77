@@ -1,6 +1,6 @@
 module IronFixer
 
-// [Temporary] AXL7c. Identify one attachment provider from the mounted component stamp.
+// [Temporary] AXL9b. Identify one attachment provider from the mounted component stamp.
 // [Verified update] Returns false if the anchor is missing, ambiguous or unstamped.
 public func MountedPart(weapon: ref<WeaponObject>, anchor: CName, out path: ResRef, out finish: CName) -> Bool {
   let found = false;
@@ -37,7 +37,7 @@ public func UniqueDefinition(provider: ref<appearanceAppearanceResource>, name: 
   return match;
 }
 
-// [Temporary] AXL7c. A single detached definition, held only while reading its package.
+// [Temporary] AXL9b. A single detached definition, held only while reading its package.
 public class PackageSample extends IScriptable {
   private let token: ref<ResourceToken>;
   private let buffer: ref<PackageBuffer>;
@@ -55,9 +55,14 @@ public class PackageSample extends IScriptable {
     this.token = GameInstance.GetResourceDepot().LoadResource(path);
   }
 
+  // [Verified update] Match the provider even when the requested body finish differs.
+  public func UsesProvider(path: ResRef) -> Bool {
+    return ResRef.GetHash(path) == ResRef.GetHash(this.path);
+  }
+
   // [Verified update] Check that the selected mounted definition is unchanged.
   public func Matches(path: ResRef, finish: CName) -> Bool {
-    return ResRef.GetHash(path) == ResRef.GetHash(this.path) && Equals(finish, this.finish);
+    return this.UsesProvider(path) && Equals(finish, this.finish);
   }
 
   // [Verified update] Resolve imports only for attachments, skip post-load. Zero means pending, negative is terminal.
@@ -249,7 +254,7 @@ public class PackageSample extends IScriptable {
   }
 }
 
-// [Temporary] AXL7c. Names and CRUIDs can each repeat on a stock Nue.
+// [Temporary] AXL9b. Names and CRUIDs can each repeat on a stock Nue.
 private struct Member {
   public let name: CName;
   public let kind: CName;
@@ -268,7 +273,7 @@ private func SameMember(left: Member, right: Member) -> Bool {
   return left.id == right.id && Equals(left.name, right.name) && Equals(left.kind, right.kind);
 }
 
-// [Temporary] AXL7c. Only detached attachments and value identities cross into extraction.
+// [Temporary] AXL9b. Only detached attachments and value identities cross into extraction.
 public class FittedAttachments extends IScriptable {
   private let body: array<Member>;
   private let attachments: array<ref<IComponent>>;
@@ -285,14 +290,22 @@ public class FittedAttachments extends IScriptable {
       }
 
       let key = IdentityOf(component);
-      ArrayPush(original, key);
-
       if ResRef.GetHash(component.appearancePath) == 0ul {
+        ArrayPush(original, key);
         ArrayPush(projected, key);
+      } else {
+        // The puppet also mounts separate part copies with identical names and CRUIDs.
+        // Only the three providers entering this extraction can witness its collisions.
+        for source in samples {
+          if source.UsesProvider(component.appearancePath) {
+            ArrayPush(original, key);
+            break;
+          }
+        }
       }
     }
 
-    report = " core=" + ToString(ArraySize(projected));
+    report = " core=" + ToString(ArraySize(projected)) + " witnesses=" + ToString(ArraySize(original));
     let index = 0;
 
     for sample in samples {
@@ -388,25 +401,89 @@ public class FittedAttachments extends IScriptable {
   }
 }
 
-// [Temporary] AXL7c. [Verified update] Report authored scope visibility tracks.
-// This reads descriptor names only, not evaluated animation values.
-public func ScopeVisibility(weapon: ref<WeaponObject>) -> String {
-  let report = "";
-  let count = 0;
 
-  for component in weapon.GetComponents() {
-    let mesh = component as entSkinnedMeshComponent;
+// [Temporary] AXL9b. [Verified update] Describe one mounted member. Enabled flags
+// and declared tracks describe configuration, not evaluated render visibility.
+public func DescribeMountedMember(component: ref<IComponent>) -> String {
+  if !IsDefined(component) {
+    return " null";
+  }
 
-    if IsDefined(mesh) && Equals(mesh.visibilityAnimationParam, n"visibleWithScope") {
-      report += " visibleWithScope=" + NameToString(mesh.GetName()) + "/" + ToString(CRUIDToHash(mesh.id));
-      count += 1;
+  let text = " name=" + NameToString(component.GetName()) + " id=" + ToString(CRUIDToHash(component.id))
+    + " class=" + NameToString(component.GetClassName()) + " enabled=" + ToString(component.IsEnabled())
+    + " provider=" + ToString(ResRef.GetHash(component.appearancePath)) + " definition=" + NameToString(component.appearanceName);
+  let mesh = component as entSkinnedMeshComponent;
+  let rigid = component as MeshComponent;
+
+  if IsDefined(mesh) {
+    text += " mesh=" + ToString(ResourceAsyncRef.GetHash(mesh.mesh))
+      + " look=" + NameToString(mesh.meshAppearance) + " mask=" + ToString(mesh.chunkMask)
+      + " visibility=" + NameToString(mesh.visibilityAnimationParam)
+      + " planeTrack=" + NameToString(mesh.renderingPlaneAnimationParam)
+      + " meshEnabled=" + ToString(mesh.isEnabled);
+  } else {
+    if IsDefined(rigid) {
+      text += " mesh=" + ToString(ResourceAsyncRef.GetHash(rigid.mesh))
+        + " look=" + NameToString(rigid.meshAppearance) + " mask=" + ToString(rigid.chunkMask)
+        + " meshEnabled=" + ToString(rigid.isEnabled);
     }
   }
 
-  return " tracks=" + ToString(count) + report;
+  let placed = component as IPlacedComponent;
+
+  if IsDefined(placed) && IsDefined(placed.parentTransform) {
+    text += " parent=" + NameToString(placed.parentTransform.bindName)
+      + " parentEnabled=" + ToString(placed.parentTransform.enabled);
+    let hard = placed.parentTransform as entHardTransformBinding;
+
+    if IsDefined(hard) {
+      text += " slot=" + NameToString(hard.slotName);
+    }
+  }
+
+  if IsDefined(mesh) && IsDefined(mesh.skinning) {
+    text += " skin=" + NameToString(mesh.skinning.bindName) + " skinEnabled=" + ToString(mesh.skinning.enabled);
+  }
+
+  let animated = component as AnimatedComponent;
+  let controller = component as AnimationControllerComponent;
+
+  if IsDefined(animated) && IsDefined(animated.controlBinding) {
+    text += " control=" + NameToString(animated.controlBinding.bindName);
+  }
+
+  if IsDefined(controller) && IsDefined(controller.controlBinding) {
+    text += " control=" + NameToString(controller.controlBinding.bindName);
+  }
+
+  return text;
 }
 
-// [Temporary] AXL7c. [Verified update] Replay only the scope-present case on the
+// [Temporary] [Verified update] Require both independent stock barrel stamps before dispatch.
+public func HasPreviewBarrels(weapon: ref<WeaponObject>, main: ResRef) -> Bool {
+  let whole = 0;
+  let installed = 0;
+
+  for component in weapon.GetComponents() {
+    if IsDefined(component) && Equals(component.GetName(), n"Barrel") {
+      let provider = ResRef.GetHash(component.appearancePath);
+
+      if provider == 0ul || NotEquals(component.appearanceName, n"default") || !component.IsEnabled() {
+        return false;
+      }
+
+      if provider == ResRef.GetHash(main) {
+        whole += 1;
+      } else {
+        installed += 1;
+      }
+    }
+  }
+
+  return whole == 1 && installed == 1;
+}
+
+// [Temporary] AXL9b. [Verified update] Replay only the scope-present case on the
 // existing controller. The return value reports submission, not evaluated visibility.
 public func ReplayScopeData(weapon: ref<WeaponObject>, out report: String) -> Int32 {
   let controller: ref<AnimationControllerComponent>;
@@ -416,7 +493,7 @@ public func ReplayScopeData(weapon: ref<WeaponObject>, out report: String) -> In
 
     if IsDefined(candidate) {
       if IsDefined(controller) {
-        return -41;
+        return -43;
       }
 
       controller = candidate;
