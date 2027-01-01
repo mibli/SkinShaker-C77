@@ -94,9 +94,9 @@ class EngineNotificationBridge {
         WorldRegistration
     };
 
-    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL6 mode.
+    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL7c mode.
      * ArchiveRequest loads inputs (1), stages and verifies the scope package (2)
-     * or rechecks the mapping and submits one appearance change (3).
+     * rechecks and dispatches (3), or replays ScopeData once after dispatch (4).
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */
     [[nodiscard]] static std::int32_t ReadSample(Sample kind, std::uint64_t sample);

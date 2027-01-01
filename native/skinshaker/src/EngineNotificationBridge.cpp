@@ -107,9 +107,9 @@ struct AssemblyTrace {
     // [Temporary] W2n selection is immutable after publication.
     std::optional<EngineNotificationBridge::PreviewSelection> selection;
     std::atomic_bool selected{};
-    // [Temporary] AXL6. Only the update thread publishes, one matching extract can claim it.
-    std::atomic<std::shared_ptr<RED4ext::Handle<RED4ext::IScriptable>>> scope;
-    bool scopePublished = false;
+    // [Temporary] AXL7c. Only the update thread publishes, one matching extract can claim it.
+    std::atomic<std::shared_ptr<RED4ext::Handle<RED4ext::IScriptable>>> attachments;
+    bool attachmentsPublished = false;
     std::atomic<std::shared_ptr<const WorldRegistration>> registration;
     bool lifecycleOnly = false;
     // [Temporary] W2h. Only the verified update thread advances the observation window.
@@ -338,7 +338,7 @@ void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*
     command.definition = action.hash;
     command.component = component.hash;
 
-    if (action == RED4ext::CName("axl6")) {
+    if (action == RED4ext::CName("axl7c")) {
         command.entered = entered;
         command.ingressThread = GetCurrentThreadId();
     }
@@ -405,14 +405,14 @@ void AssemblyWatch(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* res
     }
 }
 
-// [Temporary, VerifiedEngineContext] Publish a prepared, detached scope once per watch.
-void PublishScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
-                  const RED4ext::rtti::IType*)
+// [Temporary, VerifiedEngineContext] Publish a prepared, detached attachment batch once per watch.
+void PublishAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                        const RED4ext::rtti::IType*)
 {
     std::uint64_t generation{};
-    RED4ext::Handle<RED4ext::IScriptable> scope;
+    RED4ext::Handle<RED4ext::IScriptable> attachments;
     RED4ext::GetParameter(frame, &generation);
-    RED4ext::GetParameter(frame, &scope);
+    RED4ext::GetParameter(frame, &attachments);
     ++frame->code;
     const auto watch = Queue().watch.load();
 
@@ -423,20 +423,20 @@ void PublishScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* resu
     auto& published = *static_cast<bool*>(result);
     published = false;
 
-    if (!scope || !watch || !watch->trace || watch->assembly != generation ||
+    if (!attachments || !watch || !watch->trace || watch->assembly != generation ||
         watch->session.stop_requested() || watch->trace->updateThread != GetCurrentThreadId() ||
-        watch->trace->scopePublished) {
+        watch->trace->attachmentsPublished) {
         return;
     }
 
-    watch->trace->scopePublished = true;
-    watch->trace->scope.store(std::make_shared<decltype(scope)>(std::move(scope)));
+    watch->trace->attachmentsPublished = true;
+    watch->trace->attachments.store(std::make_shared<decltype(attachments)>(std::move(attachments)));
     published = true;
 }
 
 // [Temporary, Entity/Extract] Claim only after REDscript verifies the private main group.
-void TakeScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
-               const RED4ext::rtti::IType*)
+void TakeAttachments(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                     const RED4ext::rtti::IType*)
 {
     std::uint64_t generation{};
     RED4ext::GetParameter(frame, &generation);
@@ -447,15 +447,15 @@ void TakeScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
         return;
     }
 
-    auto& scope = *static_cast<RED4ext::Handle<RED4ext::IScriptable>*>(result);
-    scope.Reset();
+    auto& attachments = *static_cast<RED4ext::Handle<RED4ext::IScriptable>*>(result);
+    attachments.Reset();
 
     if (!watch || !watch->trace || watch->assembly != generation || watch->session.stop_requested()) {
         return;
     }
 
-    if (auto prepared = watch->trace->scope.exchange(nullptr)) {
-        scope = std::move(*prepared);
+    if (auto prepared = watch->trace->attachments.exchange(nullptr)) {
+        attachments = std::move(*prepared);
     }
 }
 
@@ -1273,16 +1273,16 @@ void PostRegisterTypes()
     }
 
     auto* publish = RED4ext::CGlobalFunction::Create(
-        "SkinShakerPublishScope", "SkinShakerPublishScope", &PublishScope);
+        "SkinShakerPublishAttachments", "SkinShakerPublishAttachments", &PublishAttachments);
     publish->flags.isNative = true;
     publish->flags.isStatic = true;
     publish->AddParam("Uint64", "generation");
-    publish->AddParam("handle:IScriptable", "scope");
+    publish->AddParam("handle:IScriptable", "attachments");
     publish->SetReturnType("Bool");
     rtti->RegisterFunction(publish);
 
     auto* take = RED4ext::CGlobalFunction::Create(
-        "SkinShakerTakeScope", "SkinShakerTakeScope", &TakeScope);
+        "SkinShakerTakeAttachments", "SkinShakerTakeAttachments", &TakeAttachments);
     take->flags.isNative = true;
     take->flags.isStatic = true;
     take->AddParam("Uint64", "generation");

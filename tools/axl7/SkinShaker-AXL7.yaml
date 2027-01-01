@@ -1,0 +1,6 @@
+# [Temporary] Unowned visual record, isolated from equipment and loot.
+Items.IF_AXL7_Nue:
+  $base: Items.Preset_Nue_Default
+  entityName: weapon_root
+  appearanceResourceName: Preset_Nue_Default
+  appearanceName: if_axl7_fitted

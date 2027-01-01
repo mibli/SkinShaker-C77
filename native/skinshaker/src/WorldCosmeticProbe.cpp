@@ -51,7 +51,7 @@ const char* StatusText(CosmeticStatus status)
     return "unknown";
 }
 
-// [Temporary] AXL6d uses only the owned values from the existing mounted snapshot.
+// [Temporary] AXL7c uses only the owned values from the existing mounted snapshot.
 std::string BindingText(const std::optional<BindingDescriptor>& binding)
 {
     if (!binding) {
@@ -102,7 +102,7 @@ void LogMount(spdlog::logger& log, const WorldCosmetic& snapshot, const char* st
         const auto& placement = *descriptor.placement;
         const auto& pos = placement.positionBits;
         const auto& rotation = placement.rotation;
-        log.info("[Temporary] [AXL6d] stage={} id={} name={} localBits={},{},{} "
+        log.info("[Temporary] [AXL7c] stage={} id={} name={} localBits={},{},{} "
                  "rotation={},{},{},{} parent={} skin={}",
                  stage, entry.id.unk00, NameText(descriptor.name), pos[0], pos[1], pos[2],
                  rotation[0], rotation[1], rotation[2], rotation[3],
@@ -137,7 +137,7 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
-// [Temporary] AXL6d. A record-only donor is deliberately outside W2d's owned-item contract.
+// [Temporary] AXL7c. One fitted Nue substitution per loaded session.
 std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
                                                           const LifecycleCoordinator& lifecycle,
                                                           const std::stop_token& command)
@@ -148,14 +148,14 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const auto session = lifecycle.SessionToken();
 
     if (step == CName("stop")) {
-        if (archiveSent && !archiveRead && archiveBaseline && session && archiveSession == *session) {
-            const auto snapshot = ProbeArchiveAppearance(CName("read"), lifecycle, command);
-            logger->info("[Temporary] [AXL6d] stop snapshot {}", snapshot);
+        if (archiveBaseline && session && archiveSession == *session) {
+            const auto released = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 0);
+            logger->info("[Temporary] [AXL7c] release code={}", released);
         }
 
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         archiveBaseline.reset();
-        return "Trace stopped. Reload without saving to discard any appearance request.";
+        return "Trace stopped. Exit without saving to discard the trial.";
     }
 
     if (!session || !lifecycle.SessionReady() || lifecycle.PreviewOpen() ||
@@ -167,17 +167,18 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const bool load = step == CName("load");
     const bool check = step == CName("check");
     const bool apply = step == CName("apply");
+    const bool rail = step == CName("rail");
 
-    if (!start && !load && !check && !apply && step != CName("read")) {
-        return "Use start, load, check, apply, read or stop. No write.";
+    if (!start && !load && !check && !apply && !rail && step != CName("read")) {
+        return "Use start, load, check, apply, rail, read or stop.";
     }
 
     if (!start && (archiveSession != *session || !archiveBaseline)) {
-        return "Start with Military Grad drawn. No write.";
+        return "Start with Default Nue drawn. No write.";
     }
 
-    if (start && archiveSession == *session && archiveSent) {
-        return "One request per loaded session. Reload the clean save.";
+    if (archiveSent && archiveSession == *session && !rail && step != CName("read")) {
+        return "Already dispatched. Read or stop, then exit without saving.";
     }
 
     const bool inspect = start || step == CName("read");
@@ -197,10 +198,10 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const auto& id = current->assembly.identity;
 
     if (start) {
-        if (id.item.tdbid != RED4ext::TweakDBID("Items.Preset_Grad_Military") ||
-            !current->HasFinish(CName("military1")) || current->assembly.entityTemplate.IsEmpty() ||
+        if (id.item.tdbid != RED4ext::TweakDBID("Items.Preset_Nue_Default") ||
+            !current->HasFinish(CName("default")) || current->assembly.entityTemplate.IsEmpty() ||
             (current->cosmetic.tdbid.IsValid() && !ExactItemIDEqual(current->cosmetic, id.item))) {
-            return "Need an unchanged Military Grad (military1) in the right hand. No write.";
+            return "Need an unchanged Default Nue with scope and muzzle in the right hand. No write.";
         }
 
         EngineNotificationBridge::WatchTemplate(current->assembly.entityTemplate.hash, *session,
@@ -209,7 +210,7 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
         archiveBaseline = *current;
         archiveSession = *session;
         archiveSent = false;
-        archiveRead = false;
+        scopeReplayAttempted = false;
         wardrobeRead = 0;
     }
 
@@ -226,12 +227,12 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const auto stats = EngineNotificationBridge::ReadSample(Sample::WorldSelection, ++wardrobeRead);
 
     if (inspect) {
-        const auto* stage = archiveSent ? "settled" : "original";
+        const auto* stage = start ? "original" : "read";
         LogSnapshot(*logger, *current);
         LogMount(*logger, *current, stage);
 
         for (const auto& row : animations) {
-            logger->info("[Temporary] [AXL6d] animation={} name={} id={} rig={} graph={} control={}",
+            logger->info("[Temporary] [AXL7c] animation={} name={} id={} rig={} graph={} control={}",
                          stage, NameText(row.name), row.id.unk00, ReferenceText(row.rig),
                          ReferenceText(row.graph), row.controlRead ? BindingText(row.control) : "unreadable");
         }
@@ -239,55 +240,76 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
 
     const auto report =
         fmt::format("#{} mark={} entity={} same={} parts={} geometry={} stats={} "
-                    "slot={} military1={} neon1={} named={}",
+                    "slot={} default={} neon2={} components={}",
                     wardrobeRead, mark, id.weapon.hash, same, parts, geometry, stats,
-                    current->cosmetic.tdbid.value, current->HasFinish(CName("military1")),
-                    current->HasFinish(CName("neon1")), current->HasFinish(CName("if_axl6_scoped")));
+                    current->cosmetic.tdbid.value, current->HasFinish(CName("default")),
+                    current->HasFinish(CName("neon2")), current->assembly.components.size());
 
-    if (!apply && !load && !check) {
-        archiveRead = archiveSent && same && stats > 0;
+    if (inspect) {
         const auto scope = std::ranges::find(animations, CName("Scope"), &MountedAnimation::name);
+        const auto muzzle = std::ranges::find(animations, CName("Muzzle"), &MountedAnimation::name);
 
-        if (scope == animations.end()) {
-            return fmt::format("{} animationRows={} Scope missing", report, animations.size());
+        if (scope == animations.end() || muzzle == animations.end()) {
+            return fmt::format("{} animationRows={} Scope or Muzzle missing", report, animations.size());
         }
 
-        return fmt::format("{} animationRows={} scopeRig={} scopeGraph={}", report,
-                           animations.size(), ReferenceText(scope->rig), ReferenceText(scope->graph));
+        return fmt::format("{} animationRows={} scopeRig={} scopeGraph={} "
+                           "muzzleRig={} muzzleGraph={}",
+                           report, animations.size(), ReferenceText(scope->rig),
+                           ReferenceText(scope->graph), ReferenceText(muzzle->rig),
+                           ReferenceText(muzzle->graph));
     }
 
-    if (archiveSent || !same || !parts || !geometry || stats < 1 ||
+    if (rail) {
+        if (!archiveSent || scopeReplayAttempted || !same || !parts || stats < 1 ||
+            current->cosmetic.tdbid != RED4ext::TweakDBID("Items.IF_AXL7_Nue") ||
+            current->assembly.entityAppearance != CName("if_axl7_fitted") ||
+            current->transaction != CName("if_axl7_fitted") ||
+            !current->HasFinish(CName("neon2")) || command.stop_requested() ||
+            session->stop_requested()) {
+            return "Need the same fitted Neon2 Nue after apply, once per run. No replay. " + report;
+        }
+
+        scopeReplayAttempted = true;
+        const auto started = std::chrono::steady_clock::now();
+        const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest, 4);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        logger->info("[Temporary] [AXL7c] rail code={} elapsedUs={} {}", code,
+                     std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count(), report);
+        return code == 1 ? "ScopeData call returned. Check rail at hip fire, then read."
+                         : fmt::format("ScopeData replay unavailable, code={}. Read then stop.", code);
+    }
+
+    if (!same || !parts || !geometry || stats < 1 ||
         !ExactItemIDEqual(original.cosmetic, current->cosmetic) ||
         original.transaction != current->transaction || command.stop_requested() ||
         session->stop_requested()) {
-        return "Changed baseline or already attempted. No write. " + report;
+        return "Baseline changed or sample unavailable. No write. " + report;
     }
 
-    logger->info("[Temporary] [AXL6d] preflight {}", report);
+    logger->info("[Temporary] [AXL7c] preflight {}", report);
     const auto started = std::chrono::steady_clock::now();
     const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest,
                                                            load ? 1 : check ? 2 : 3);
     const auto elapsed = std::chrono::steady_clock::now() - started;
-    logger->info("[Temporary] [AXL6d] step={} code={} elapsedUs={}", NameText(step), code,
+    logger->info("[Temporary] [AXL7c] step={} code={} elapsedUs={}", NameText(step), code,
                  std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
 
-    if (load || check) {
-        if (code == 0) {
-            return "Waiting for resources or package buffers. Repeat check.";
-        }
-
-        if (code != 1) {
-            return fmt::format("Preflight failed, code={}. Stop here.", code);
-        }
-
-        return load ? "Initial requests submitted. Run check."
-                    : "Scope prepared and checked. Ready to apply once.";
+    if (code == 0 && !apply) {
+        return "Waiting for resources or package buffers. Repeat check.";
     }
 
-    archiveSent = code == 1;
-    return archiveSent
-               ? "Dispatched once. Wait for the weapon to settle, then read."
-               : fmt::format("No dispatch. Check record, owner and provider. code={}", code);
+    if (code != 1) {
+        return fmt::format("Preflight failed, code={}. Stop here.", code);
+    }
+
+    if (apply) {
+        archiveSent = true;
+        return "Dispatched once. Wait for the weapon to settle, then read.";
+    }
+
+    return load ? "Requests submitted. Run check."
+                : "Both attachments verified. Ready to apply once.";
 }
 
 // [Temporary] W2k. Compare visible composition across fresh entities without relying on

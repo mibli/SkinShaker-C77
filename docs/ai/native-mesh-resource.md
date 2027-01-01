@@ -635,6 +635,51 @@ and graph at start and read. Stop ends observation only. Exit without saving.
 The mapping lasts for the shared resource lifetime. Loot isolation, repeated
 assembly and concurrent requests remain unverified.
 
-**Next.** AXL7 should test a Nue with independently installed scope and muzzle.
-Later test whether preview extraction can use the same path. World success
-does not establish preview alias routing, ownership or attachment behavior.
+### AXL7a–c · Fitted world Nue and scope visibility (2027-01-01)
+
+**AXL7a.** Default Nue 103941575327/2608668328 had 60 components. Short Scope
+02 (neon1, 17) and Power Module 03 (default, 5) matched detached packages by
+class, name, CRUID and checked skinned mesh fields. Stock Neon2 contributed
+29 components. With 11 unstamped survivors this projected 62 identities, 58
+shared with the original. Two decals change and a proxy/controller pair arrives.
+StatsComponent, scanning, vision and UI_Slots already repeat by name. Magazine
+and MagazineReload share a CRUID. Reject identical tuples and new collision
+participants, allow existing distinct tuples. This is a trial guard.
+
+**AXL7b.** Body inspection skipped imports. Both complete attachments resolved
+imports with post-load disabled. One matching extraction grew from 29 to 51.
+All 62 projected identities survived on the same world entity. The tester
+confirmed the fitted scope finish, reticle and weapon function. Both rails
+were enabled with full masks and unchanged bindings but invisible. Inventory
+close was followed by unequip/equip on the same world entity and the tester
+reported rail recovery. Detailed observation had already stopped.
+
+**AXL7c.** At hip fire, replaying a fresh AnimFeature_WeaponScopeData with
+only hasScope=true via ApplyFeature on AnimationController0854 restored the
+rail in screenshots before inventory. Weapon.HasScope() was already true.
+The call returns Void. Evaluated track values remain unknown. World 10120403
+kept the same 62 logged descriptors through replay, use and inventory. All
+17 scope identities appeared once and enabled. All 36 entity/item stat rows
+matched at baseline, after substitution and immediately after replay. Six
+spread/recoil/sway values per source differed after use and after inventory.
+Causality and full gameplay equivalence remain open.
+
+| Run | Inner check | Inner apply | Return to extract | Return to reassemble | Scope replay |
+|---|---:|---:|---:|---:|---:|
+| AXL7b | 2632 µs | 2502 µs | 9 ms | 15 ms | — |
+| AXL7c | 2722 µs | 2464 µs | 8 ms | 15 ms | 108 µs |
+
+**Preview correction.** AXL7c preview 10120404 had 84 components, 44 meshes,
+seven groups and four visibleWithScope rows (two of each rail ID). W3b already
+recorded 84/44 on this item. At 20:58:28.081 its preview 10120098 had one Scope,
+one Muzzle, two Barrels and doubled rails. The 22-component difference from the
+modified world does not establish duplicate attachments. AXL7c did not capture
+the full preview list. Compare simultaneous world and preview object tokens,
+stamps, bindings and enabled states next. Enabled alone cannot prove rendering.
+
+**Replay this checkpoint.** Pair its DLL and scripts with only the
+[AXL7 tweak](../../tools/axl7/SkinShaker-AXL7.yaml). Follow the AXL6d CET
+pattern with action `axl7c`. Start, load, check until ready, apply once, read
+at hip fire, rail once if missing, read, test ADS/fire/reload, read, open and
+close inventory, read and stop. Use a disposable save and exit without saving.
+Stop leaves the shared root alias and the visual change in place.

@@ -1,12 +1,12 @@
 module IronFixer
 
-// [Temporary] AXL6. Identify one scope provider from the mounted component stamp.
+// [Temporary] AXL7c. Identify one attachment provider from the mounted component stamp.
 // [Verified update] Returns false if the anchor is missing, ambiguous or unstamped.
-public func MountedScope(weapon: ref<WeaponObject>, out path: ResRef, out finish: CName) -> Bool {
+public func MountedPart(weapon: ref<WeaponObject>, anchor: CName, out path: ResRef, out finish: CName) -> Bool {
   let found = false;
 
   for component in weapon.GetComponents() {
-    if IsDefined(component) && Equals(component.GetName(), n"Scope") {
+    if IsDefined(component) && Equals(component.GetName(), anchor) {
       if found {
         return false;
       }
@@ -37,12 +37,77 @@ public func UniqueDefinition(provider: ref<appearanceAppearanceResource>, name: 
   return match;
 }
 
-// [Temporary] AXL6. Decode fresh components only. Never serialize attached live objects.
-public class ScopePackage extends IScriptable {
-  private let body: ref<EntityPackageLoader>;
-  private let scope: ref<EntityPackageLoader>;
-  private let attachment: ref<PackageBuffer>;
-  private let source: ref<PackageBuffer>;
+// [Temporary] AXL7c. A single detached definition, held only while reading its package.
+public class PackageSample extends IScriptable {
+  private let token: ref<ResourceToken>;
+  private let buffer: ref<PackageBuffer>;
+  private let loader: ref<EntityPackageLoader>;
+  private let path: ResRef;
+  private let finish: CName;
+  private let part: CName;
+  public let rows: array<ref<IComponent>>;
+
+  // [Verified update] Request the selected provider without waiting.
+  public func Begin(path: ResRef, finish: CName, part: CName) -> Void {
+    this.path = path;
+    this.finish = finish;
+    this.part = part;
+    this.token = GameInstance.GetResourceDepot().LoadResource(path);
+  }
+
+  // [Verified update] Check that the selected mounted definition is unchanged.
+  public func Matches(path: ResRef, finish: CName) -> Bool {
+    return ResRef.GetHash(path) == ResRef.GetHash(this.path) && Equals(finish, this.finish);
+  }
+
+  // [Verified update] Resolve imports only for attachments, skip post-load. Zero means pending, negative is terminal.
+  public func Read(out report: String) -> Int32 {
+    report = " part=" + NameToString(this.part) + " provider=" + ToString(ResRef.GetHash(this.path))
+      + " finish=" + NameToString(this.finish);
+
+    if !IsDefined(this.token) || this.token.IsFailed() {
+      return -21;
+    }
+
+    if !this.token.IsLoaded() {
+      return 0;
+    }
+
+    let resource = this.token.GetResource() as appearanceAppearanceResource;
+
+    if !IsDefined(resource) || ResRef.GetHash(resource.path) != ResRef.GetHash(this.path)
+      || NotEquals(resource.partType, this.part) {
+      return -22;
+    }
+
+    if !IsDefined(this.buffer) {
+      let definition = UniqueDefinition(resource, this.finish);
+
+      if !IsDefined(definition) {
+        return -23;
+      }
+
+      this.buffer = appearanceAppearanceDefinition.GetCompiledData(definition);
+    }
+
+    if !IsDefined(this.buffer) || !this.buffer.IsValid() {
+      return -31;
+    }
+
+    if !this.buffer.IsLoaded() {
+      return 0;
+    }
+
+    if !IsDefined(this.loader) {
+      this.loader = new EntityPackageLoader();
+      this.loader.Load(this.buffer, true, Equals(this.part, n"None"));
+    }
+
+    let details: String;
+    this.rows = this.Inspect(this.loader, "decoded", details);
+    report += details;
+    return ArraySize(this.rows) > 0 ? 1 : -36;
+  }
 
   // [Temporary] Compare array lengths and defined handles separately on both public views.
   private func Inspect(loader: ref<EntityPackageLoader>, label: String, out report: String) -> array<ref<IComponent>> {
@@ -95,7 +160,8 @@ public class ScopePackage extends IScriptable {
     return entries;
   }
 
-  private func Describe(component: ref<IComponent>) -> String {
+  // [Verified update] Describe identity and binding targets without resolving references.
+  public func Describe(component: ref<IComponent>) -> String {
     if !IsDefined(component) {
       return " null";
     }
@@ -107,6 +173,32 @@ public class ScopePackage extends IScriptable {
     if IsDefined(mesh) {
       text += " mesh=" + ToString(ResourceAsyncRef.GetHash(mesh.mesh))
         + "/" + NameToString(mesh.meshAppearance) + "/" + ToString(mesh.chunkMask);
+    }
+
+    let placed = component as IPlacedComponent;
+
+    if IsDefined(placed) && IsDefined(placed.parentTransform) {
+      text += " parent=" + NameToString(placed.parentTransform.bindName);
+      let hard = placed.parentTransform as entHardTransformBinding;
+
+      if IsDefined(hard) {
+        text += " slot=" + NameToString(hard.slotName);
+      }
+    }
+
+    if IsDefined(mesh) && IsDefined(mesh.skinning) {
+      text += " skin=" + NameToString(mesh.skinning.bindName);
+    }
+
+    let animated = component as AnimatedComponent;
+    let controller = component as AnimationControllerComponent;
+
+    if IsDefined(animated) && IsDefined(animated.controlBinding) {
+      text += " control=" + NameToString(animated.controlBinding.bindName);
+    }
+
+    if IsDefined(controller) && IsDefined(controller.controlBinding) {
+      text += " control=" + NameToString(controller.controlBinding.bindName);
     }
 
     return text;
@@ -142,124 +234,203 @@ public class ScopePackage extends IScriptable {
     return true;
   }
 
-  // [Temporary, verified update] Pin stock packages, decode only ready buffers and compare
-  // with the mounted scope. Return 0 pending, 1 verified or negative on failure.
-  public func Advance(weapon: ref<WeaponObject>, body: ref<appearanceAppearanceDefinition>,
-    scope: ref<appearanceAppearanceDefinition>,
-    out counts: String) -> Int32 {
-    if !IsDefined(this.source) {
-      this.source = appearanceAppearanceDefinition.GetCompiledData(body);
-      this.attachment = appearanceAppearanceDefinition.GetCompiledData(scope);
-    }
-
-    if !IsDefined(this.source) || !this.source.IsValid()
-      || !IsDefined(this.attachment) || !this.attachment.IsValid() {
-      return -31;
-    }
-
-    // Codeware Load waits internally for an unfinished buffer. Only decode after all are ready.
-    if !this.source.IsLoaded() || !this.attachment.IsLoaded() {
-      return 0;
-    }
-
-    if !IsDefined(this.body) {
-      // [Temporary] AXL6d. The body is only a comparison. Resolve imports for the
-      // injected scope while keeping post-load disabled for both groups.
-      this.body = new EntityPackageLoader();
-      this.body.Load(this.source, true, true);
-      this.scope = new EntityPackageLoader();
-      this.scope.Load(this.attachment, true, false);
-    }
-
-    let report: String;
-    counts = " probe=AXL6d scopeImports=true postLoad=false";
-    let base = this.Inspect(this.body, "body", report);
-    counts += report;
-    let parts = this.Inspect(this.scope, "scope", report);
-    counts += report;
-
-    if ArraySize(parts) == 0 || ArraySize(base) == 0 {
-      return -36;
-    }
-
-    let path: ResRef;
-    let finish: CName;
-
-    if !MountedScope(weapon, path, finish) || NotEquals(scope.name, finish) {
-      return -32;
-    }
-
+  // [Verified update] Compare stamped live members with decoded identities and skinned mesh values.
+  public func MatchesMounted(weapon: ref<WeaponObject>) -> Bool {
     let mounted: array<ref<IComponent>>;
 
     for component in weapon.GetComponents() {
-      if IsDefined(component) && ResRef.GetHash(component.appearancePath) == ResRef.GetHash(path)
-        && Equals(component.appearanceName, finish) {
+      if IsDefined(component) && this.Matches(component.appearancePath, component.appearanceName) {
         ArrayPush(mounted, component);
       }
     }
 
-    counts += " mounted=" + ToString(ArraySize(mounted));
-
-    if ArraySize(mounted) != ArraySize(parts) || !this.ContainsAll(parts, mounted) {
-      for decoded in parts {
-        counts += " decoded=" + this.Describe(decoded);
-      }
-
-      return -33;
-    }
-
-    if !SeparateGroups(base, parts) {
-      return -34;
-    }
-
-    return 1;
-  }
-
-  // [Temporary, verified update] Transfer detached scope components after a successful check.
-  public func Detach() -> ref<ExtractedScope> {
-    let report: String;
-    let prepared = new ExtractedScope();
-    prepared.components = this.Inspect(this.scope, "scope", report);
-    prepared.bodyCount = this.body.GetNumObjects();
-    this.scope = null;
-    return prepared;
+    return ArraySize(mounted) == ArraySize(this.rows) && this.ContainsAll(this.rows, mounted)
+      && this.ContainsAll(mounted, this.rows);
   }
 }
 
-// [Temporary] Reject a partial group or a collision before the first append.
-private func SeparateGroups(base: array<ref<IComponent>>, parts: array<ref<IComponent>>) -> Bool {
-  for original in base {
-    for part in parts {
-      if !IsDefined(original) || !IsDefined(part) || Equals(original.GetName(), part.GetName())
-        || CRUIDToHash(original.id) == CRUIDToHash(part.id) {
+// [Temporary] AXL7c. Names and CRUIDs can each repeat on a stock Nue.
+private struct Member {
+  public let name: CName;
+  public let kind: CName;
+  public let id: Uint64;
+}
+
+private func IdentityOf(component: ref<IComponent>) -> Member {
+  let key: Member;
+  key.name = component.GetName();
+  key.kind = component.GetClassName();
+  key.id = CRUIDToHash(component.id);
+  return key;
+}
+
+private func SameMember(left: Member, right: Member) -> Bool {
+  return left.id == right.id && Equals(left.name, right.name) && Equals(left.kind, right.kind);
+}
+
+// [Temporary] AXL7c. Only detached attachments and value identities cross into extraction.
+public class FittedAttachments extends IScriptable {
+  private let body: array<Member>;
+  private let attachments: array<ref<IComponent>>;
+
+  // [Verified update] Project the three groups plus unstamped members. Every participant
+  // in a duplicate name or ID must already exist on the original weapon.
+  public func Prepare(weapon: ref<WeaponObject>, samples: array<ref<PackageSample>>, out report: String) -> Bool {
+    let original: array<Member>;
+    let projected: array<Member>;
+
+    for component in weapon.GetComponents() {
+      if !IsDefined(component) {
         return false;
       }
+
+      let key = IdentityOf(component);
+      ArrayPush(original, key);
+
+      if ResRef.GetHash(component.appearancePath) == 0ul {
+        ArrayPush(projected, key);
+      }
     }
+
+    report = " core=" + ToString(ArraySize(projected));
+    let index = 0;
+
+    for sample in samples {
+      for row in sample.rows {
+        let member = IdentityOf(row);
+        ArrayPush(projected, member);
+
+        if index == 0 {
+          ArrayPush(this.body, member);
+        } else {
+          ArrayPush(this.attachments, row);
+        }
+      }
+
+      index += 1;
+    }
+
+    report += " projected=" + ToString(ArraySize(projected));
+    index = 0;
+
+    for target in projected {
+      let duplicate = false;
+      let other = 0;
+
+      while other < ArraySize(projected) {
+        if other != index && (Equals(target.name, projected[other].name) || target.id == projected[other].id) {
+          if SameMember(target, projected[other]) {
+            report += " repeated=" + NameToString(target.name);
+            return false;
+          }
+
+          duplicate = true;
+        }
+
+        other += 1;
+      }
+
+      if duplicate {
+        let found = 0;
+
+        for existing in original {
+          if SameMember(existing, target) {
+            found += 1;
+          }
+        }
+
+        if found != 1 {
+          report += " unexpected=" + NameToString(target.name) + "/" + ToString(target.id);
+          return false;
+        }
+      }
+
+      index += 1;
+    }
+
+    return ArraySize(this.body) > 0 && ArraySize(this.attachments) > 0;
   }
 
-  return true;
-}
-
-// [Temporary] AXL6. Detached scope for a single extraction, with no live weapon references.
-public class ExtractedScope extends IScriptable {
-  public let components: array<ref<IComponent>>;
-  public let bodyCount: Int32;
-
-  // [Entity/Extract] Verify the actual main group, append once and report wrapper counts.
+  // [Entity/Extract] Require the verified body identities before the first append.
   public func Append(group: ref<EntityBuilderAppearanceWrapper>) -> String {
     let base = group.GetComponents();
-    let report = " before=" + ToString(ArraySize(base)) + " scope=" + ToString(ArraySize(this.components));
+    let report = " before=" + ToString(ArraySize(base)) + " attachments=" + ToString(ArraySize(this.attachments));
 
-    if ArraySize(base) != this.bodyCount || ArraySize(this.components) == 0
-      || !SeparateGroups(base, this.components) {
-      return report + " rejected";
+    if ArraySize(base) != ArraySize(this.body) {
+      return report + " unexpected count";
     }
 
-    for component in this.components {
-      group.AddComponent(component);
+    for component in base {
+      if !IsDefined(component) {
+        return report + " missing component";
+      }
+
+      let key = IdentityOf(component);
+      let index = 0;
+
+      while index < ArraySize(this.body) && !SameMember(key, this.body[index]) {
+        index += 1;
+      }
+
+      if index == ArraySize(this.body) {
+        return report + " unexpected=" + NameToString(key.name);
+      }
+
+      ArrayErase(this.body, index);
+    }
+
+    for part in this.attachments {
+      group.AddComponent(part);
     }
 
     let combined = group.GetComponents();
     return report + " after=" + ToString(ArraySize(combined));
   }
+}
+
+// [Temporary] AXL7c. [Verified update] Report authored scope visibility tracks.
+// This reads descriptor names only, not evaluated animation values.
+public func ScopeVisibility(weapon: ref<WeaponObject>) -> String {
+  let report = "";
+  let count = 0;
+
+  for component in weapon.GetComponents() {
+    let mesh = component as entSkinnedMeshComponent;
+
+    if IsDefined(mesh) && Equals(mesh.visibilityAnimationParam, n"visibleWithScope") {
+      report += " visibleWithScope=" + NameToString(mesh.GetName()) + "/" + ToString(CRUIDToHash(mesh.id));
+      count += 1;
+    }
+  }
+
+  return " tracks=" + ToString(count) + report;
+}
+
+// [Temporary] AXL7c. [Verified update] Replay only the scope-present case on the
+// existing controller. The return value reports submission, not evaluated visibility.
+public func ReplayScopeData(weapon: ref<WeaponObject>, out report: String) -> Int32 {
+  let controller: ref<AnimationControllerComponent>;
+
+  for component in weapon.GetComponents() {
+    let candidate = component as AnimationControllerComponent;
+
+    if IsDefined(candidate) {
+      if IsDefined(controller) {
+        return -41;
+      }
+
+      controller = candidate;
+    }
+  }
+
+  if !IsDefined(controller) || !weapon.HasScope() {
+    return -42;
+  }
+
+  let feature = new AnimFeature_WeaponScopeData();
+  feature.hasScope = true;
+  controller.ApplyFeature(n"ScopeData", feature);
+  report += " controller=" + NameToString(controller.GetName()) + " id=" + ToString(CRUIDToHash(controller.id))
+    + " hasScope=" + ToString(feature.hasScope) + " callReturned=true";
+  return 1;
 }

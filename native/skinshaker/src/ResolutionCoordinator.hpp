@@ -318,11 +318,11 @@ class ResolutionCoordinator {
     IronFixer::CompositionInspectionPipeline compositionPipeline;
     std::optional<Request<IronFixer::CompositionInspection>> compositionRequest;
 
-    // [Temporary] AXL6. Retain only value evidence until the next session.
+    // [Temporary] AXL7c. Retain only value evidence until the next session.
     std::optional<IronFixer::WorldCosmetic> archiveBaseline;
     std::stop_token archiveSession;
     bool archiveSent = false;
-    bool archiveRead = false;
+    bool scopeReplayAttempted = false;
 
     // [MainThread] Compare against the original mounted item before a single visual request.
     std::string ProbeArchiveAppearance(RED4ext::CName step, const LifecycleCoordinator& lifecycle,
