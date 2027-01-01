@@ -1,4 +1,5 @@
 import IronFixer.FittedAppearance
+import IronFixer.FittedWeapon
 
 // A presentation record doubles as the public finish key for the current picker.
 public class SkinOption extends IScriptable {
@@ -17,14 +18,16 @@ public class SkinOption extends IScriptable {
 private struct SkinChoice {
   public let item: ItemID;
   public let finish: TweakDBID;
+  public let previewRestored: Bool;
+  public let worldRestored: Bool;
 }
 
 // Session choices belong to player inventory items. The puppet uses a different ItemID.
 public class SkinSelection extends ScriptableService {
   private let choices: array<SkinChoice>;
-  private let appearance: ref<FittedAppearance>;
+  private let previewAppearance: ref<FittedAppearance>;
+  private let worldAppearance: ref<FittedAppearance>;
   private let changed: Bool;
-  private let applying: SkinChoice;
 
   // [MainThread] Get the current session's selection service.
   public static func Get() -> ref<SkinSelection> {
@@ -35,10 +38,11 @@ public class SkinSelection extends ScriptableService {
   public func SetReady(ready: Bool) -> Void {
     ArrayClear(this.choices);
     this.changed = false;
-    this.appearance = ready ? new FittedAppearance() : null;
+    this.previewAppearance = ready ? new FittedAppearance() : null;
+    this.worldAppearance = ready ? new FittedAppearance() : null;
   }
 
-  // [Temporary] GUI3. Return the selectable finishes for this inventory item.
+  // [Temporary] GUI5. Offer the tested visual records on the shared pistol provider.
   public static func Options(item: ItemID) -> array<ref<SkinOption>> {
     let result: array<ref<SkinOption>>;
     let record = ItemID.GetTDBID(item);
@@ -47,9 +51,11 @@ public class SkinSelection extends ScriptableService {
       ArrayPush(result, SkinOption.Create(t"Items.Preset_Grad_Neon", "Neon 1"));
       ArrayPush(result, SkinOption.Create(t"Items.Preset_Grad_Military", "Military 1"));
     } else {
-      if record == t"Items.Preset_Nue_Default" {
+      if FittedWeapon.Supports(record) {
         ArrayPush(result, SkinOption.Create(t"Items.Preset_Nue_Neon", "Neon 2"));
         ArrayPush(result, SkinOption.Create(t"Items.Preset_Nue_Default", "Silver"));
+        ArrayPush(result, SkinOption.Create(t"Items.Preset_Nue_Arasaka_2020", "Tamayura 2020"));
+        ArrayPush(result, SkinOption.Create(t"Items.Preset_Nue_Arasaka_2077", "Tamayura 2077"));
       }
     }
 
@@ -65,6 +71,36 @@ public class SkinSelection extends ScriptableService {
     }
 
     return t"";
+  }
+
+  // [MainThread] Clear the chosen finish and keep its item until both owners
+  // have restored stock. A holstered weapon can be reconciled on a later draw.
+  public func Reset(item: ItemID) -> Void {
+    if TDBID.IsValid(this.Selected(item)) {
+      this.Select(item, t"");
+    }
+  }
+
+  private func Restored(item: ItemID, preview: Bool) -> Void {
+    let index = 0;
+
+    while index < ArraySize(this.choices) {
+      if this.choices[index].item == item && !TDBID.IsValid(this.choices[index].finish) {
+        if preview {
+          this.choices[index].previewRestored = true;
+        } else {
+          this.choices[index].worldRestored = true;
+        }
+
+        if this.choices[index].previewRestored && this.choices[index].worldRestored {
+          ArrayErase(this.choices, index);
+        }
+
+        return;
+      }
+
+      index += 1;
+    }
   }
 
   // [MainThread] Record a picker choice immediately, even while another finish is loading.
@@ -115,31 +151,64 @@ public class SkinSelection extends ScriptableService {
   // [Verified update] Reconcile a changed choice or slot, then advance the current
   // operation. Status 4 keeps the event subscription alive between requests.
   // A failed preview leaves the player's choice available for later draws.
-  public func Advance(open: Bool, mounted: ItemID, changed: Bool, dt: Float,
-    out item: ItemID, out finish: TweakDBID) -> Int32 {
-    if !IsDefined(this.appearance) || ArraySize(this.choices) == 0 {
+  public func Advance(open: Bool, preview: Bool, mounted: ItemID, changed: Bool, dt: Float,
+    slotClear: Bool, rightHandClear: Bool, out item: ItemID, out finish: TweakDBID) -> Int32 {
+    let appearance = preview ? this.previewAppearance : this.worldAppearance;
+    let other = preview ? this.worldAppearance : this.previewAppearance;
+
+    if !IsDefined(appearance) || ArraySize(this.choices) == 0 {
       return 0;
     }
 
-    this.changed = this.changed || changed;
+    if Equals(open, preview) {
+      this.changed = this.changed || changed;
+    }
 
-    if !this.appearance.Busy() {
-      if !this.changed {
+    if !appearance.Busy() {
+      if NotEquals(open, preview) || !this.changed {
+        return 4;
+      }
+
+      let redraw = appearance.PendingDraw();
+
+      if !preview && ItemID.IsValid(redraw) {
+        let pending = this.MountedChoice(redraw, false);
+        let reset = ItemID.IsValid(pending.item) && !TDBID.IsValid(pending.finish);
+        let draw = appearance.ResumeDraw(mounted, rightHandClear, reset);
+
+        if draw != 0 {
+          return draw;
+        }
+      }
+
+      let choice = this.MountedChoice(mounted, preview);
+
+      // Both owners may restore stock together. A finish needs exclusive use of extraction.
+      if other.Busy() && (TDBID.IsValid(choice.finish) || TDBID.IsValid(other.Finish())) {
         return 4;
       }
 
       this.changed = false;
-      this.applying = this.MountedChoice(mounted, open);
 
-      if !TDBID.IsValid(this.applying.finish) {
+      if !ItemID.IsValid(choice.item) {
         return 4;
       }
 
-      this.appearance.Request(this.applying.item, this.applying.finish, open);
+      if preview && !TDBID.IsValid(choice.finish) {
+        this.worldAppearance.HolsterForReset(choice.item);
+      }
+
+      appearance.Request(choice.item, choice.finish, preview);
     }
 
-    item = this.applying.item;
-    finish = this.applying.finish;
-    return this.appearance.Advance(open, dt);
+    item = appearance.Item();
+    finish = appearance.Finish();
+    let status = appearance.Advance(open, dt, slotClear);
+
+    if status == 3 && !TDBID.IsValid(finish) {
+      this.Restored(item, preview);
+    }
+
+    return status;
   }
 }

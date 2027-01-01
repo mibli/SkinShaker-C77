@@ -584,6 +584,20 @@ public class SkinShakerOwnerListeners extends IScriptable {
   private let inventory: ref<SkinShakerInventoryCallback>;
   private let slotListener: ref<AttachmentSlotsScriptListener>;
   private let inventoryListener: ref<InventoryScriptListener>;
+  private let playerState: ref<IBlackboard>;
+  private let equipmentRightListener: ref<CallbackHandle>;
+
+  // [Temporary] GUI7. The hand state and attachment slot can clear in either order.
+  // Only enqueue the transition here. Equipment requests run on the verified update.
+  protected cb func OnEquipmentRight(value: Int32) -> Bool {
+    if value == EnumInt(equipmentStates.Unequipped) {
+      let empty: ItemID;
+      SkinShakerNotify(n"Equipment/RightUnequipped", this.epoch, this.context, this.binding,
+        this.ownerID, empty, empty);
+    }
+
+    return true;
+  }
 
   public func Matches(owner: wref<GameObject>) -> Bool {
     return IsDefined(this.owner) && Equals(this.owner, owner);
@@ -619,6 +633,8 @@ public class SkinShakerOwnerListeners extends IScriptable {
       this.inventory.binding = binding;
       this.inventory.owner = this.ownerID;
       this.inventoryListener = transaction.RegisterInventoryListener(owner, this.inventory);
+
+      this.ListenForRightHand();
     }
 
     if !IsDefined(this.slotListener) || (context == 1 && !IsDefined(this.inventoryListener)) {
@@ -639,7 +655,34 @@ public class SkinShakerOwnerListeners extends IScriptable {
     return true;
   }
 
+  // [MainThread] Bind once per world owner. Session/Ready can follow an early
+  // player attachment where the local blackboard is still unavailable.
+  public func ListenForRightHand() -> Void {
+    if this.context != 1 || IsDefined(this.equipmentRightListener) {
+      return;
+    }
+
+    let player = this.owner as PlayerPuppet;
+
+    if IsDefined(player) {
+      this.playerState = player.GetPlayerStateMachineBlackboard();
+    }
+
+    if IsDefined(this.playerState) {
+      this.equipmentRightListener = this.playerState.RegisterListenerInt(
+        GetAllBlackboardDefs().PlayerStateMachine.EquipmentRight, this, n"OnEquipmentRight");
+    }
+  }
+
   public func Unbind() -> Void {
+    if IsDefined(this.playerState) && IsDefined(this.equipmentRightListener) {
+      this.playerState.UnregisterListenerInt(GetAllBlackboardDefs().PlayerStateMachine.EquipmentRight,
+        this.equipmentRightListener);
+    }
+
+    this.equipmentRightListener = null;
+    this.playerState = null;
+
     if IsDefined(this.owner) {
       let transaction = GameInstance.GetTransactionSystem(this.owner.GetGame());
       if IsDefined(transaction) {
@@ -1150,6 +1193,7 @@ public class SkinShakerNotificationService extends ScriptableService {
     }
 
     if IsDefined(owner) && IsDefined(listeners) && listeners.Matches(owner) {
+      listeners.ListenForRightHand();
       return 0;
     }
 

@@ -865,3 +865,61 @@ The tester confirmed the highlights visually.
 session equip the scoped Military Grad and fitted Default Nue. Choose a
 finish for each, reopen their pickers, draw both and swap an attachment.
 Check the retained choices on the puppet and in hand. Exit without saving.
+
+### GUI4–GUI5 • Root finishes and installed parts
+
+**[Temporary]** `Game.SkinShakerQueryWeapon(slot)` inspects standalone root
+definitions in authored order. The Default Nue and Tamayura shared
+`Preset_Nue_Default` with ten body candidates. Military Grad resolved
+`Preset_Grad_Default` with eleven. A body candidate has mesh geometry and
+passes the package checks. Fitting still needs the actual attachment data.
+
+The GUI5 queries reused the Nue provider inspection across slots 1 and 3
+while reading each item's installed parts separately. The picker offers
+four pistol finishes and two Grad finishes through private visual records.
+The [Tamayura tweak](../../tools/gui5/SkinShaker-GUI5.yaml) adds the two
+Arasaka finishes to the shared pistol provider.
+
+### GUI6 • Draw timing
+
+**[Temporary]** After a repeat pistol swap, GUI6 queues an instant holster
+when the preview settles. After inventory closes, it checks the right hand
+on each update for up to two seconds while the holster is pending. Once it
+queues the normal draw, the world fit waits for `Slot/Visual`. Loading and
+settling advance on the verified update thread.
+
+**Possible optimization.** In all five W3 draws, `EquipCycleInitEvents`
+identified the right-hand item 30–32 ms before `Slot/Visual`.
+`HandleWeaponEquip` followed 12–13 ms before it. Use the earlier signal
+to request the selected finish on the verified update thread. Discard the
+pending load if the draw, item, selection or session changes. Keep the
+mounted weapon check at application and measure whether the finish becomes
+visible sooner.
+
+### GUI7 • Fit before redraw
+
+**[Temporary]** On repeat pistol swaps, the magazine stayed seated during
+reload and the slide could stick. A manual holster and draw restored both.
+GUI6 restored reloads but could draw the pistol cocked.
+
+GUI7 settles the world fit first, then queues an instant holster. The
+normal draw waits for both `Equipment/RightUnequipped` and the world
+`Slot/Unequipped` in either order. The tester confirmed normal draws
+and reloads across all four pistol finishes.
+
+### GUI8–GUI8c • Reset from the picker
+
+**[Temporary]** The native secondary action clears the selected finish.
+Preview and world track restoration independently. GUI8 left the puppet
+empty and the world weapon fitted after back-to-back equipment requests.
+
+GUI8b reattaches the preview item once the slot clears, the mounted object
+is gone and no spawn is pending. In both Nue runs `IsSlotEmptySpawningItem`
+returned false while `IsSlotSpawningAnyItem` also returned false. The
+world re-equip waited for the original equipment slot and right hand to
+clear. Both resets settled at 84 preview and 60 world components with
+both appearance names set to `None`.
+
+GUI8c queues an instant holster for the drawn fitted item while inventory
+is open. On close, the latest choice determines whether to rebuild stock
+or draw for another finish. The tester confirmed the reset in game.

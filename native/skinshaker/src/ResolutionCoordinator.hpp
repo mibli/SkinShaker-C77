@@ -331,7 +331,8 @@ class ResolutionCoordinator {
     bool paletteOpen = false;
     bool palettePending = false;
     bool paletteWatch = false;
-    bool palettePreview = false;
+    // [Temporary] GUI8b. Each owner can finish a reset after the menu changes.
+    std::array<bool, 2> paletteActive{};
 
     // [Temporary] W2b. Session-scoped values only, never share IDs between owners.
     struct WardrobeSample {

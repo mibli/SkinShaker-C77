@@ -94,63 +94,83 @@ void ResolutionCoordinator::UpdatePalette(const LifecycleCoordinator& lifecycle,
     paletteUpdate = now;
     const bool transition = open != paletteOpen;
     paletteOpen = open;
-    std::int32_t status = 0;
+    hasSkinSelections = false;
+    palettePending = false;
 
-    if (session && lifecycle.SessionReady()) {
-        auto mounted = MountedItem(lifecycle, open ? TargetContext::Preview : TargetContext::World);
-        auto* rtti = RED4ext::CRTTISystem::Get();
-        auto* method = rtti ? rtti->GetFunction("SkinShakerPaletteUpdate;BoolFloatBoolItemID") : nullptr;
+    // [Temporary] GUI8b. Advance the visible owner and any operation already in flight.
+    // Stock resets share the session watch. Only a finish publishes an extraction batch.
+    for (bool preview : {true, false}) {
+        auto& pending = paletteActive[preview];
 
-        if (!method && rtti) {
-            method = rtti->GetFunction("SkinShakerPaletteUpdate");
+        if (preview != open && !pending) {
+            continue;
         }
 
-        if (!method || method->params.Size() != 4 || !method->returnType ||
-            method->params[0]->type != rtti->GetType("Bool") ||
-            method->params[1]->type != rtti->GetType("Float") ||
-            method->params[2]->type != rtti->GetType("Bool") ||
-            method->params[3]->type != rtti->GetType("gameItemID") ||
-            method->returnType->type != rtti->GetType("Int32") ||
-            !RED4ext::ExecuteGlobalFunction(method->fullName, &status, open, dt, changed, mounted)) {
-            status = -100;
+        std::int32_t status = 0;
+
+        if (session && lifecycle.SessionReady()) {
+            const auto context = preview ? TargetContext::Preview : TargetContext::World;
+            auto mounted = MountedItem(lifecycle, context);
+            bool slotClear = !lifecycle.Target(context);
+            auto* rtti = RED4ext::CRTTISystem::Get();
+            auto* method =
+                rtti ? rtti->GetFunction("SkinShakerPaletteUpdate;BoolFloatBoolItemIDBoolBoolBool")
+                     : nullptr;
+
+            if (!method && rtti) {
+                method = rtti->GetFunction("SkinShakerPaletteUpdate");
+            }
+
+            if (!method || method->params.Size() != 7 || !method->returnType ||
+                method->params[0]->type != rtti->GetType("Bool") ||
+                method->params[1]->type != rtti->GetType("Float") ||
+                method->params[2]->type != rtti->GetType("Bool") ||
+                method->params[3]->type != rtti->GetType("gameItemID") ||
+                method->params[4]->type != rtti->GetType("Bool") ||
+                method->params[5]->type != rtti->GetType("Bool") ||
+                method->params[6]->type != rtti->GetType("Bool") ||
+                method->returnType->type != rtti->GetType("Int32") ||
+                !RED4ext::ExecuteGlobalFunction(method->fullName, &status, open, dt,
+                                                changed || transition, mounted,
+                                                lifecycle.RightHandClear(), preview, slotClear)) {
+                status = -100;
+            }
         }
+
+        if (status == 1 && session && !paletteWatch) {
+            EngineNotificationBridge::WatchTemplate(
+                RED4ext::ResourcePath("base\\weapons\\weapon_root.ent").hash, *session, logger,
+                &authoredPipeline, {}, EngineNotificationBridge::TraceMode::Fitted);
+            paletteWatch = true;
+        }
+
+        if (status == 1 || (pending && status == 3)) {
+            const auto sample = preview ? EngineNotificationBridge::Sample::PreviewComponents
+                                        : EngineNotificationBridge::Sample::WorldComponents;
+            const auto count = EngineNotificationBridge::ReadSample(sample, status == 1 ? 0 : 1);
+            logger->info("[Temporary] [GUI3] {} preview={} components={}",
+                         status == 1 ? "before" : "settled", preview, count);
+        }
+
+        if (status == 5) {
+            logger->info(
+                "[Temporary] [GUI7] Draw queued; animation=Default; awaiting world visual");
+        }
+
+        if (transition || status == 1 || status < 0) {
+            logger->info("[Temporary] [GUI3] preview={} status={}", preview, status);
+        }
+
+        pending = status == 1 || status == 2;
+        palettePending |= pending;
+        hasSkinSelections |= status != 0;
     }
 
-    // One fresh generation per owner and finish. Never reuse a claimed extraction batch.
-    if (status == 1 && session) {
-        EngineNotificationBridge::WatchTemplate(
-            RED4ext::ResourcePath("base\\weapons\\weapon_root.ent").hash, *session, logger,
-            &authoredPipeline, {}, EngineNotificationBridge::TraceMode::Fitted);
-        palettePreview = open;
-        paletteWatch = true;
-        const auto context = open ? EngineNotificationBridge::Sample::PreviewComponents
-                                  : EngineNotificationBridge::Sample::WorldComponents;
-        const auto count = EngineNotificationBridge::ReadSample(context, 0);
-        logger->info("[Temporary] [GUI3] before preview={} components={}", open, count);
-    }
-
-    // A finish selected during an extraction remains pending until that watch retires.
-    // Reconcile on the next verified update, including when inventory just closed.
-    palettePending = status == 1 || status == 2;
-    hasSkinSelections = status != 0;
-    const bool finishedWatch = paletteWatch && !palettePending;
-
-    if (finishedWatch) {
-        if (status == 3) {
-            const auto context = palettePreview ? EngineNotificationBridge::Sample::PreviewComponents
-                                                : EngineNotificationBridge::Sample::WorldComponents;
-            const auto count = EngineNotificationBridge::ReadSample(context, 1);
-            logger->info("[Temporary] [GUI3] settled preview={} components={}", palettePreview, count);
-        }
-
+    if (paletteWatch && !palettePending) {
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         paletteWatch = false;
-    }
-
-    palettePending = palettePending || finishedWatch;
-
-    if (transition || status == 1 || status < 0) {
-        logger->info("[Temporary] [GUI3] preview={} status={}", open, status);
+        // A choice made during extraction may now claim a fresh generation.
+        palettePending = true;
     }
 }
 

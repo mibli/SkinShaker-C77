@@ -442,7 +442,8 @@ public abstract class SSPaletteItems {
 }
 
 // [Verified update] Drive the inventory layout and reconcile the current slot.
-public static func SkinShakerPaletteUpdate(open: Bool, dt: Float, changed: Bool, mounted: ItemID) -> Int32 {
+public static func SkinShakerPaletteUpdate(open: Bool, dt: Float, changed: Bool, mounted: ItemID,
+  rightHandClear: Bool, preview: Bool, slotClear: Bool) -> Int32 {
   let palette = SSPaletteService.Get();
   let selection = SkinSelection.Get();
 
@@ -450,15 +451,15 @@ public static func SkinShakerPaletteUpdate(open: Bool, dt: Float, changed: Bool,
     return -52;
   }
 
-  if palette.NeedsUpdate() {
+  if Equals(open, preview) && palette.NeedsUpdate() {
     palette.Tick(dt, changed);
   }
 
   let item: ItemID;
   let finish: TweakDBID;
-  let status = selection.Advance(open, mounted, changed, dt, item, finish);
+  let status = selection.Advance(open, preview, mounted, changed, dt, slotClear, rightHandClear, item, finish);
 
-  if open && (status == 3 || status < 0) {
+  if open && preview && (status == 3 || status < 0) {
     palette.PreviewStatus(item, finish, status);
   }
 

@@ -36,6 +36,7 @@ enum class NotificationKind : std::uint8_t {
     SlotEquipped,
     SlotVisual,
     SlotUnequipped,
+    RightHandUnequipped,
     PartAdded,
     PartRemoved
 };
@@ -111,6 +112,14 @@ class LifecycleCoordinator {
     /** [VerifiedEngineContext] Current exact logical selection and its relevance token. */
     [[nodiscard]] std::optional<TargetSelection> Target(TargetContext context) const noexcept;
 
+    /** [VerifiedEngineContext] True once the world EquipmentRight transition and
+     * the empty right-hand slot agree, in either notification order. */
+    [[nodiscard]] bool RightHandClear() const noexcept
+    {
+        const auto& world = owners[static_cast<std::size_t>(TargetContext::World)];
+        return world.rightHandUnequipped && !world.selection;
+    }
+
   private:
     struct Selection {
         ItemIdentifier item;
@@ -123,6 +132,7 @@ class LifecycleCoordinator {
         std::int32_t binding = 0;
         bool slotObserved = false;
         std::optional<Selection> selection;
+        bool rightHandUnequipped = false;
     };
 
     void ResetSelection(Owner& owner) noexcept;

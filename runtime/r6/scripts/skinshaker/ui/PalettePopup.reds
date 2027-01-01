@@ -245,6 +245,7 @@ public class SSPalettePopup extends InMenuPopup {
     row.SetInteractive(false);
     row.Reparent(this.m_inventoryCanvas);
     this.AddHint(hints, row, n"proceed", "Apply");
+    this.AddHint(hints, row, n"secondaryAction", "Reset");
     this.AddHint(hints, row, n"cancel", "Close");
 
     if row.GetNumChildren() > 0 {
@@ -268,6 +269,7 @@ public class SSPalettePopup extends InMenuPopup {
 
       if IsDefined(hint) {
         hint.SetData(action, label);
+
         widget.SetOpacity(0.8);
         widget.SetInteractive(false);
       }
@@ -579,6 +581,13 @@ public class SSPalettePopup extends InMenuPopup {
   }
 
   protected cb func OnGlobalReleaseInput(evt: ref<inkPointerEvent>) -> Bool {
+    if this.IsTopPopup() && !evt.IsHandled() && evt.IsAction(n"secondaryAction") {
+      evt.Handle();
+      SkinSelection.Get().Reset(this.m_item.ID);
+      this.Close();
+      return true;
+    }
+
     if this.IsTopPopup()
       && !evt.IsAction(n"cancel")
       && evt.IsAction(n"proceed") {

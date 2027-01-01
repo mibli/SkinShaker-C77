@@ -1,0 +1,12 @@
+# [Temporary] Private visual items for the shared Nue/Tamayura provider.
+Items.IF_GUI5_Tamayura_Default:
+  $base: Items.Preset_Nue_Arasaka_2020
+  entityName: weapon_root
+  appearanceResourceName: Preset_Nue_Default
+  appearanceName: if_gui5_tamayura_default
+
+Items.IF_GUI5_Tamayura_2077:
+  $base: Items.Preset_Nue_Arasaka_2077
+  entityName: weapon_root
+  appearanceResourceName: Preset_Nue_Default
+  appearanceName: if_gui5_tamayura_2077

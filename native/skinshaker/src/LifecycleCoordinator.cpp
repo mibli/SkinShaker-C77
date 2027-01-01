@@ -152,7 +152,17 @@ bool LifecycleCoordinator::ApplyTarget(Owner& owner, const EngineNotification& e
         ResetSelection(owner);
         owner.id = 0;
         owner.slotObserved = false;
+        owner.rightHandUnequipped = false;
         // Keep the last binding ID so a delayed bound notification cannot revive it.
+        return true;
+    }
+
+    if (event.kind == RightHandUnequipped) {
+        if (event.context != TargetContext::World || owner.rightHandUnequipped) {
+            return false;
+        }
+
+        owner.rightHandUnequipped = true;
         return true;
     }
 
@@ -168,10 +178,12 @@ bool LifecycleCoordinator::ApplyTarget(Owner& owner, const EngineNotification& e
             return false;
         }
 
+        owner.rightHandUnequipped = false;
         owner.selection.emplace(Selection{event.item, false, {}});
         return true;
     case SlotEquipped: {
         const bool seeded = !owner.slotObserved;
+        owner.rightHandUnequipped = false;
         owner.slotObserved = true;
 
         if (matches && !owner.selection->visual) {
@@ -186,6 +198,7 @@ bool LifecycleCoordinator::ApplyTarget(Owner& owner, const EngineNotification& e
         // A visual callback can establish the first observed selection. Once a slot
         // change was observed, never let a late visual callback resurrect an old item.
         if (!owner.selection && !owner.slotObserved) {
+            owner.rightHandUnequipped = false;
             owner.selection.emplace(Selection{event.item, true, {}});
             owner.slotObserved = true;
             return true;
@@ -195,6 +208,7 @@ bool LifecycleCoordinator::ApplyTarget(Owner& owner, const EngineNotification& e
             return false;
         }
 
+        owner.rightHandUnequipped = false;
         owner.selection->visual = true;
         owner.slotObserved = true;
         return true;

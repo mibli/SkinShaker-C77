@@ -79,5 +79,6 @@ install(FILES
     "${PROJECT_SOURCE_DIR}/tools/axl10b/SkinShaker-AXL10b.yaml"
     "${PROJECT_SOURCE_DIR}/tools/axl6/SkinShaker-AXL6.yaml"
     "${PROJECT_SOURCE_DIR}/tools/gui2/SkinShaker-GUI2.yaml"
+    "${PROJECT_SOURCE_DIR}/tools/gui5/SkinShaker-GUI5.yaml"
     DESTINATION r6/tweaks
 )

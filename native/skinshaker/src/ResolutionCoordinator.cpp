@@ -960,6 +960,135 @@ void LogResourceSnapshots(spdlog::logger& sink, std::uint64_t request,
     }
 }
 
+// [Temporary, VerifiedEngineContext] Keep the CET reply short. The log preserves
+// the authored names, provider provenance and package evidence for this slot.
+std::string DescribeFinishes(spdlog::logger& sink, std::uint64_t request,
+                             const EquippedWeaponAppearance& query)
+{
+    if (!query.slot.item) {
+        return "Empty slot.";
+    }
+
+    const auto& item = query.slot.item->item;
+    const auto slot = query.slot.index + 1;
+    const auto& root = query.records.front();
+    const auto* record = root.read ? std::get_if<ItemAppearanceRecord>(&*root.read) : nullptr;
+
+    if (!record || !root.alias || root.alias->status != FactoryLookupStatus::Unique) {
+        sink.info("[Temporary] [GUI4] request={} slot={} record={} rootLookup={}", request, slot,
+                  item.tdbid.value, root.alias ? ErrorCode(root.alias->status) : -1);
+        return fmt::format("Slot {}: root provider unresolved. See GUI4 log.", slot);
+    }
+
+    const auto& row = root.alias->matches.front().row;
+    const auto provider =
+        std::ranges::find(query.providers, row.resource, &EquippedProviderCatalogue::provider);
+    const auto* catalogue = provider == query.providers.end()
+                                ? nullptr
+                                : std::get_if<AppearanceCatalogue>(&provider->read);
+
+    if (!catalogue) {
+        sink.info("[Temporary] [GUI4] request={} slot={} provider={} unavailable", request, slot,
+                  row.resource.hash);
+        return fmt::format("Slot {}: catalogue unavailable. See GUI4 log.", slot);
+    }
+
+    sink.info("[Temporary] [GUI4] request={} slot={} item={}/{}/{}/{}/{} template={} "
+              "alias={} provider={} path={} partType={} preset={} explicit={} tags=[{}] "
+              "definitions={} bodyCache={}",
+              request, slot, item.tdbid.value, item.rngSeed, item.uniqueCounter, item.structure,
+              item.flags, DisplayName(record->entityName), row.aliasText, row.resource.hash,
+              row.path, DisplayName(catalogue->partType), DisplayName(catalogue->preset),
+              DisplayName(record->appearanceName), InspectionNames(record->visualTags),
+              catalogue->definitions.size(), provider->reused ? "hit" : "miss");
+
+    for (const auto& part : query.composition->parts) {
+        const auto evidence =
+            std::ranges::find(query.records, part.item.tdbid, &LogicalRecordEvidence::recordID);
+        const auto* match = evidence != query.records.end() && evidence->alias &&
+                                    evidence->alias->status == FactoryLookupStatus::Unique
+                                ? &evidence->alias->matches.front().row
+                                : nullptr;
+        sink.info(
+            "[Temporary] [GUI4] request={} installedSlot={} item={}/{}/{} provider={} alias={}",
+            request, part.slot.value, part.item.tdbid.value, part.item.rngSeed,
+            part.item.uniqueCounter, match ? match->resource.hash : 0,
+            match ? match->aliasText : "unresolved");
+    }
+
+    std::string candidates;
+    std::size_t count = 0;
+
+    for (std::size_t index = 0; index < query.finishes.size(); ++index) {
+        const auto& finish = query.finishes[index];
+        const auto& header = catalogue->definitions[index];
+        const auto* package = std::get_if<AppearancePackage>(&finish.read);
+        const auto* error = std::get_if<AppearancePackageError>(&finish.read);
+        const auto* resource = std::get_if<ResourceReadError>(&finish.read);
+        const auto visuals = header.visuals.value_or(DefinitionVisuals{});
+        const auto name = DisplayName(finish.key.definition);
+        const auto meshes =
+            package ? std::ranges::count_if(package->components,
+                                            [](const auto& member) {
+                                                return member.mesh && !member.mesh->mesh.IsEmpty();
+                                            })
+                    : 0;
+        const char* status = "unavailable";
+
+        switch (finish.status) {
+        case FinishStatus::BodyCandidate:
+            status = "body";
+            break;
+        case FinishStatus::PartReview:
+            status = "review-parts";
+            break;
+        case FinishStatus::NoGeometry:
+            status = "no-geometry";
+            break;
+        case FinishStatus::Unavailable:
+            break;
+        }
+
+        if (finish.status == FinishStatus::BodyCandidate) {
+            if (!candidates.empty()) {
+                candidates += ", ";
+            }
+
+            candidates += name;
+            ++count;
+        }
+
+        sink.info("[Temporary] [GUI4] request={} index={} definition={}({}) parent={} "
+                  "tags=[{}] inherited=[{}] status={} components={} meshes={} "
+                  "parts={} masks={} overrides={} proxy={} packageError={} resourceError={}",
+                  request, index, name, finish.key.definition.hash,
+                  DisplayName(header.parentAppearance), InspectionNames(header.visualTags),
+                  InspectionNames(header.inheritedVisualTags), status,
+                  package ? package->components.size() : 0, meshes, visuals.parts, visuals.masks,
+                  visuals.overrides, visuals.proxy.hash, error ? ErrorCode(*error) : -1,
+                  resource ? ErrorCode(*resource) : -1);
+
+        if (package) {
+            for (const auto& member : package->components) {
+                if (member.mesh) {
+                    sink.info("[Temporary] [GUI4] request={} index={} mesh={} resource={} look={} "
+                              "mask={} enabled={} parent={}",
+                              request, index, DisplayName(member.name), member.mesh->mesh.hash,
+                              DisplayName(member.mesh->appearance), member.mesh->chunkMask,
+                              member.enabled,
+                              member.placement && member.placement->parent
+                                  ? DisplayName(member.placement->parent->name)
+                                  : "None");
+                }
+            }
+        }
+    }
+
+    return fmt::format("[GUI4] Slot {} {}: {}/{} body candidates. {}. See log.", slot,
+                       row.aliasText, count, query.finishes.size(),
+                       candidates.empty() ? "None" : candidates);
+}
+
 void DescribeRecord(std::ostringstream& display, const EquippedWeaponAppearance& query,
                     RED4ext::TweakDBID recordID)
 {
@@ -1093,7 +1222,7 @@ ResolutionCoordinator::ResolutionCoordinator(const NativeFlightRegistry::Request
                                              const PostNativeTask& native,
                                              std::shared_ptr<spdlog::logger> logger)
     : logger(std::move(logger)), native(native),
-      equipmentPipeline(MakeEquippedWeaponAppearancePipeline(factory, native)),
+      equipmentPipeline(MakeEquippedWeaponAppearancePipeline(factory, native, true)),
       livePipeline(MakeLiveAppearanceResolutionPipeline(factory, native)),
       authoredPipeline(MakeAppearanceResolutionPipeline(factory, native)),
       reconciliationPipeline(MakeAppearanceReconciliationPipeline(factory, native)),
@@ -1258,7 +1387,7 @@ void ResolutionCoordinator::RestoreMaterials(const LifecycleCoordinator& lifecyc
 }
 
 RED4ext::ItemID ResolutionCoordinator::MountedItem(const LifecycleCoordinator& lifecycle,
-                                                      TargetContext context)
+                                                   TargetContext context)
 {
     const auto target = lifecycle.Target(context);
 
@@ -1304,7 +1433,7 @@ void ResolutionCoordinator::Synchronize(const LifecycleCoordinator& lifecycle, E
     if (session && selectionSession != *session) {
         selectionSession = *session;
         EngineNotificationBridge::WatchTemplate(0, *session, logger, &authoredPipeline, {},
-                                                 EngineNotificationBridge::TraceMode::Lifecycle);
+                                                EngineNotificationBridge::TraceMode::Lifecycle);
         logger->info("[Temporary] [W2l] Selection trace armed epoch={}", lifecycle.Epoch());
     }
 
@@ -1671,7 +1800,7 @@ void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoor
     const auto id = ++nextRequestId;
     logger->info("Equipment query; request={}; slot={}; epoch={}", id, slot, lifecycle.Epoch());
     equipment->operation = host.Submit(
-        equipmentPipeline, slot - 1, {},
+        equipmentPipeline, {slot - 1, *session}, {},
         [sink = logger, post = native, reply, session = *session, id, slot, observation,
          observationToken](EquippedWeaponAppearancePipeline::Outcome outcome) noexcept {
             try {
@@ -1700,19 +1829,21 @@ void ResolutionCoordinator::QueryEquipped(std::int32_t slot, const LifecycleCoor
                     // CName text belongs to the engine. Resolve it only on the verified context;
                     // publish an owned string to CET, not native objects or a delayed log dump.
                     auto owned = std::make_shared<EquippedWeaponAppearance>(std::move(*resolved));
-                    if (!post([reply, session, owned, observation,
+                    if (!post([reply, session, owned, observation, sink, id,
                                observationToken](NativeAccess access) noexcept {
                             try {
                                 if (session.stop_requested() || reply->Token().stop_requested()) {
                                     return;
                                 }
 
-                                reply->Publish(access == NativeAccess::Available
-                                                   ? DescribeEquipment(
-                                                         *owned, observationToken.stop_requested()
-                                                                     ? nullptr
-                                                                     : observation)
-                                                   : "Native display context unavailable.");
+                                if (access == NativeAccess::Available) {
+                                    const auto report = DescribeFinishes(*sink, id, *owned);
+                                    const auto live =
+                                        observationToken.stop_requested() ? nullptr : observation;
+                                    reply->Publish(report + "\n" + DescribeEquipment(*owned, live));
+                                } else {
+                                    reply->Publish("Native display context unavailable.");
+                                }
                             } catch (...) {
                                 reply->Cancel();
                             }

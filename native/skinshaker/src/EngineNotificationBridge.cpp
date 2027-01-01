@@ -1446,6 +1446,7 @@ std::optional<EngineNotification> Decode(const RawNotification& event)
         std::pair{"Slot/Equipped", SlotEquipped},
         std::pair{"Slot/Visual", SlotVisual},
         std::pair{"Slot/Unequipped", SlotUnequipped},
+        std::pair{"Equipment/RightUnequipped", RightHandUnequipped},
         std::pair{"Inventory/PartAdded", PartAdded},
         std::pair{"Inventory/PartRemoved", PartRemoved},
     };
