@@ -58,3 +58,8 @@ install(FILES "${red4ext_sdk_SOURCE_DIR}/LICENSE.md"
 install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/skinshaker/core/EngineNotifications.reds"
     DESTINATION r6/scripts/skinshaker/core
 )
+
+# [Temporary] AXL6 package composition.
+install(FILES "${PROJECT_SOURCE_DIR}/runtime/r6/scripts/ironfixer/ScopePackage.reds"
+    DESTINATION r6/scripts/ironfixer
+)

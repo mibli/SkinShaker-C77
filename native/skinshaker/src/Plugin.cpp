@@ -3,6 +3,7 @@
 #include "ExecutionHost.hpp"
 #include "ResolutionCoordinator.hpp"
 
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -256,9 +257,29 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
                         action.hash = command->definition;
                         RED4ext::CName component;
                         component.hash = command->component;
+                        // [Temporary] AXL6d. Report after dequeue, outside the ingress lock.
+                        using namespace std::chrono;
+                        const auto begin = steady_clock::now();
+
+                        if (command->ingressThread) {
+                            state.resolutionLogger->info(
+                                "[Temporary] [AXL6d] begin step={} ingressThread={} updateThread={} "
+                                "ingressUs={} queueUs={}",
+                                component.hash, command->ingressThread, GetCurrentThreadId(),
+                                duration_cast<microseconds>(command->queued - command->entered).count(),
+                                duration_cast<microseconds>(begin - command->queued).count());
+                        }
+
                         state.resolution.ProbeMeshResource(
                             {.action = action, .component = component}, state.lifecycle, execution,
                             command->reply);
+
+                        if (command->ingressThread) {
+                            const auto elapsed = steady_clock::now() - begin;
+                            state.resolutionLogger->info(
+                                "[Temporary] [AXL6d] end step={} executionUs={}", component.hash,
+                                duration_cast<microseconds>(elapsed).count());
+                        }
                     } else {
                         RED4ext::CName definition;
                         definition.hash = command->definition;

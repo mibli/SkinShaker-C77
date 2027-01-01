@@ -22,6 +22,26 @@ struct LiveAssemblyIdentity {
     }
 };
 
+/** [Temporary] AXL6c. Existing reference and token status without requesting a load. */
+struct AnimationReference {
+    RED4ext::ResourcePath path;
+    bool tokenPresent;
+    bool loaded;
+    bool failed;
+};
+
+/** [Temporary] AXL6c. Control binding and optional animated-component references.
+ * A missing control binding is meaningful only when the binding read succeeded.
+ */
+struct MountedAnimation {
+    RED4ext::CName name;
+    RED4ext::CRUID id;
+    std::optional<AnimationReference> rig;
+    std::optional<AnimationReference> graph;
+    std::optional<BindingDescriptor> control;
+    bool controlRead = false;
+};
+
 /** One component occurrence. CRUID and ordinal are observations, not stable standalone keys.
  * Ownership is compared while the assembly is retained; no pointer escapes.
  */
@@ -95,9 +115,11 @@ struct AttachedSlots {
 ReadAttachedSlots(ItemOwnerContext context, const LifecycleToken& token);
 
 /** [VerifiedEngineContext] Read the current attached right-hand assembly for context.
- * Return checked value descriptors or an explicit failure. No loading, caching or writes. */
-[[nodiscard]] LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context,
-                                                const LifecycleToken& token);
+ * Return checked value descriptors or an explicit failure. No loading, caching or writes.
+ * [Temporary] If supplied, animations receives the observed animation bindings on success. */
+[[nodiscard]] LiveAssemblyRead ReadLiveAssembly(
+    ItemOwnerContext context, const LifecycleToken& token,
+    std::vector<MountedAnimation>* animations = nullptr);
 
 /** [WorkerThread] Read the requested naturally attached owner's right weapon slot through the
  * verified context. Copy checked value descriptors and recheck slot/identity before delivery.

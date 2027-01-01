@@ -1,0 +1,6 @@
+# [Temporary] Unowned visual record, isolated from equipment and loot.
+Items.IF_AXL6_Grad:
+  $base: Items.Preset_Grad_Military
+  entityName: weapon_root
+  appearanceResourceName: Preset_Grad_Default
+  appearanceName: if_axl6_scoped

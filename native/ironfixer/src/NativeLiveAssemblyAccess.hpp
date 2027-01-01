@@ -17,6 +17,7 @@ using NativeLiveAssemblyRead = std::variant<NativeLiveAssembly, LiveAssemblyFail
 
 // Called only on the verified engine context. Reacquires and rechecks the exact equipped slot.
 NativeLiveAssemblyRead ReadNativeLiveAssembly(ItemOwnerContext context,
-                                              const LifecycleToken& token);
+                                              const LifecycleToken& token,
+                                              std::vector<MountedAnimation>* animations = nullptr);
 
 } // namespace IronFixer::Detail

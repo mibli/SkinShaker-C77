@@ -576,3 +576,65 @@ Evidence in local dist/logs/axl1/stock, axl1_1, axl2 and axl3. The checkpoint
 contains the AXL3 probe and its two configuration files. Next compare the
 assembled body with a composition retaining the target scope, including the
 settled item, attachment IDs, sampled modifiers and visible scope behavior.
+
+**[Temporary] Scoped world Grad at extraction (AXL4–AXL6d, 2027-01-01).**
+
+AXL6d produced a green Neon Grad with the original scope visibly mounted in the
+correct place. The player confirmed placement. ADS, reticle operation and
+restoration still need independent checks. Codeware 1.23.1, ArchiveXL 1.29.0.
+Local evidence lives under `dist/logs/axl4/` through `dist/logs/axl6d/`.
+
+| Trial | What changed and what we observed |
+|---|---|
+| AXL4/b/c | Scope comparison failed (-33), then defined-handle validation failed (-36). On the same ready buffers Codeware LoadAsync yielded 0/20 body and 0/10 scope objects, direct Load yielded 20/20 and 10/10. Cause unresolved. |
+| AXL4d/e | Hang during second check. Truncated trace cannot establish whether package Save ran. Staged read-only decoding and verification succeeded. All ten decoded components matched the mounted scope on checked fields, with no body/scope name or CRUID collisions. |
+| AXL5 | Appended the ten detached components to the main group at Entity/Extract. All survived reassembly. Green body, misplaced scope. Scope components acquired Grad/neon1 origin stamps while retaining their mesh finishes. Capture the source before substitution. |
+| AXL6/b | Expanded inspection hung at start. Reusing the existing native snapshot showed all 33 original placement descriptors unchanged despite misalignment. Scope parent Barrel, enabled hard binding, slot None, zero local translation and identity rotation on both. CET temporarily stalled on another run and recovered. The successful second check took 683 µs inside the request. Stall location unknown. |
+| AXL6c | Only Scope differed among six animation rows. Its rig and graph paths matched the original, but both tokens were absent. Control binding to Barrel was unchanged. |
+| AXL6d | Enabled imports only for the injected scope. Both tokens were loaded and all six animation rows matched. Correct placement without manual offsets. No stalls in c or d. |
+
+**Working path.** The probe maps `if_axl6_scoped` on the shared stock weapon root
+to Grad.app `neon1` during Resource/Load. IronFixer decodes ready buffers on
+the verified update thread. Codeware Load takes skipPostLoad then skipImports.
+Body inspection uses `true, true`. Scope injection uses `true, false`.
+SkinShaker publishes the detached scope once for the current watch, then requests
+the unowned visual ID. The matching anonymous extraction checks the template,
+alias, provider, definition, group count and collisions before appending via
+`EntityBuilderAppearanceWrapper.AddComponent`. No package rewrite or private
+Grad.app copy. The alias identifies the request but does not prove ownership.
+
+**AXL6d evidence.** Entity 10119539 retained Military Grad 112383679730/2212566548,
+all five installed parts and scope 118105819994/2040845723. The visual slot
+changed to 77457327196. All 30 extracted object tokens (20 body + 10 pimp2 scope)
+survived into 41 components including 11 core. All 33 original placement rows
+and 44 sampled world evidence rows matched. HasScope stayed true and reported
+zoom stayed 2.75×. These samples do not establish complete gameplay equivalence.
+
+| Warm world run | Successful check | Apply request | Dispatch to Extract | Dispatch to Reassemble |
+|---|---:|---:|---:|---:|
+| AXL6c | 719 µs | 477 µs | 10 ms | 17 ms |
+| AXL6d | 675 µs | 565 µs | 9 ms | 16 ms |
+
+Check and apply measure the inner request. AXL6d full execution took 4.732 and
+4.737 ms respectively, excluding queue delay. Cold imports and render completion
+remain unmeasured. Direct decoding is synchronous.
+
+**Reproduction.** Install the checkpoint DLL and scripts together with only
+[the AXL6 tweak](../../tools/axl6/SkinShaker-AXL6.yaml). Disable old experiment
+XL/YAML files and remove AXL6's obsolete MountEvidence.reds. Use a disposable
+save with the scoped Military Grad drawn. Run CET steps separately.
+
+```lua
+ax = function(step) Game.SkinShakerProbeMeshResource(CName.new("axl6"), CName.new(step)) end
+axr = function() print(Game.SkinShakerWeaponResult()) end
+```
+
+Call `ax("start")`, then load, check, apply once, read at settled hip fire and stop.
+Read each reply with `axr()`. Repeat check only when prompted. Verify loaded rig
+and graph at start and read. Stop ends observation only. Exit without saving.
+The mapping lasts for the shared resource lifetime. Loot isolation, repeated
+assembly and concurrent requests remain unverified.
+
+**Next.** AXL7 should test a Nue with independently installed scope and muzzle.
+Later test whether preview extraction can use the same path. World success
+does not establish preview alias routing, ownership or attachment behavior.

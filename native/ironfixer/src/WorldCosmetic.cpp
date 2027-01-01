@@ -54,10 +54,12 @@ bool WorldCosmetic::SharesProvider(const WorldCosmetic& donor, RED4ext::CName fi
     return false;
 }
 
-std::variant<WorldCosmetic, CosmeticStatus> ReadMountedCosmetic(ItemOwnerContext context,
-                                                                const LifecycleToken& token)
+std::variant<WorldCosmetic, CosmeticStatus>
+ReadMountedCosmetic(ItemOwnerContext context, const LifecycleToken& token,
+                    std::vector<MountedAnimation>* animations)
 {
-    auto live = ReadLiveAssembly(context, token);
+    std::vector<MountedAnimation> observed;
+    auto live = ReadLiveAssembly(context, token, animations ? &observed : nullptr);
     auto* assembly = std::get_if<LiveAssemblySnapshot>(&live);
 
     if (!assembly || assembly->entityTemplate.IsEmpty() || assembly->components.empty()) {
@@ -96,6 +98,10 @@ std::variant<WorldCosmetic, CosmeticStatus> ReadMountedCosmetic(ItemOwnerContext
         !ExactItemIDEqual(*slot.objectItem, id.item) || slot.spawning.tdbid.IsValid() ||
         token.stop_requested()) {
         return CosmeticStatus::ChangedTarget;
+    }
+
+    if (animations) {
+        *animations = std::move(observed);
     }
 
     return WorldCosmetic{std::move(*assembly), std::move(*parts), slot.appearance, *appearance};

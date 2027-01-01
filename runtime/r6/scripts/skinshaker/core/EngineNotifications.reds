@@ -1,3 +1,12 @@
+import IronFixer.ExtractedScope
+import IronFixer.ScopePackage
+import IronFixer.MountedScope
+import IronFixer.UniqueDefinition
+
+// [Temporary] AXL6. Publish on the verified update thread, take once in the matching extraction.
+public static native func SkinShakerPublishScope(generation: Uint64, scope: ref<IScriptable>) -> Bool
+public static native func SkinShakerTakeScope(generation: Uint64) -> ref<IScriptable>
+
 // Value-only ingress. Owner registration and initial slot reads run on the verified native context.
 public static native func SkinShakerNotify(kind: CName, epoch: Int32, context: Int32, binding: Int32, owner: EntityID, item: ItemID, part: ItemID) -> Void
 
@@ -697,7 +706,7 @@ public class SkinShakerNotificationService extends ScriptableService {
 
   // [Temporary, Resource/Load] Edit only this callback-local vanilla root before postload.
   // Never append to an already published template or replace another mod's entries.
-  private cb func OnAXL3RootLoad(evt: ref<ResourceEvent>) -> Void {
+  private cb func OnAXL6RootLoad(evt: ref<ResourceEvent>) -> Void {
     let path = ResRef.GetHash(r"base\\weapons\\weapon_root.ent");
 
     if ResRef.GetHash(evt.GetPath()) != path {
@@ -714,7 +723,7 @@ public class SkinShakerNotificationService extends ScriptableService {
     let entry: entTemplateAppearance;
     let reference: ResourceAsyncRef;
     ResourceAsyncRef.SetPath(reference, r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app");
-    entry.name = n"if_grad_neon";
+    entry.name = n"if_axl6_scoped";
     entry.appearanceName = n"neon1";
     entry.appearanceResource = reference;
     ArrayPush(root.appearances, entry);
@@ -726,7 +735,7 @@ public class SkinShakerNotificationService extends ScriptableService {
       this.Register(n"Session/BeforeEnd", n"OnBeforeEnd");
     if this.enabled {
       let rootLoad = GameInstance.GetCallbackSystem()
-        .RegisterCallback(n"Resource/Load", this, n"OnAXL3RootLoad");
+        .RegisterCallback(n"Resource/Load", this, n"OnAXL6RootLoad");
 
       if IsDefined(rootLoad) && rootLoad.IsRegistered() {
         rootLoad.AddTarget(ResourceTarget.Path(r"base\\weapons\\weapon_root.ent"));
@@ -990,7 +999,29 @@ public class SkinShakerNotificationService extends ScriptableService {
     this.AssemblyPhase(evt, n"AfterAttach");
   }
 
-  // Read only callback-local Codeware wrappers. Entity IDs may be zero at extraction.
+  // [Temporary, Entity/Extract] Only the private alias may claim this watch's detached scope.
+  private func AppendScope(builder: ref<EntityBuilderWrapper>, generation: Uint64) -> String {
+    if !builder.HasAppearance() || builder.HasCustomAppearances() {
+      return " unexpected groups";
+    }
+
+    let group = builder.GetAppearance();
+
+    if !IsDefined(group) || !IsDefined(group.GetResource()) || !IsDefined(group.GetDefinition())
+      || ResRef.GetHash(group.GetResource().path) != ResRef.GetHash(r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app")
+      || NotEquals(group.GetDefinition().name, n"neon1") {
+      return " wrong main";
+    }
+
+    let scope = SkinShakerTakeScope(generation) as ExtractedScope;
+
+    if !IsDefined(scope) {
+      return " unarmed";
+    }
+
+    return scope.Append(group);
+  }
+
   private cb func OnTemplateExtract(evt: ref<EntityBuilderEvent>) -> Void {
     let path = SkinShakerWatchedTemplate();
     if path == 0ul {
@@ -1004,6 +1035,13 @@ public class SkinShakerNotificationService extends ScriptableService {
 
     let generation = SkinShakerAssemblyWatch();
     if generation != 0ul {
+      if Equals(builder.GetAppearanceName(), n"if_axl6_scoped") {
+        let empty: ItemID;
+        let detail = this.AppendScope(builder, generation);
+        SkinShakerAssemblyEvidence(generation, builder.GetEntityID(), builder.GetRecordID(), empty, empty,
+          "phase=AXL6Extract" + detail);
+      }
+
       this.AssemblyExtract(builder, generation);
       return;
     }
@@ -1604,13 +1642,13 @@ public static func SkinShakerWorldRegistration(sample: Uint64) -> Int32 {
   return 1;
 }
 
-// [Temporary] AXL3. Each batch keeps its requests alive through the warm comparison.
+// [Temporary] AXL6. Each batch keeps its requests alive through the warm comparison.
 // Only immutable labels and the delivered token are used on the callback thread.
-public class SkinShakerAXL3Timing extends IScriptable {
+public class SkinShakerAXL6Timing extends IScriptable {
   private let generation: Uint64;
   private let pass: String;
   public let root: ref<ResourceToken>;
-  public let control: ref<ResourceToken>;
+  public let scope: ref<ResourceToken>;
   public let grad: ref<ResourceToken>;
 
   private func Trace(path: Uint64, event: String) -> Void {
@@ -1618,7 +1656,7 @@ public class SkinShakerAXL3Timing extends IScriptable {
     let entity: EntityID;
     let record: TweakDBID;
     SkinShakerAssemblyEvidence(this.generation, entity, record, empty, empty,
-      "phase=AXL3Time pass=" + this.pass + " path=" + ToString(path) + " event=" + event);
+      "phase=AXL6Time pass=" + this.pass + " path=" + ToString(path) + " event=" + event);
   }
 
   private cb func OnReady(token: ref<ResourceToken>) -> Void {
@@ -1641,23 +1679,23 @@ public class SkinShakerAXL3Timing extends IScriptable {
     return token;
   }
 
-  // [Verified update] Submit the mounted root, untouched copy and stock Grad provider once.
-  public func Begin(generation: Uint64, pass: String) -> Void {
+  // [Verified update] Submit the root, stock Grad provider and mounted scope once.
+  public func Begin(generation: Uint64, pass: String, scopePath: ResRef) -> Void {
     this.generation = generation;
     this.pass = pass;
+    this.scope = this.Request(scopePath);
     this.root = this.Request(r"base\\weapons\\weapon_root.ent");
-    this.control = this.Request(r"ironfixer\\axl3\\control.ent");
     this.grad = this.Request(r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app");
   }
 
   // [Verified update] Return -1 for failed submission/load, 0 for pending or 1 for ready.
   public func Status() -> Int32 {
-    if !IsDefined(this.root) || !IsDefined(this.control) || !IsDefined(this.grad)
-      || this.root.IsFailed() || this.control.IsFailed() || this.grad.IsFailed() {
+    if !IsDefined(this.scope) || this.scope.IsFailed() || !IsDefined(this.root) || !IsDefined(this.grad)
+      || this.root.IsFailed() || this.grad.IsFailed() {
       return -1;
     }
 
-    if !this.root.IsLoaded() || !this.control.IsLoaded() || !this.grad.IsLoaded() {
+    if !this.scope.IsLoaded() || !this.root.IsLoaded() || !this.grad.IsLoaded() {
       return 0;
     }
 
@@ -1666,10 +1704,10 @@ public class SkinShakerAXL3Timing extends IScriptable {
 }
 
 @addField(PlayerPuppet)
-private let ssAXLFirst: ref<SkinShakerAXL3Timing>;
+private let ssAXLFirst: ref<SkinShakerAXL6Timing>;
 
 @addField(PlayerPuppet)
-private let ssAXLWarm: ref<SkinShakerAXL3Timing>;
+private let ssAXLWarm: ref<SkinShakerAXL6Timing>;
 
 @addField(PlayerPuppet)
 private let ssAXLGeneration: Uint64;
@@ -1677,15 +1715,25 @@ private let ssAXLGeneration: Uint64;
 @addField(PlayerPuppet)
 private let ssAXLVerified: Uint64;
 
-// [Temporary, verified update] Check the load-time mapping without touching the live table.
+@addField(PlayerPuppet)
+private let ssAXLPackage: ref<ScopePackage>;
+
+// [Temporary, verified update] Recheck the mounted scope before publishing detached components.
 // Only the check command submits warm requests. Apply requires both batches to have finished.
 @addMethod(PlayerPuppet)
-public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: ResRef, out mapping: String) -> Int32 {
-  let copyPath = r"ironfixer\\axl3\\control.ent";
+public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, weapon: ref<WeaponObject>, out mapping: String) -> Int32 {
+  let scopePath: ResRef;
+  let finish: CName;
+
+  if !MountedScope(weapon, scopePath, finish) {
+    return -28;
+  }
+
+  let rootPath = weapon.GetTemplatePath();
   let gradPath = r"base\\weapons\\firearms\\rifle_sniper\\techtronika_grad\\w_rifle_sniper__techtronika_grad.app";
 
   if ResRef.GetHash(rootPath) != ResRef.GetHash(r"base\\weapons\\weapon_root.ent")
-    || !GameInstance.GetResourceDepot().ResourceExists(copyPath) {
+    || !GameInstance.GetResourceDepot().ResourceExists(gradPath) {
     return -20;
   }
 
@@ -1693,8 +1741,10 @@ public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: R
     if this.ssAXLGeneration != generation {
       this.ssAXLGeneration = generation;
       this.ssAXLWarm = null;
-      this.ssAXLFirst = new SkinShakerAXL3Timing();
-      this.ssAXLFirst.Begin(generation, "first");
+      this.ssAXLVerified = 0ul;
+      this.ssAXLPackage = new ScopePackage();
+      this.ssAXLFirst = new SkinShakerAXL6Timing();
+      this.ssAXLFirst.Begin(generation, "first", scopePath);
     }
 
     return this.ssAXLFirst.Status() < 0 ? -21 : 1;
@@ -1704,7 +1754,7 @@ public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: R
     return -27;
   }
 
-  if this.ssAXLGeneration != generation || !IsDefined(this.ssAXLFirst) || this.ssAXLFirst.Status() < 0 {
+  if this.ssAXLGeneration != generation || !IsDefined(this.ssAXLPackage) || !IsDefined(this.ssAXLFirst) || this.ssAXLFirst.Status() < 0 {
     return -21;
   }
 
@@ -1713,8 +1763,8 @@ public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: R
   }
 
   if mode == 2ul && !IsDefined(this.ssAXLWarm) {
-    this.ssAXLWarm = new SkinShakerAXL3Timing();
-    this.ssAXLWarm.Begin(generation, "warm");
+    this.ssAXLWarm = new SkinShakerAXL6Timing();
+    this.ssAXLWarm.Begin(generation, "warm", scopePath);
   }
 
   if !IsDefined(this.ssAXLWarm) || this.ssAXLWarm.Status() < 0 {
@@ -1726,32 +1776,20 @@ public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: R
   }
 
   let root = this.ssAXLFirst.root.GetResource() as entEntityTemplate;
-  let copy = this.ssAXLFirst.control.GetResource() as entEntityTemplate;
   let grad = this.ssAXLFirst.grad.GetResource() as appearanceAppearanceResource;
+  let scope = this.ssAXLFirst.scope.GetResource() as appearanceAppearanceResource;
 
-  if !IsDefined(root) || !IsDefined(copy) || !IsDefined(grad) || Equals(root, copy)
+  if !IsDefined(root) || !IsDefined(grad)
+    || !IsDefined(scope) || NotEquals(scope.partType, n"Scope")
+    || ResRef.GetHash(scope.path) != ResRef.GetHash(scopePath)
     || ResRef.GetHash(root.path) != ResRef.GetHash(rootPath)
-    || ResRef.GetHash(copy.path) != ResRef.GetHash(copyPath)
     || ResRef.GetHash(grad.path) != ResRef.GetHash(gradPath) {
     return -22;
   }
 
   mapping = " rootPath=" + ToString(ResRef.GetHash(root.path)) + SkinShakerTemplateMap(root)
-    + " controlPath=" + ToString(ResRef.GetHash(copy.path)) + " controlEntries=" + ToString(ArraySize(copy.appearances))
-    + " gradPath=" + ToString(ResRef.GetHash(grad.path));
-
-  let matches = 0;
-
-  for definition in grad.appearances {
-    if IsDefined(definition) && Equals(definition.name, n"neon1") {
-      matches += 1;
-    }
-  }
-
-  if matches != 1 || ArraySize(copy.appearances) != 0 || ArraySize(root.includes) != 0
-    || NotEquals(root.defaultAppearance, n"default") {
-    return -23;
-  }
+    + " stock=" + ToString(ResRef.GetHash(grad.path))
+    + " scopePath=" + ToString(ResRef.GetHash(scopePath)) + " finish=" + NameToString(finish);
 
   if ArraySize(root.appearances) != 1 {
     return -24;
@@ -1759,13 +1797,37 @@ public final func SSAXLRootMapping(generation: Uint64, mode: Uint64, rootPath: R
 
   let mapped = root.appearances[0];
 
-  if NotEquals(mapped.name, n"if_grad_neon") || NotEquals(mapped.appearanceName, n"neon1")
+  if NotEquals(mapped.name, n"if_axl6_scoped") || NotEquals(mapped.appearanceName, n"neon1")
     || ResourceAsyncRef.GetHash(mapped.appearanceResource) != ResRef.GetHash(gradPath) {
     return -25;
   }
 
+  let body = UniqueDefinition(grad, mapped.appearanceName);
+  let attachment = UniqueDefinition(scope, finish);
+
+  if !IsDefined(body) || !IsDefined(attachment) {
+    return -23;
+  }
+
+  let counts: String;
+  let status = this.ssAXLPackage.Advance(weapon, body, attachment, counts);
+  mapping += counts;
+  this.ssAXLVerified = 0ul;
+
+  if status != 1 {
+    return status;
+  }
+
   if mode == 2ul {
     this.ssAXLVerified = generation;
+    return 1;
+  }
+
+  let prepared = this.ssAXLPackage.Detach();
+  this.ssAXLPackage = null;
+
+  if ArraySize(prepared.components) == 0 || !SkinShakerPublishScope(generation, prepared) {
+    return -38;
   }
 
   return 1;
@@ -1801,13 +1863,17 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
     return -8;
   }
 
-  let recordID = t"Items.IF_AXL3_Grad";
+  if !data.HasPartInSlot(t"AttachmentSlots.Scope") {
+    return -28;
+  }
+
+  let recordID = t"Items.IF_AXL6_Grad";
   let record = TweakDBInterface.GetWeaponItemRecord(recordID);
   let visual = ItemID.FromTDBID(recordID);
 
   if !IsDefined(record) || !ItemID.IsValid(visual) || NotEquals(record.EntityName(), n"weapon_root")
     || NotEquals(record.AppearanceResourceName(), n"Preset_Grad_Default")
-    || NotEquals(record.AppearanceName(), n"if_grad_neon") {
+    || NotEquals(record.AppearanceName(), n"if_axl6_scoped") {
     return -9;
   }
 
@@ -1816,19 +1882,19 @@ public static func SkinShakerArchiveRequest(mode: Uint64) -> Int32 {
   }
 
   let mapping: String;
-  let ready = player.SSAXLRootMapping(generation, mode, weapon.GetTemplatePath(), mapping);
+  let ready = player.SSAXLRootMapping(generation, mode, weapon, mapping);
 
   let detail = "mode=" + ToString(mode) + " status=" + ToString(ready) + " alias=" + NameToString(record.EntityName())
     + mapping
     + " ArchiveXL=" + ArchiveXL.Version();
-  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL3 " + detail);
+  SkinShakerAssemblyEvidence(generation, weapon.GetEntityID(), recordID, physical, visual, "phase=AXL6 " + detail);
 
   if ready != 1 || mode != 3ul {
     return ready;
   }
 
   transaction.ChangeItemAppearanceByItemID(player, physical, visual);
-  SkinShakerWardrobeTrace(generation, n"AXL3Returned", player, physical, detail, false);
+  SkinShakerWardrobeTrace(generation, n"AXL6Returned", player, physical, detail, false);
   return 1;
 }
 

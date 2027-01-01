@@ -3,6 +3,8 @@
 #include "AppearanceQueryReply.hpp"
 #include "LifecycleCoordinator.hpp"
 
+#include <chrono>
+
 #include <ironfixer/AppearanceResolution.hpp>
 #include <ironfixer/ItemIdentity.hpp>
 #include <ironfixer/LogicalAppearanceEvidence.hpp>
@@ -37,6 +39,10 @@ struct AppearanceSelectionCommand {
     std::uint64_t component = 0;
     std::uint64_t meshAppearance = 0;
     std::shared_ptr<AppearanceQueryReply> reply;
+    // [Temporary] AXL6c. Steady times at RTTI entry and under the ingress lock.
+    std::chrono::steady_clock::time_point entered{};
+    std::chrono::steady_clock::time_point queued{};
+    std::uint32_t ingressThread = 0;
 };
 
 /** Native ingress for the scoped REDscript notification service. The temporary ATS8 watch retains
@@ -88,8 +94,8 @@ class EngineNotificationBridge {
         WorldRegistration
     };
 
-    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL3 mode.
-     * ArchiveRequest starts timing (1), verifies the root and times warm loads (2)
+    /** [Temporary, VerifiedEngineContext] Run an explicit probe using a read number or AXL6 mode.
+     * ArchiveRequest loads inputs (1), stages and verifies the scope package (2)
      * or rechecks the mapping and submits one appearance change (3).
      * WorldRegistration arms a single registration and returns 1. Other reads return the
      * number of entries or weapons sampled. Negative values indicate unavailable data. */

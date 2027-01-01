@@ -107,6 +107,9 @@ struct AssemblyTrace {
     // [Temporary] W2n selection is immutable after publication.
     std::optional<EngineNotificationBridge::PreviewSelection> selection;
     std::atomic_bool selected{};
+    // [Temporary] AXL6. Only the update thread publishes, one matching extract can claim it.
+    std::atomic<std::shared_ptr<RED4ext::Handle<RED4ext::IScriptable>>> scope;
+    bool scopePublished = false;
     std::atomic<std::shared_ptr<const WorldRegistration>> registration;
     bool lifecycleOnly = false;
     // [Temporary] W2h. Only the verified update thread advances the observation window.
@@ -209,6 +212,10 @@ void PushSelection(AppearanceSelectionCommand command)
         }
 
         previous = queue.latestReply.exchange(command.reply);
+        if (command.ingressThread) {
+            command.queued = std::chrono::steady_clock::now();
+        }
+
         queue.selectionCommand = std::move(command);
         queue.selectionPending.store(true);
     }
@@ -320,6 +327,7 @@ void ProbeProperties(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
 void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*,
                        const RED4ext::rtti::IType*)
 {
+    const auto entered = std::chrono::steady_clock::now();
     AppearanceSelectionCommand command;
     command.kind = AppearanceCommandKind::ProbeMeshResource;
     RED4ext::CName action;
@@ -329,6 +337,12 @@ void ProbeMeshResource(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*
     ++frame->code;
     command.definition = action.hash;
     command.component = component.hash;
+
+    if (action == RED4ext::CName("axl6")) {
+        command.entered = entered;
+        command.ingressThread = GetCurrentThreadId();
+    }
+
     PushSelection(std::move(command));
 }
 
@@ -388,6 +402,60 @@ void AssemblyWatch(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* res
         const auto watch = Queue().watch.load();
         *static_cast<std::uint64_t*>(result) =
             watch && !watch->session.stop_requested() ? watch->assembly : 0;
+    }
+}
+
+// [Temporary, VerifiedEngineContext] Publish a prepared, detached scope once per watch.
+void PublishScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+                  const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::Handle<RED4ext::IScriptable> scope;
+    RED4ext::GetParameter(frame, &generation);
+    RED4ext::GetParameter(frame, &scope);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!result) {
+        return;
+    }
+
+    auto& published = *static_cast<bool*>(result);
+    published = false;
+
+    if (!scope || !watch || !watch->trace || watch->assembly != generation ||
+        watch->session.stop_requested() || watch->trace->updateThread != GetCurrentThreadId() ||
+        watch->trace->scopePublished) {
+        return;
+    }
+
+    watch->trace->scopePublished = true;
+    watch->trace->scope.store(std::make_shared<decltype(scope)>(std::move(scope)));
+    published = true;
+}
+
+// [Temporary, Entity/Extract] Claim only after REDscript verifies the private main group.
+void TakeScope(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void* result,
+               const RED4ext::rtti::IType*)
+{
+    std::uint64_t generation{};
+    RED4ext::GetParameter(frame, &generation);
+    ++frame->code;
+    const auto watch = Queue().watch.load();
+
+    if (!result) {
+        return;
+    }
+
+    auto& scope = *static_cast<RED4ext::Handle<RED4ext::IScriptable>*>(result);
+    scope.Reset();
+
+    if (!watch || !watch->trace || watch->assembly != generation || watch->session.stop_requested()) {
+        return;
+    }
+
+    if (auto prepared = watch->trace->scope.exchange(nullptr)) {
+        scope = std::move(*prepared);
     }
 }
 
@@ -1203,6 +1271,23 @@ void PostRegisterTypes()
         mark->SetReturnType("Uint64");
         rtti->RegisterFunction(mark);
     }
+
+    auto* publish = RED4ext::CGlobalFunction::Create(
+        "SkinShakerPublishScope", "SkinShakerPublishScope", &PublishScope);
+    publish->flags.isNative = true;
+    publish->flags.isStatic = true;
+    publish->AddParam("Uint64", "generation");
+    publish->AddParam("handle:IScriptable", "scope");
+    publish->SetReturnType("Bool");
+    rtti->RegisterFunction(publish);
+
+    auto* take = RED4ext::CGlobalFunction::Create(
+        "SkinShakerTakeScope", "SkinShakerTakeScope", &TakeScope);
+    take->flags.isNative = true;
+    take->flags.isStatic = true;
+    take->AddParam("Uint64", "generation");
+    take->SetReturnType("handle:IScriptable");
+    rtti->RegisterFunction(take);
 
     auto* assembly = RED4ext::CGlobalFunction::Create(
         "SkinShakerAssemblyEvidence", "SkinShakerAssemblyEvidence", &AssemblyEvidence);

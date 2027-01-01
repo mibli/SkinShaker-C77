@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <chrono>
 
 namespace SkinShaker {
 namespace {
@@ -50,6 +51,65 @@ const char* StatusText(CosmeticStatus status)
     return "unknown";
 }
 
+// [Temporary] AXL6d uses only the owned values from the existing mounted snapshot.
+std::string BindingText(const std::optional<BindingDescriptor>& binding)
+{
+    if (!binding) {
+        return "absent";
+    }
+
+    auto text = fmt::format("{}/{} enabled={} slot={}", NameText(binding->type),
+                            NameText(binding->name), binding->enabled,
+                            binding->slot ? NameText(*binding->slot) : "n/a");
+
+    for (const auto tag : binding->hardTags) {
+        text += " hard=" + NameText(tag);
+    }
+
+    for (const auto tag : binding->softTags) {
+        text += " soft=" + NameText(tag);
+    }
+
+    for (const auto tag : binding->excludedTags) {
+        text += " excluded=" + NameText(tag);
+    }
+
+    return text;
+}
+
+std::string ReferenceText(const std::optional<AnimationReference>& reference)
+{
+    if (!reference) {
+        return "n/a";
+    }
+
+    const auto* status = !reference->tokenPresent ? "no-token"
+                         : reference->loaded       ? "loaded"
+                         : reference->failed       ? "failed"
+                                                   : "pending";
+    return fmt::format("{}/{}", reference->path.hash, status);
+}
+
+void LogMount(spdlog::logger& log, const WorldCosmetic& snapshot, const char* stage)
+{
+    for (const auto& entry : snapshot.assembly.components) {
+        const auto& descriptor = entry.descriptor;
+
+        if (!descriptor.placement) {
+            continue;
+        }
+
+        const auto& placement = *descriptor.placement;
+        const auto& pos = placement.positionBits;
+        const auto& rotation = placement.rotation;
+        log.info("[Temporary] [AXL6d] stage={} id={} name={} localBits={},{},{} "
+                 "rotation={},{},{},{} parent={} skin={}",
+                 stage, entry.id.unk00, NameText(descriptor.name), pos[0], pos[1], pos[2],
+                 rotation[0], rotation[1], rotation[2], rotation[3],
+                 BindingText(placement.parent), BindingText(descriptor.skinning));
+    }
+}
+
 void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 {
     const auto& assembly = snapshot.assembly;
@@ -77,7 +137,7 @@ void LogSnapshot(spdlog::logger& log, const WorldCosmetic& snapshot)
 
 } // namespace
 
-// [Temporary] AXL3. A record-only donor is deliberately outside W2d's owned-item contract.
+// [Temporary] AXL6d. A record-only donor is deliberately outside W2d's owned-item contract.
 std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
                                                           const LifecycleCoordinator& lifecycle,
                                                           const std::stop_token& command)
@@ -88,6 +148,11 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const auto session = lifecycle.SessionToken();
 
     if (step == CName("stop")) {
+        if (archiveSent && !archiveRead && archiveBaseline && session && archiveSession == *session) {
+            const auto snapshot = ProbeArchiveAppearance(CName("read"), lifecycle, command);
+            logger->info("[Temporary] [AXL6d] stop snapshot {}", snapshot);
+        }
+
         EngineNotificationBridge::WatchTemplate(0, {}, logger);
         archiveBaseline.reset();
         return "Trace stopped. Reload without saving to discard any appearance request.";
@@ -99,12 +164,12 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     }
 
     const bool start = step == CName("start");
-    const bool timeLoads = step == CName("time");
+    const bool load = step == CName("load");
     const bool check = step == CName("check");
     const bool apply = step == CName("apply");
 
-    if (!start && !timeLoads && !check && !apply && step != CName("read")) {
-        return "Use start, time, check, apply, read or stop. No write.";
+    if (!start && !load && !check && !apply && step != CName("read")) {
+        return "Use start, load, check, apply, read or stop. No write.";
     }
 
     if (!start && (archiveSession != *session || !archiveBaseline)) {
@@ -115,7 +180,10 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
         return "One request per loaded session. Reload the clean save.";
     }
 
-    auto result = ReadMountedCosmetic(ItemOwnerContext::World, *session);
+    const bool inspect = start || step == CName("read");
+    std::vector<MountedAnimation> animations;
+    auto result = ReadMountedCosmetic(ItemOwnerContext::World, *session,
+                                      inspect ? &animations : nullptr);
     auto* current = std::get_if<WorldCosmetic>(&result);
 
     if (!current) {
@@ -141,6 +209,7 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
         archiveBaseline = *current;
         archiveSession = *session;
         archiveSent = false;
+        archiveRead = false;
         wardrobeRead = 0;
     }
 
@@ -155,16 +224,36 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
     const bool parts = current->composition.parts == original.composition.parts;
     const bool geometry = current->SameGeometry(original);
     const auto stats = EngineNotificationBridge::ReadSample(Sample::WorldSelection, ++wardrobeRead);
-    LogSnapshot(*logger, *current);
+
+    if (inspect) {
+        const auto* stage = archiveSent ? "settled" : "original";
+        LogSnapshot(*logger, *current);
+        LogMount(*logger, *current, stage);
+
+        for (const auto& row : animations) {
+            logger->info("[Temporary] [AXL6d] animation={} name={} id={} rig={} graph={} control={}",
+                         stage, NameText(row.name), row.id.unk00, ReferenceText(row.rig),
+                         ReferenceText(row.graph), row.controlRead ? BindingText(row.control) : "unreadable");
+        }
+    }
+
     const auto report =
         fmt::format("#{} mark={} entity={} same={} parts={} geometry={} stats={} "
                     "slot={} military1={} neon1={} named={}",
                     wardrobeRead, mark, id.weapon.hash, same, parts, geometry, stats,
                     current->cosmetic.tdbid.value, current->HasFinish(CName("military1")),
-                    current->HasFinish(CName("neon1")), current->HasFinish(CName("if_grad_neon")));
+                    current->HasFinish(CName("neon1")), current->HasFinish(CName("if_axl6_scoped")));
 
-    if (!apply && !timeLoads && !check) {
-        return report;
+    if (!apply && !load && !check) {
+        archiveRead = archiveSent && same && stats > 0;
+        const auto scope = std::ranges::find(animations, CName("Scope"), &MountedAnimation::name);
+
+        if (scope == animations.end()) {
+            return fmt::format("{} animationRows={} Scope missing", report, animations.size());
+        }
+
+        return fmt::format("{} animationRows={} scopeRig={} scopeGraph={}", report,
+                           animations.size(), ReferenceText(scope->rig), ReferenceText(scope->graph));
     }
 
     if (archiveSent || !same || !parts || !geometry || stats < 1 ||
@@ -174,21 +263,25 @@ std::string ResolutionCoordinator::ProbeArchiveAppearance(RED4ext::CName step,
         return "Changed baseline or already attempted. No write. " + report;
     }
 
-    logger->info("[Temporary] [AXL3] preflight {}", report);
+    logger->info("[Temporary] [AXL6d] preflight {}", report);
+    const auto started = std::chrono::steady_clock::now();
     const auto code = EngineNotificationBridge::ReadSample(Sample::ArchiveRequest,
-                                                           timeLoads ? 1 : check ? 2 : 3);
+                                                           load ? 1 : check ? 2 : 3);
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    logger->info("[Temporary] [AXL6d] step={} code={} elapsedUs={}", NameText(step), code,
+                 std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
 
-    if (timeLoads || check) {
+    if (load || check) {
         if (code == 0) {
-            return "Still loading. Repeat check in a moment. No dispatch.";
+            return "Waiting for resources or package buffers. Repeat check.";
         }
 
         if (code != 1) {
             return fmt::format("Preflight failed, code={}. Stop here.", code);
         }
 
-        return timeLoads ? "Initial requests submitted. Run check."
-                         : "Root mapping verified. Warm requests submitted. No dispatch.";
+        return load ? "Initial requests submitted. Run check."
+                    : "Scope prepared and checked. Ready to apply once.";
     }
 
     archiveSent = code == 1;

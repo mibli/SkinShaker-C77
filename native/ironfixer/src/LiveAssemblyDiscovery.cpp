@@ -3,6 +3,9 @@
 #include "ComponentDescriptorReader.hpp"
 #include "NativeLiveAssemblyAccess.hpp"
 
+#include <RED4ext/Scripting/Natives/Generated/ent/AnimatedComponent.hpp>
+#include <RED4ext/Scripting/Natives/Generated/ent/AnimationControlBinding.hpp>
+#include <RED4ext/Scripting/Natives/Generated/ent/AnimationControllerComponent.hpp>
 #include <RED4ext/Scripting/Natives/Generated/ent/Entity.hpp>
 #include <RED4ext/Scripting/Natives/Generated/ent/SlotComponent.hpp>
 #include <RED4ext/Scripting/Natives/Generated/game/PersistentState.hpp>
@@ -100,10 +103,18 @@ ItemRead ReadItemID(RED4ext::CRTTISystem& rtti, RED4ext::IScriptable& item)
     return result;
 }
 
+// [Temporary, verified engine context] Inspect existing tokens only. Fetch can block.
+template<class T> AnimationReference InspectReference(const RED4ext::Ref<T>& reference)
+{
+    return {reference.path, static_cast<bool>(reference.token), reference.IsLoaded(),
+            reference.IsFailed()};
+}
+
 Detail::NativeLiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti,
                                                RED4ext::IScriptable& transactions,
                                                ScriptHandle& owner, ItemOwnerContext context,
-                                               const LifecycleToken& token)
+                                               const LifecycleToken& token,
+                                               std::vector<MountedAnimation>* animations)
 {
     const auto* entityType = Detail::CheckedClass<RED4ext::ent::Entity>(rtti);
     auto* ownerEntity = CheckedEntity(owner, entityType);
@@ -159,6 +170,11 @@ Detail::NativeLiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti,
         {}};
     result.components.reserve(count);
 
+    using Animated = RED4ext::ent::AnimatedComponent;
+    using Controller = RED4ext::ent::AnimationControllerComponent;
+    const auto* animated = animations ? Detail::CheckedClass<Animated>(rtti) : nullptr;
+    const auto* controller = animations ? Detail::CheckedClass<Controller>(rtti) : nullptr;
+
     for (std::uint32_t index = 0; index < count; ++index) {
         if (token.stop_requested()) {
             return Fail(LiveAssemblyError::Cancelled);
@@ -173,6 +189,26 @@ Detail::NativeLiveAssemblyRead CaptureAssembly(RED4ext::CRTTISystem& rtti,
         if (!handle ||
             !reader.Read(*handle, descriptor, Detail::ComponentOwnerPolicy::ObserveLive)) {
             return Fail(LiveAssemblyError::InvalidComponent, {}, index);
+        }
+
+        if (animations) {
+            const auto* type = handle->GetType();
+
+            if (animated && type->IsA(animated) && type->GetSize() >= sizeof(Animated)) {
+                const auto& component = static_cast<const Animated&>(*handle);
+                auto& row = animations->emplace_back();
+                row.name = descriptor.name;
+                row.id = handle->id;
+                row.rig = InspectReference(component.rig);
+                row.graph = InspectReference(component.graph);
+                row.controlRead = reader.ReadBinding(component.controlBinding.GetPtr(), row.control);
+            } else if (controller && type->IsA(controller) && type->GetSize() >= sizeof(Controller)) {
+                const auto& component = static_cast<const Controller&>(*handle);
+                auto& row = animations->emplace_back();
+                row.name = descriptor.name;
+                row.id = handle->id;
+                row.controlRead = reader.ReadBinding(component.controlBinding.GetPtr(), row.control);
+            }
         }
 
         const auto ownership = handle->owner == weapon    ? ComponentOwnership::Assembly
@@ -238,7 +274,8 @@ LiveAssemblyFailure OwnerFailure(const Detail::OwnerAccessFailure& failure)
 } // namespace
 
 Detail::NativeLiveAssemblyRead Detail::ReadNativeLiveAssembly(ItemOwnerContext context,
-                                                              const LifecycleToken& token)
+                                                              const LifecycleToken& token,
+                                                              std::vector<MountedAnimation>* animations)
 {
     if (context != ItemOwnerContext::World && context != ItemOwnerContext::InventoryPreview) {
         return Fail(LiveAssemblyError::InvalidContext);
@@ -255,7 +292,7 @@ Detail::NativeLiveAssemblyRead Detail::ReadNativeLiveAssembly(ItemOwnerContext c
     }
 
     auto& access = std::get<Detail::NativeOwnerAccess>(owner);
-    return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token);
+    return CaptureAssembly(*rtti, *access.transactions, access.owner, context, token, animations);
 }
 
 std::variant<AttachedSlots, LiveAssemblyFailure> ReadAttachedSlots(ItemOwnerContext context,
@@ -323,11 +360,18 @@ std::variant<AttachedSlots, LiveAssemblyFailure> ReadAttachedSlots(ItemOwnerCont
     return result;
 }
 
-LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context, const LifecycleToken& token)
+LiveAssemblyRead ReadLiveAssembly(ItemOwnerContext context, const LifecycleToken& token,
+                                  std::vector<MountedAnimation>* animations)
 {
-    auto read = Detail::ReadNativeLiveAssembly(context, token);
+    std::vector<MountedAnimation> observed;
+    auto read = Detail::ReadNativeLiveAssembly(context, token, animations ? &observed : nullptr);
+
     if (auto* failure = std::get_if<LiveAssemblyFailure>(&read)) {
         return LiveAssemblyRead(*failure);
+    }
+
+    if (animations) {
+        *animations = std::move(observed);
     }
 
     return LiveAssemblyRead(std::move(std::get<Detail::NativeLiveAssembly>(read).snapshot));

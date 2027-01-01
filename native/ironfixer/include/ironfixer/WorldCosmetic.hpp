@@ -39,9 +39,11 @@ enum class CosmeticStatus {
 };
 
 /** [VerifiedEngineContext] Read the selected context’s mounted weapon, slot and exact owned parts.
- * Return a failure on incomplete or changed identity. No mutation. */
+ * Return a failure on incomplete or changed identity. No mutation.
+ * [Temporary] If supplied, animations receives detached reference and binding data on success. */
 [[nodiscard]] std::variant<WorldCosmetic, CosmeticStatus>
-ReadMountedCosmetic(ItemOwnerContext context, const LifecycleToken& token);
+ReadMountedCosmetic(ItemOwnerContext context, const LifecycleToken& token,
+                    std::vector<MountedAnimation>* animations = nullptr);
 
 // [Temporary] W2k. Use only a naturally observed preview identity for the same puppet.
 /** [VerifiedEngineContext] Convert an exact owned world item with CreatePreviewItemID.
