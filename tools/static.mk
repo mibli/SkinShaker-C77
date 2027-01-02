@@ -11,6 +11,7 @@ REDSCRIPT_CLI_CHECK ?= $(REDSCRIPT_CLI)
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 
+ARCHIVEXL_SCRIPTS:=$(wildcard $(GAME_DIR)/red4ext/plugins/ArchiveXL/*cripts)
 TWEAKXL_SCRIPTS:=$(wildcard $(GAME_DIR)/red4ext/plugins/TweakXL/*cripts)
 CODEWARE_SCRIPTS:=$(wildcard $(GAME_DIR)/red4ext/plugins/Codeware/*cripts)
 
@@ -30,6 +31,7 @@ $(REDSCRIPT_BASELINE_CACHE): $(REDSCRIPT_CLI_LINT)
 	$(REDSCRIPT_CLI_LINT) compile \
 		-s "$(CODEWARE_SCRIPTS)" \
 		-s "$(TWEAKXL_SCRIPTS)" \
+		-s "$(ARCHIVEXL_SCRIPTS)" \
 		-b "$(REDSCRIPT_BASELINE)" \
 		-o "$@"
 

@@ -68,6 +68,18 @@ if(SKIN_SHAKER_BUILD_PLUGIN)
         target_include_directories(RED4ext.SDK SYSTEM INTERFACE "${_sdk_case_include}")
     endif()
 
+    # Required by RedLib
+    add_compile_definitions(NOMINMAX)
+
+    # Pin psiberx RedLib by master commit
+    FetchContent_Declare(
+        RedLib
+        GIT_REPOSITORY https://github.com/psiberx/cp2077-red-lib.git
+        GIT_TAG 6c624c9e04bc952bf3ab5d3f35a98a7643bc03a7
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(RedLib)
+
     # Private static spdlog 1.17.0, including its bundled fmt.
     set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "Build spdlog statically")
     set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "Do not build spdlog examples")
